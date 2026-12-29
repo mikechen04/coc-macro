@@ -57,13 +57,14 @@ def upgrade(bot, where, res):
         return 0
     sc = bot.shot()
     # Waits for a nearly full storage. Where the bar cannot be read, for a set amount instead.
-    ready = False
+    ready, full = False, {}
     for i, r in enumerate(("gold", "elixir")):
         if r not in money:
             continue
         cap, share = bot.cfg["full"][where][r], sc.storage_share(i)
         if share is None and cap:
             share = res.get(r, 0) / cap
+        full[r] = share or 0
         ready |= share >= cfg["start_at"] / 100 if share is not None else money[r] >= cfg["min_spend_" + where]
     if not ready:
         return 0
@@ -75,7 +76,7 @@ def upgrade(bot, where, res):
     bot.do("Upgrading walls")
     done, failed = 0, set()
     for _ in range(6):
-        n, spent, r, price = one_batch(bot, where, money, failed)
+        n, spent, r, price = one_batch(bot, where, money, failed, full)
         if n:
             done += n
             money[r] -= spent
@@ -96,8 +97,8 @@ def _scroll(bot, sc, pages):
         bot.sleep(0.8 if pages > 0 else 0.3)
 
 
-def one_batch(bot, where, money, failed):
-    """(walls upgraded, spent, resource, price). resource None = no wall can be paid."""
+def one_batch(bot, where, money, failed, full):
+    """The fuller storage pays first. (walls upgraded, spent, resource, price). resource None = no wall can be paid."""
     from .bot import BUILD_BUTTON
     none = (0, 0, None, 0)
     sc = bot.shot()
@@ -120,7 +121,7 @@ def one_batch(bot, where, money, failed):
         sc = bot.shot()
     pick = None
     for price, page in sorted(found):
-        pay = [r for r in sorted(money, key=lambda r: -money[r]) if money[r] >= price and (price, r) not in failed]
+        pay = [r for r in sorted(money, key=lambda r: (-full.get(r, 0), -money[r])) if money[r] >= price and (price, r) not in failed]
         if pay:
             _scroll(bot, sc, -MAX_PAGES)
             _scroll(bot, sc, page)

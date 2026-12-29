@@ -42,7 +42,16 @@ class Bot:
         self.last_collect = {}
         self.notes = set()
         self.stats = {"started": clock.time(), "attacks": 0, "searches": 0, "walls": 0,
-                      "gold": 0, "elixir": 0, "dark": 0, "restarts": 0, "gem_offers_closed": 0}
+                      "gold": 0, "elixir": 0, "dark": 0, "restarts": 0, "gem_offers_closed": 0, "heroes": None}
+        self.most_heroes = 0
+        self.backup_of = None                        # gives the second army, set by the manager
+        self.on_backup, self.want = False, None      # which army is loaded, and which one to load next
+        self.army_short = False
+        self.alert = self.log.warning                # the manager also shows a Windows notification
+
+    def army(self, where):
+        return (self.backup_of() if where == "home" and self.on_backup and self.backup_of else None) or \
+            self.preset_of(where)
 
     # ------------------------------------------------------------------ basics
     def check(self):
@@ -59,6 +68,15 @@ class Bot:
             if left <= 0:
                 return
             self.clock.sleep(min(0.5, left))
+
+    def saw_heroes(self, n):
+        """Remembers how many heroes joined. Fewer than before means one is probably upgrading."""
+        if n < self.most_heroes and n != self.stats["heroes"]:
+            self.log.info("%d of %d heroes joined. The missing one is probably upgrading.", n, self.most_heroes)
+        elif n != self.stats["heroes"]:
+            self.log.info("%d hero%s joined the attack", n, "" if n == 1 else "es")
+        self.most_heroes = max(self.most_heroes, n)
+        self.stats["heroes"] = n
 
     def do(self, text):
         if text != self.action:
@@ -391,17 +409,22 @@ class Bot:
         if not cfg["attack"][where]:
             return False
         attack = battle.home_attack if where == "home" else battle.builder_attack
-        gained = attack(self, self.preset_of(where))
+        gained = attack(self, self.army(where))
         self.go_village()
         if gained is None:
             return False
         self.recovered()
         if where == "home":
-            self.bad = self.bad + 1 if gained["worth"] < 0.1 else 0
+            share = cfg["safety"]["bad_share"]
+            self.bad = self.bad + 1 if gained["worth"] < share / 100 else 0
             limit = cfg["safety"]["max_bad"]
-            if limit and self.bad >= limit:
-                raise Fatal(f"Stopped after {limit} attacks in a row that took almost no loot. "
-                            "Check that the right army is loaded.")
+            if limit and self.bad > limit:
+                why = f"{self.bad} attacks in a row took less than {share}% of the loot"
+                if self.on_backup or not (self.backup_of and self.backup_of()):
+                    raise Fatal(f"Stopped: {why}{' with the backup army too' if self.on_backup else ''}. "
+                                "Check that the right army is loaded.")
+                self.bad, self.want = 0, "backup"
+                self.alert(f"{why}, so the macro switches to your backup army.")
         after = self.resources(where)
         if where == "builder":
             gained = {k: max(0, after.get(k, 0) - res.get(k, 0)) for k in ("gold", "elixir")}
@@ -413,10 +436,34 @@ class Bot:
         self.full_hits = self.full_hits + 1 if self.is_full(where, after, gained, res) else 0
         return self.full_hits >= 2
 
+    def open_emulator(self):
+        """Connects. An LDPlayer copy that is closed gets opened first."""
+        try:
+            return self.dev.connect()
+        except DeviceError:
+            if not self.dev.launch():
+                raise
+        self.do("Opening LDPlayer")
+        self.log.info("Opening LDPlayer")
+        end = self.clock.time() + 150
+        while self.clock.time() < end:
+            self.sleep(4)
+            try:
+                self.dev.connect()
+                if self.dev.booted():
+                    self.sleep(8)
+                    return None
+            except DeviceError:
+                pass
+        raise Fatal("LDPlayer was opened, but the macro cannot connect to it. Turn on ADB debugging "
+                    "(LDPlayer: Settings > Other settings), then restart LDPlayer.")
+
     def run(self):
         """Plays one village only. The two are never mixed in one session."""
         where, self.full_hits, self.bad = self.cfg["mode"], 0, 0
-        self.dev.connect()
+        if self.on_backup and where == "home":
+            self.want = "main"                       # last time ended on the backup army
+        self.open_emulator()
         self.log.info("Started in %s mode", "Home Village" if where == "home" else "Builder Base")
         if not self.dev.game_in_front():
             self.do("Opening the game")

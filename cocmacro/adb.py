@@ -147,9 +147,26 @@ class Device:
             raise DeviceError(f"{self.serial} is not connected")
         return p.stdout + p.stderr
 
+    def launch(self):
+        """Opens this LDPlayer copy. False when it is not an LDPlayer or its folder is unknown."""
+        if self.ld_index is None or not self.ld_dir:
+            return False
+        _run([os.path.join(self.ld_dir, "ldconsole.exe"), "launch", "--index", str(self.ld_index)])
+        return True
+
+    def booted(self):
+        return self.shell("getprop sys.boot_completed").strip() == "1"
+
     def connect(self):
-        if self.serial in adb_devices(self.adb):
+        online = adb_devices(self.adb)
+        if self.serial in online:
             return
+        if self.ld_index is not None:                    # LDPlayer shows up under one of two names
+            names = (f"emulator-{5554 + 2 * self.ld_index}", f"127.0.0.1:{5555 + 2 * self.ld_index}")
+            other = next((n for n in names if n in online), None)
+            if other:
+                self.serial = other
+                return
         if ":" in self.serial:
             _run([self.adb, "connect", self.serial], timeout=8)
         if self.serial not in adb_devices(self.adb):

@@ -27,7 +27,8 @@ memory or network traffic.
    not signed. You need to be signed in to GitHub to download it.
    To run from source instead, install Python 3.10 or newer and double-click `start.bat`.
 4. **Attacks page:** pick your Town Hall, set the sliders to your camp, spell and Clan Castle space, untick what you have not unlocked, choose an army, press
-   **Send army to game**, and save it as your first army in the game.
+   **Send army to game**, and save it in the game with the name `Main`.
+   Do the same for the backup army with the name `Backup`. The macro loads it when the main one does badly.
 5. **Teach page:** press **Show what the macro sees**. If the numbers and buttons have boxes around
    them, reading works. Then teach it the boat if you want the macro to sail between villages, and
    the Loot Cart, Elixir Cart and Clock Tower if you want those used.
@@ -53,7 +54,9 @@ button. Each needs about 2 to 4 GB of memory.
 
 ## Good to know
 
-- Hero abilities go off a set number of seconds after the army is down, not when a hero is low.
+- Hero abilities go off when a hero gets low (40% health, adjustable). If the macro cannot see the health
+  bar, it uses a timer instead and says so in the log.
+- **Recalculate armies** on the Attacks page builds armies from the units you ticked.
 - Asking the clan for troops is off at first. When it is on, the button is only pressed if there is
   no number and no gem on it.
 - If something looks wrong, check `data/screens`: confusing screens are saved there. `data/log-*.txt`

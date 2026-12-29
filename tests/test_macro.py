@@ -5,7 +5,7 @@ import urllib.request
 
 import pytest
 
-from cocmacro import adb, battle, config, presets
+from cocmacro import adb, battle, config, presets, walls
 from cocmacro.bot import Bot, Fatal, Stopped
 from cocmacro.manager import Manager
 from cocmacro.screens import classify, village
@@ -92,6 +92,29 @@ def test_armies_fit_any_space():
     assert p["castle"] == {"Dragon": 1, "Balloon": 1} and p["army"]["Dragon"] == 13
     assert "army=i1x8-1x5u13x8" in p["link"]
     assert "i2x8d1x2u13x8" in presets.get({}, "th12-main")["link"]
+
+
+@pytest.mark.parametrize("locked", [[], ["Dragon"], ["Clone Spell", "Rage Spell", "Balloon"], ["Witch", "Root Rider", "Golem"],
+                                    ["Dragon", "Electro Dragon", "Dragon Rider", "Battle Blimp", "Freeze Spell"]])
+def test_built_armies_use_only_what_you_have(locked):
+    for space in (None, {"troops": 243, "spells": 8}):
+        made = [p for p in presets.all_presets({}, {"home": locked}, space) if p["built"]]
+        for th in range(12, 20):
+            assert [presets.kind_of_army(p["army"]) for p in made if p["level"] == th] == ["air", "ground"]
+        for p in made:
+            assert not set(p["army"]) & set(locked) and not p["swapped"], p["id"]
+            assert p["housing"] == {"troops": p["room"]["troops"], "spells": p["room"]["spells"]}, p["id"]
+            assert any(s["do"] == "spell" for s in p["steps"])
+    assert not [p for p in presets.all_presets({}, {"home": [c[2] for c in presets.AIR + presets.GROUND]}) if p["built"]]
+
+
+def test_backup_army():
+    book = {p["id"]: p for p in presets.all_presets({})}
+    assert presets.backup({}, book["th12-main"])["id"] == "th12-built-witch"
+    assert presets.backup({}, book["th16-dragons"])["id"] == "th16-built-root"
+    assert presets.backup({}, book["th16-built-root"])["id"] == "th16-built-dragon"
+    assert presets.backup({}, book["th12-main"], "th12-simple")["id"] == "th12-simple"
+    assert presets.backup({}, book["th12-main"], "th16-main")["id"] == "th12-built-witch"
 
 
 def test_ldplayer_list_and_touch():
@@ -234,17 +257,135 @@ def test_clan_request_never_costs_gems(tmp_path, kind, asked):
 
 
 def test_stops_after_bad_attacks(tmp_path):
-    game, bot = make(tmp_path, walls={"home": False}, safety={"max_bad": 2})
-    game.tick_real, game.first = game.tick, {}
+    """More than 2 in a row, so the third one stops it."""
+    game, bot = make(tmp_path, walls={"home": False}, safety={"max_bad": 2}, loot={"stall_seconds": 5})
+    real, game.first = game.tick, {}
 
-    def no_loot():
-        game.tick_real()
+    def little_loot():
+        real()
         if game.state == "battle":
-            game.loot = dict(game.first)
-    game.tick = no_loot
-    with pytest.raises(Fatal, match="2 attacks in a row"):
+            game.loot = {k: int(v * 0.85) for k, v in game.first.items()}
+    game.tick = little_loot
+    with pytest.raises(Fatal, match="3 attacks in a row took less than 20%"):
         bot.run()
-    assert bot.stats["attacks"] == 2
+    assert bot.stats["attacks"] == 3
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("saved", [True, False])
+def test_loads_the_backup_army(tmp_path, size, saved):
+    """Only the army screen: opens the list, picks the name, confirms."""
+    game, bot = make(tmp_path, {"size": size})
+    if saved:
+        game.saved["Backup"] = [(14, "t")]
+    game.go("army")
+    bot.want = "backup"
+    if not saved:
+        with pytest.raises(Fatal, match='"Backup" could not be loaded'):
+            battle.switch_army(bot, bot.shot())
+        return
+    battle.switch_army(bot, bot.shot())
+    assert game.loaded == "Backup" and bot.on_backup and bot.want is None
+    bot.want = "main"
+    battle.switch_army(bot, bot.shot())
+    assert game.loaded == "Main" and not bot.on_backup
+    safe(game)
+
+
+def test_bad_attacks_switch_then_stop(tmp_path):
+    game, bot = make(tmp_path, walls={"home": False}, safety={"max_bad": 1}, loot={"stall_seconds": 5})
+    game.saved["Backup"] = [(14, "t"), (3, "t"), (4, "t"), (2, "t"), (None, "s"), (None, "h"), (1, "p"), (2, "p")]
+    second = presets.get({}, "th12-built-witch")
+    bot.backup_of = lambda: second
+    said = []
+    bot.alert = said.append
+    real, game.first = game.tick, {}
+
+    def little_loot():
+        real()
+        if game.state == "battle":
+            game.loot = {k: int(v * 0.85) for k, v in game.first.items()}
+    game.tick = little_loot
+    with pytest.raises(Fatal, match="with the backup army too"):
+        bot.run()
+    assert bot.stats["attacks"] == 4 and game.loaded == "Backup" and len(said) == 1
+    safe(game)
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_says_when_the_army_is_not_full(tmp_path, size):
+    game, bot = make(tmp_path, {"size": size})
+    said = []
+    bot.alert = said.append
+    game.go("army")
+    battle.check_full(bot, bot.shot())
+    assert not said
+    game.camp = ("240/280", "9/11")
+    battle.check_full(bot, bot.shot())
+    battle.check_full(bot, bot.shot())
+    assert len(said) == 1 and "troops 240 of 280, spells 9 of 11" in said[0]
+
+
+@pytest.mark.parametrize("wakes", [True, False])
+def test_start_opens_ldplayer(tmp_path, wakes):
+    game, bot = make(tmp_path)
+    opened = []
+
+    def connect():
+        if not (opened and wakes and bot.clock.time() > opened[0] + 20):
+            raise adb.DeviceError("not connected")
+    game.connect, game.booted = connect, lambda: True
+    game.launch = lambda: opened.append(bot.clock.time()) or True
+    if wakes:
+        bot.open_emulator()
+    else:
+        with pytest.raises(Fatal, match="ADB debugging"):
+            bot.open_emulator()
+    assert len(opened) == 1
+
+
+def test_fuller_storage_pays_for_walls(tmp_path):
+    """Elixir is the bigger number here, but the gold storage is the fuller one."""
+    game, bot = make(tmp_path, {"gold": 1_900_000, "elixir": 3_000_000}, walls={"start_at": 20})
+    share = {0: 0.95, 1: 0.5}
+    real = bot.shot
+
+    def shot():
+        sc = real()
+        sc.storage_share = share.get
+        return sc
+    bot.shot = shot
+    paid = []
+    walls_batch = walls.one_batch
+    walls.one_batch = lambda *a: paid.append(walls_batch(*a)) or (0, 0, None, 0)
+    try:
+        walls.upgrade(bot, "home", {"gold": 1_900_000, "elixir": 3_000_000})
+    finally:
+        walls.one_batch = walls_batch
+    assert paid[0][2] == "gold" and paid[0][0] == 1
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_hero_abilities_when_low(tmp_path, monkeypatch, size):
+    """Only the battle, with the text reading replaced, so it is quick."""
+    game, bot = make(tmp_path, {"size": size}, loot={"leave_early": False})
+    game.start_base()
+    monkeypatch.setattr(battle, "classify", lambda sc: "battle" if game.state in ("scout", "battle") else game.state)
+    monkeypatch.setattr(battle, "read_loot", lambda sc: dict(game.loot))
+    monkeypatch.setattr(Screen, "find", lambda *a, **k: None)
+    preset, start = presets.get({}, "th12-main"), bot.clock.time()
+    battle.drop_army(bot, preset)
+    battle.watch(bot, dict(game.first), start, preset)
+    assert len(game.ability_health) == bot.stats["heroes"] == 3
+    assert all(0.1 < h <= 0.4 for h in game.ability_health), game.ability_health
+
+
+def test_hero_timer_without_health_bars(tmp_path):
+    game, bot = make(tmp_path, {}, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
+    game.health_bars = False
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.abilities >= 2 and "hero-bar" in bot.notes
 
 
 def test_locked_units_are_swapped():
@@ -325,6 +466,9 @@ def test_window_server(tmp_path, monkeypatch):
     assert call("profile", {"id": "a", "set": {"locked": {"home": ["Clone Spell"]}}})["locked"]["home"] == ["Clone Spell"]
     main = next(p for p in call("presets", {"id": "a"})["presets"] if p["id"] == "th12-main")
     assert "Clone Spell" not in main["army"]
+    call("profile", {"id": "a", "set": {"preset": {"home": "th16-built-dragon"}, "locked": {"home": ["Dragon"]}}})
+    assert m.preset_for("a")("home")["id"] == "th16-dragons", "an army that is gone falls back within its level"
+    call("preset", {"id": "th16-built-edrag", "edit": {"sides": 2}})
     for kw in ({"token": "wrong"}, {"host": "evil.example"}):
         with pytest.raises(urllib.error.HTTPError):
             call("state", {}, **kw)

@@ -1,12 +1,14 @@
 """Finding a base, dropping the army, and leaving once the loot is gone."""
 
 import random
+import re
 
 import cv2
 import numpy as np
 
-from .presets import kind_of
+from .presets import SPELL_SPACE, kind_of
 from .screens import attack_button, classify
+from .vision import key
 
 LOOT = ("gold", "elixir", "dark")
 DARK_WORTH = 60          # 1 dark elixir counts like 60 gold when loot is added up
@@ -163,7 +165,7 @@ def home_attack(bot, preset):
     loot = search(bot)
     if loot is None:
         return None
-    start = bot.clock.time()
+    start, preset = bot.clock.time(), bot.army("home")      # it can have changed on the army screen
     drop_army(bot, preset)
     taken = watch(bot, loot, start, preset)
     bot.stats["attacks"] += 1
@@ -193,7 +195,12 @@ def start_search(bot):
             bot.tap_text(sc.find("Find a Match"))
             bot.sleep(1.5)
         elif state == "army":
+            if bot.want:
+                switch_army(bot, sc)
+                continue
             army_taps += 1
+            if army_taps == 1:
+                check_full(bot, sc)
             if army_taps == 1 and bot.cfg["request_troops"]:
                 request_troops(bot, sc)
                 continue
@@ -217,6 +224,62 @@ def start_search(bot):
         else:
             bot.handle(state, sc)
     raise Stuck("The search did not start")
+
+
+def check_full(bot, sc):
+    """Tells you when the army is not full. The camps are the "x/y" with a big y, your spells the one of 11."""
+    short = []
+    for t in sc.texts:
+        m = re.search(r"(\d{1,3})\s*/\s*(\d{1,3})(?!\d)", t.raw)
+        if not m:
+            continue
+        have, top = int(m.group(1)), int(m.group(2))
+        name = "troops" if 100 <= top <= 400 else "spells" if top == SPELL_SPACE else ""
+        if name and have < top:
+            short.append(f"{name} {have} of {top}")
+    if short and not bot.army_short:
+        bot.alert(f"Your army is not full: {', '.join(short)}. Fix it in the game. The macro keeps attacking with what is there.")
+    bot.army_short = bool(short)
+
+
+def switch_army(bot, sc):
+    """Loads one of your saved armies: Saved Recipes arrow, its name, then the game's Okay. Loading an army is
+    free, so any window that talks about gems, buying or boosting is closed instead."""
+    from .bot import Fatal
+    name, back = bot.cfg["armies"][bot.want], bot.want == "main"
+    bot.do(f"Loading your saved army {name}")
+    bot.tap_ref(1140, 155, "c")
+    bot.sleep(1.0)
+    sc = bot.shot()
+    row = next((t for t in sc.region(sc.space.box(865, 210, 550, 560, "c"), max(1.0, 1080 / sc.h))
+                if key(name) and key(t.raw) == key(name)), None)
+    done = False
+    if row:
+        bot.tap_text(row)
+        for _ in range(5):
+            bot.sleep(1.0)
+            sc = bot.shot()
+            if sc.says("gems", "buy", "boost", "not enough", "shop"):
+                bot.close_window(sc)
+                break
+            ok = sc.find("Okay")
+            if ok and sc.says("recipe", "army"):
+                bot.tap_text(ok)
+            elif classify(sc) == "army":
+                done = True
+                break
+    if done:
+        bot.want, bot.on_backup = None, not back
+        bot.log.info("Loaded your saved army %s", name)
+        return
+    bot.save_shot("saved-armies")
+    if back:                                             # stay with the backup, which is still loaded
+        bot.want, bot.on_backup = None, True
+        bot.alert(f'Could not load a saved army called "{name}", so the backup army stays in use.')
+        bot.go_village()
+        return
+    raise Fatal(f'Stopped: the attacks took too little loot, and a saved army called "{name}" could not be loaded. '
+                "Save your second army in the game under that name.")
 
 
 def request_troops(bot, sc):
@@ -303,7 +366,53 @@ class Drop:
         names.sort(key=lambda s: s.startswith("bottom") if preset["sides"] < 4 else 0)
         self.sides = names[:preset["sides"]]
         self.out = 1.05
+        self.bars, self.used, self.down, self.moved = {}, set(), set(), set()     # hero cards: health bars, abilities used, dropped
         bot.log.debug("Cards: %s", [(c["unit"] or c["kind"], c["count"]) for c in self.cards])
+
+    def plain(self):
+        """Cards without a number: heroes and the siege machine. Only heroes have a health bar."""
+        return [c for c in self.cards if c["kind"] in ("hero", "siege")]
+
+    def heroes(self):
+        """The heroes that came along. One that is upgrading is simply not on the troop bar."""
+        return [c for c in self.plain() if c["x"] in self.bars] or [c for c in self.cards if c["kind"] == "hero"]
+
+    def check_heroes(self, sc):
+        """Uses a hero's ability when its health gets low."""
+        low = self.bot.cfg["hero_low"] / 100
+        for c in self.plain():
+            x = c["x"]
+            if x not in self.down or x in self.used:
+                continue
+            if x not in self.bars:
+                bar = sc.health_bar(x)
+                if bar:
+                    self.bars[x] = bar
+                    self.agree()
+                continue
+            health = sc.health(self.bars[x])
+            self.moved |= {x} if health < 0.95 else set()
+            if 0.02 < health <= low:
+                self.ability(c)
+                self.bot.log.info("Used a hero's ability at %.0f%% health", health * 100)
+
+    def agree(self):
+        """All bars sit at the same height, so one that does not was something else."""
+        mid = sorted(y for y, _, _ in self.bars.values())[len(self.bars) // 2]
+        self.bars = {x: b for x, b in self.bars.items() if abs(b[0] - mid) <= 8 * self.space.s}
+
+    def ability(self, card):
+        self.used.add(card["x"])
+        self.select(card)
+        self.bot.sleep(0.15)
+
+    def wait(self, seconds):
+        """Waits between steps, with an eye on the heroes that are already fighting."""
+        end = self.bot.clock.time() + seconds
+        while self.bot.clock.time() < end:
+            if self.down - self.used:
+                self.check_heroes(self.bot.shot())
+            self.bot.sleep(max(0.05, min(0.7, end - self.bot.clock.time())))
 
     def select(self, card):
         self.bot.tap((card["x"], int(1000 * self.space.s)))
@@ -344,8 +453,10 @@ class Drop:
             now = sc.card_counts([c["x"] for c in self.cards]).get(card["x"])
             if sc.card_used(card["x"]):
                 card["count"] = 0
+                self.down.add(card["x"])
                 return True
             if card["kind"] in ("hero", "siege"):
+                self.down.add(card["x"])
                 if _changed(before, sc.patch(sc.card_box(card["x"]))):
                     card["count"] = 0
                     return True
@@ -384,7 +495,7 @@ class Drop:
             bot.check()
             do = step["do"]
             if do == "wait":
-                bot.sleep(step["s"])
+                self.wait(step["s"])
             elif do == "heroes":
                 for c in self.cards:
                     if c["kind"] in ("hero", "siege") and c["count"]:
@@ -424,7 +535,7 @@ def watch(bot, first, start, preset):
     rules = bot.cfg["loot"]
     left, last_change = dict(first), bot.clock.time()
     limit = rules["end_percent"] / 100
-    ability_done = False
+    timer_done = False
     while True:
         sc = bot.shot()
         state = classify(sc)
@@ -441,12 +552,20 @@ def watch(bot, first, start, preset):
             left.update(seen)
         share = worth(left) / max(1, worth(first))
         bot.do(f"Fighting: {share:.0%} of the loot is left")
-        if not ability_done and now >= bot.ability_at:
-            ability_done = True
-            for c in bot.drop.cards:
-                if c["kind"] == "hero":
-                    bot.drop.select(c)
-                    bot.sleep(0.2)
+        if state == "battle":
+            d = bot.drop
+            d.check_heroes(sc)
+            if not timer_done and now >= bot.ability_at:
+                timer_done = True
+                for c in d.plain():                      # health bar not found: use the timer instead
+                    if c["kind"] == "hero" and c["x"] not in d.bars and c["x"] not in d.used:
+                        d.ability(c)
+                        bot.once("hero-bar", "Could not see a hero's health bar, so its ability went off on the timer")
+                bot.saw_heroes(len(d.heroes()))
+            if now >= bot.ability_at + 60:               # a bar that never moves is not a health bar
+                for c in d.heroes():
+                    if c["x"] not in d.moved | d.used:
+                        d.ability(c)
         has_star = sc.find("End Battle", box=sc.space.box(0, 700, 420, 220)) is not None
         may_leave = rules["leave_early"] and (has_star or not rules["need_star"])
         if state == "battle" and may_leave:
@@ -460,7 +579,13 @@ def watch(bot, first, start, preset):
                 break
         if now - start > 300:
             raise Stuck("The battle did not end")
-        bot.sleep(1.2)
+        d = bot.drop
+        if state == "battle" and d.down - d.used:         # a hero can drop fast, so look once more in between
+            bot.sleep(0.5)
+            d.check_heroes(bot.shot())
+            bot.sleep(0.5)
+        else:
+            bot.sleep(1.2)
     return {r: max(0, first.get(r, 0) - left.get(r, 0)) for r in LOOT} | {"worth": 1 - worth(left) / max(1, worth(first))}
 
 
