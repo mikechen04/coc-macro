@@ -109,7 +109,7 @@ function live() {
   }
   if (page !== "dash" || !w || !$("#now")) return;
   $("#sub").textContent = {running: "Running", paused: "Paused", stopping: "Stopping", stopped: "Not running"}[w.state];
-  $("#now").textContent = w.action || (w.online ? "Ready. Press Start." : "This emulator is not connected yet. Open it, then press Refresh on the Emulators page.");
+  $("#now").textContent = w.action || (w.online ? "Ready. Press Start." : w.kind === "LDPlayer" ? "LDPlayer is closed. Press Start and the macro opens it." : "This emulator is not connected yet. Open it, then press Refresh on the Emulators page.");
   const s = w.stats, t = w.total, hours = Math.max(w.seconds / 3600, 1 / 60);
   const row = (name, v, sub, hot) => el("div", {class: hot ? "hot" : ""}, el("dt", {}, name), el("dd", {}, v, el("small", {}, sub)));
   $("#stats").replaceChildren(
@@ -140,6 +140,7 @@ function attacks() {
       on: {click: () => { level[v] = l; editing = null; draw(); }}}, (v === "home" ? "TH" : "BH") + l))),
     v === "home" ? spaces(level.home) : null,
     v === "home" ? unlocks(mine.filter(p => p.level === level[v])) : null,
+    v === "home" ? second() : null,
     ...[false, true].map(built => {
       const cards = mine.filter(p => p.level === level[v] && p.built === built).map(p => editing?.id === p.id ? editCard(editing) : showCard(p, v));
       return cards.length ? el("div", {class: built ? "built" : ""}, prof.built && v === "home" ? el("h2", {style: "margin:8px 0 12px"}, built ? "Calculated from what you have" : "From guides") : null,
@@ -168,6 +169,22 @@ function spaces(th) {
       return field(label, help, el("div", {class: "row"}, range, out, el("span", {class: "dim"}, "of " + top[k])));
     })));
 }
+/* What to try when the chosen army keeps doing badly. */
+function second() {
+  const main = book.presets.find(p => p.id === prof.preset.home), auto = book.presets.find(p => p.id === book.backup);
+  if (!main) return null;
+  const others = book.presets.filter(p => p.village === "home" && p.level === main.level && p.id !== main.id);
+  const pick = el("select", {"aria-label": "Backup army", on: {change: act(async e => { await save({armies: {backup_preset: e.target.value}}); await loadBook(); draw(); })}},
+    el("option", {value: "", selected: !prof.armies.backup_preset}, "Automatic" + (auto && !prof.armies.backup_preset ? ` (${auto.name})` : "")),
+    others.map(p => el("option", {value: p.id, selected: p.id === prof.armies.backup_preset}, p.name)));
+  const name = (k, label) => field(label, "", el("input", {type: "text", value: prof.armies[k], maxLength: 30, "aria-label": label, on: {change: async e => {
+    await save({armies: {[k]: e.target.value.trim() || {main: "Main", backup: "Backup"}[k]}}); e.target.value = prof.armies[k]; }}}));
+  return card("Backup army", el("p", {class: "dim"}, `The macro switches to this army when your main one takes too little loot more than ${prof.safety.max_bad} times in a row. If this one does badly too, it stops and tells you.`),
+    field("Army", auto ? "" : "Nothing fits. Tick more troops, or pick one yourself.", el("div", {class: "row"}, pick,
+      auto ? el("button", {on: {click: act(async () => { await api("army", {id: cur, preset: auto.id}); toast(`Sent to the game. Save it there as ${prof.armies.backup}.`); })}}, "Send to game") : null)),
+    el("p", {class: "dim"}, "Save both armies in the game under these names, so the macro can find them:"),
+    name("main", "Main army's name"), name("backup", "Backup army's name"));
+}
 /* The list of units to tick. What is not ticked gets swapped for something else in every army. */
 function unlocks(shown) {
   const locked = new Set(prof.locked.home), all = {...book.units.troops, ...book.units.sieges, ...book.units.spells};
@@ -185,7 +202,7 @@ function unlocks(shown) {
     await loadBook(); draw();
     document.querySelector(".built")?.scrollIntoView({block: "start"});
     const n = book.presets.filter(p => p.built && p.level === level.home).length;
-    toast(n ? `Made ${n} ${n === 1 ? "army" : "armies"} from what you have. They update when you change a tick or your space.` : "Tick at least one kind of dragon or Lava Hound first");
+    toast(n ? `Made ${n === 1 ? "one army" : "one air and one ground army"} from what you have. They update when you change a tick or your space.` : "Tick at least one main troop first, like Dragon or Witch");
   })}}, "Recalculate armies");
   if (prof.setup_done) return card("", el("div", {class: "row", style: "justify-content:space-between"},
     el("details", {open: unlocks.open, style: "flex:1 1 300px", on: {toggle: e => unlocks.open = e.target.open}},
@@ -213,7 +230,7 @@ function showCard(p, v) {
       el("button", {class: on ? "" : "main", disabled: on, on: {click: async () => { await save(nest("preset." + v, p.id)); draw(); }}}, on ? "Selected" : "Use this"),
       el("button", {on: {click: () => { editing = structuredClone(p); draw(); }}}, "Edit"),
       p.link ? el("button", {title: "Opens the army in the game. You choose the army slot there.",
-        on: {click: act(async () => { await api("army", {id: cur, preset: p.id}); toast("Opened in the game. Pick an army slot there to save it."); })}}, "Send army to game") : null,
+        on: {click: act(async () => { await api("army", {id: cur, preset: p.id}); toast(`Opened in the game. Save it there as ${p.id === book.backup ? prof.armies.backup : prof.armies.main}.`); })}}, "Send army to game") : null,
       p.edited ? el("button", {on: {click: act(async () => { await api("preset", {id: p.id}); await loadBook(); draw(); })}}, "Undo my edits") : null));
 }
 function editCard(p) {
@@ -289,7 +306,7 @@ function settings() {
       card("If something goes wrong", slider("safety.other_device_wait", "Wait when I play on my phone", "", 1, 60, 1, n => n + " min"),
         slider("safety.max_failures", "Stop after failed restarts", "You get a Windows notification", 1, 10, 1, String),
         home ? slider("safety.bad_share", "An attack is bad when it takes less than", "Share of the base's total loot", 5, 60, 5, n => n + "%") : null,
-        home ? slider("safety.max_bad", "Stop when bad attacks in a row go over", "", 0, 20, 1, n => n || "never") : null,
+        home ? slider("safety.max_bad", "Switch army when bad attacks in a row go over", "Then stop if the backup army does badly too", 0, 20, 1, n => n || "never") : null,
         el("p", {class: "dim", style: "padding-top:12px;border-top:1px solid var(--line)"}, "Gems are never spent and obstacles are never cleared. There is no setting for either.")))];
 }
 

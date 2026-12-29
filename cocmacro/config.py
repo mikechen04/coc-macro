@@ -24,12 +24,14 @@ DEFAULTS = {
               "min_spend_home": 1_000_000, "min_spend_builder": 200_000},
     "setup_done": False,                             # the "what have you unlocked" list was answered
     "built": False,                                  # show the armies calculated from the ticks
+    # The names of your two saved armies in the game. The second one is tried when the first does badly.
+    "armies": {"main": "Main", "backup": "Backup", "backup_preset": ""},       # "" = calculated, of the other kind
     "locked": {"home": [], "builder": []},           # units you do not have yet
     # Space this account has at home. -1 = everything its Town Hall allows.
     "space": {"troops": -1, "spells": -1, "cc_troops": -1, "cc_spells": -1, "cc_sieges": -1},
     "request_troops": False,
     "full": {"home": {"gold": 0, "elixir": 0, "dark": 0}, "builder": {"gold": 0, "elixir": 0}},     # 0 = notice by itself
-    "safety": {"max_failures": 3, "max_bad": 3, "bad_share": 20,   # stops when more than max_bad in a row take less
+    "safety": {"max_failures": 3, "max_bad": 3, "bad_share": 20,   # other army (then stop) when more than max_bad in a row take less
                "other_device_wait": 5, "break_shield": True},
 }
 LIMITS = {

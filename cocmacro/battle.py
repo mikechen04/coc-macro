@@ -1,12 +1,14 @@
 """Finding a base, dropping the army, and leaving once the loot is gone."""
 
 import random
+import re
 
 import cv2
 import numpy as np
 
-from .presets import kind_of
+from .presets import SPELL_SPACE, kind_of
 from .screens import attack_button, classify
+from .vision import key
 
 LOOT = ("gold", "elixir", "dark")
 DARK_WORTH = 60          # 1 dark elixir counts like 60 gold when loot is added up
@@ -163,7 +165,7 @@ def home_attack(bot, preset):
     loot = search(bot)
     if loot is None:
         return None
-    start = bot.clock.time()
+    start, preset = bot.clock.time(), bot.army("home")      # it can have changed on the army screen
     drop_army(bot, preset)
     taken = watch(bot, loot, start, preset)
     bot.stats["attacks"] += 1
@@ -193,7 +195,12 @@ def start_search(bot):
             bot.tap_text(sc.find("Find a Match"))
             bot.sleep(1.5)
         elif state == "army":
+            if bot.want:
+                switch_army(bot, sc)
+                continue
             army_taps += 1
+            if army_taps == 1:
+                check_full(bot, sc)
             if army_taps == 1 and bot.cfg["request_troops"]:
                 request_troops(bot, sc)
                 continue
@@ -217,6 +224,62 @@ def start_search(bot):
         else:
             bot.handle(state, sc)
     raise Stuck("The search did not start")
+
+
+def check_full(bot, sc):
+    """Tells you when the army is not full. The camps are the "x/y" with a big y, your spells the one of 11."""
+    short = []
+    for t in sc.texts:
+        m = re.search(r"(\d{1,3})\s*/\s*(\d{1,3})(?!\d)", t.raw)
+        if not m:
+            continue
+        have, top = int(m.group(1)), int(m.group(2))
+        name = "troops" if 100 <= top <= 400 else "spells" if top == SPELL_SPACE else ""
+        if name and have < top:
+            short.append(f"{name} {have} of {top}")
+    if short and not bot.army_short:
+        bot.alert(f"Your army is not full: {', '.join(short)}. Fix it in the game. The macro keeps attacking with what is there.")
+    bot.army_short = bool(short)
+
+
+def switch_army(bot, sc):
+    """Loads one of your saved armies: Saved Recipes arrow, its name, then the game's Okay. Loading an army is
+    free, so any window that talks about gems, buying or boosting is closed instead."""
+    from .bot import Fatal
+    name, back = bot.cfg["armies"][bot.want], bot.want == "main"
+    bot.do(f"Loading your saved army {name}")
+    bot.tap_ref(1140, 155, "c")
+    bot.sleep(1.0)
+    sc = bot.shot()
+    row = next((t for t in sc.region(sc.space.box(865, 210, 550, 560, "c"), max(1.0, 1080 / sc.h))
+                if key(name) and key(t.raw) == key(name)), None)
+    done = False
+    if row:
+        bot.tap_text(row)
+        for _ in range(5):
+            bot.sleep(1.0)
+            sc = bot.shot()
+            if sc.says("gems", "buy", "boost", "not enough", "shop"):
+                bot.close_window(sc)
+                break
+            ok = sc.find("Okay")
+            if ok and sc.says("recipe", "army"):
+                bot.tap_text(ok)
+            elif classify(sc) == "army":
+                done = True
+                break
+    if done:
+        bot.want, bot.on_backup = None, not back
+        bot.log.info("Loaded your saved army %s", name)
+        return
+    bot.save_shot("saved-armies")
+    if back:                                             # stay with the backup, which is still loaded
+        bot.want, bot.on_backup = None, True
+        bot.alert(f'Could not load a saved army called "{name}", so the backup army stays in use.')
+        bot.go_village()
+        return
+    raise Fatal(f'Stopped: the attacks took too little loot, and a saved army called "{name}" could not be loaded. '
+                "Save your second army in the game under that name.")
 
 
 def request_troops(bot, sc):

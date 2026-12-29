@@ -72,6 +72,9 @@ class Worker:
         try:
             self.bot = Bot(self.device(), self.m.profile(self.emu["id"]), self.m.preset_for(self.emu["id"]),
                            self.m.taught, self.log, os.path.join(config.data_dir(), "screens"))
+            self.bot.alert = self.alert
+            self.bot.backup_of = lambda: self.m.backup_for(self.emu["id"])
+            self.bot.on_backup = bool(self.m.settings.data.get("on_backup", {}).get(self.emu["id"]))
             self.bot.run()
             notify("Clash macro finished", f"{name}: {self.bot.action}")
         except Stopped:
@@ -87,8 +90,14 @@ class Worker:
         finally:
             self.state = "stopped"
             if self.bot:
+                self.m.settings.data.setdefault("on_backup", {})[self.emu["id"]] = self.bot.on_backup
+                self.m.settings.save()
                 self.m.add_totals(self.emu["id"], self.bot.stats)
                 self.bot.ended = time.time()
+
+    def alert(self, text):
+        self.log.warning("%s", text)
+        notify("Clash macro", f"{self.emu['name']}: {text}")
 
     def pause(self):
         if self.bot and self.state == "running":
@@ -190,6 +199,11 @@ class Manager:
                     next(p for p in every if p["id"] == config.DEFAULTS["preset"][where])
             return chosen
         return pick
+
+    def backup_for(self, wid):
+        prof = self.profile(wid)
+        return presets.backup(self.edits.data, self.preset_for(wid)("home"), prof["armies"]["backup_preset"],
+                              prof["locked"], prof["space"])
 
     def edit_preset(self, pid, edit):
         base = presets.original(pid)

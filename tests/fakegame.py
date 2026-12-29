@@ -47,6 +47,7 @@ class FakeGame:
         self.walls_done, self.wall_spent, self.collected = 0, 0, 0
         self.abilities, self.shots, self.links = 0, 0, []
         self.health_bars = True
+        self.saved, self.loaded, self.camp = {"Main": self.army}, "Main", ("280/280", "11/11")
         self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
         self.open = True
 
@@ -162,8 +163,20 @@ class FakeGame:
                 self.go("sailing")
         elif s == "attack_menu":
             self.go("army") if self.near(x, y, 273, 735, 170, 40) else self.go("village")
+        elif s == "recipes":
+            for i, name in enumerate(self.saved):
+                if self.near(x, y, 1050, 260 + 80 * i, 200, 30, "c"):
+                    self.wanted = name
+                    return self.go("recipe_q")
+            self.go("army")
+        elif s == "recipe_q":
+            if self.near(x, y, 1133, 668, 140, 50):
+                self.loaded, self.army = self.wanted, self.saved[self.wanted]
+            self.go("army")
         elif s == "army":
-            if self.request and self.near(x, y, 1705, 838, 65, 31, "r"):
+            if self.near(x, y, 1140, 155, 30, 30, "c"):
+                self.go("recipes")
+            elif self.request and self.near(x, y, 1705, 838, 65, 31, "r"):
                 if self.request == "gems":
                     self.gems_spent += 1
                 else:
@@ -388,11 +401,23 @@ class FakeGame:
                 self.button("Okay", 1133, 668, 260, 90)
             if self.popups and s == "village":
                 self.draw_popup(self.popups[0])
-        elif s == "army":
+        elif s == "recipe_q":
+            self.rect(960, 520, 900, 440, (225, 225, 215))
+            self.text("Use Army Recipe?", 960, 360, 44)
+            self.button("Cancel", 785, 668, 260, 90, (240, 150, 40))
+            self.button("Okay", 1133, 668, 260, 90)
+        elif s in ("army", "recipes"):
             self.rect(960, 540, 1700, 900, (110, 80, 60))
             self.text("My Army", 450, 155, 40)
             self.close(1762, 147)
             self.button("Attack!", 1620, 918, 300, 70)
+            self.text(self.camp[0], 700, 300, 32)
+            self.text(self.camp[1], 700, 520, 32)
+            self.text("30/45", 700, 700, 32)
+            if s == "recipes":
+                self.rect(1140, 490, 550, 560, (70, 50, 40), "c")
+                for i, name in enumerate(self.saved):
+                    self.text(name, 1050, 260 + 80 * i, 30, anchor="c")
             if self.request:
                 self.button("", 1705, 838, 130, 62, anchor="r")
             if self.request == "gems":

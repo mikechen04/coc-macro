@@ -26,7 +26,9 @@ def make_server(manager, port=0):
         if path == "presets":
             units = {"troops": presets.TROOPS, "sieges": presets.SIEGES, "spells": presets.SPELLS}
             prof = m.profile(d["id"]) if d.get("id") else {}
-            return {"presets": presets.all_presets(m.edits.data, prof.get("locked"), prof.get("space")),
+            second = m.backup_for(d["id"]) if d.get("id") else None
+            return {"backup": second["id"] if second else "",
+                    "presets": presets.all_presets(m.edits.data, prof.get("locked"), prof.get("space")),
                     "limits": {th: presets.limits(th) for th in presets.TROOP_SPACE},
                     "swaps": sorted({u for t in presets.SWAPS.values() for u in t} | presets.built_units()),
                     "units": {k: {u: v[0] for u, v in t.items()} for k, t in units.items()}}
