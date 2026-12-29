@@ -33,6 +33,10 @@ SPELLS = {
 }
 TROOP_SPACE = {12: 280, 13: 300, 14: 300, 15: 320, 16: 320, 17: 340, 18: 352, 19: 352}
 SPELL_SPACE = 11
+# Clan Castle room for (troops, spells, siege machines) at each Town Hall's best castle.
+# From houseofclashers.com/home-village/army-buildings/clan-castle
+CASTLE = {12: (40, 2, 1), 13: (45, 2, 1), 14: (45, 3, 1), 15: (50, 3, 1), 16: (50, 3, 2), 17: (55, 3, 2),
+          18: (55, 4, 2), 19: (60, 4, 2)}
 CP = "https://clashprogress.com/army/th"
 
 
@@ -190,7 +194,59 @@ for _bh in (9, 10):
 EDITABLE = {"army", "sides", "ability_after", "ability_every", "steps", "name"}
 
 
-def all_presets(edits, locked=None):
+def limits(level):
+    """The most space there is at a Town Hall."""
+    return {"troops": TROOP_SPACE[level], "spells": SPELL_SPACE,
+            **dict(zip(("cc_troops", "cc_spells", "cc_sieges"), CASTLE[level]))}
+
+
+def room(level, space=None):
+    """The space this account really has. -1 (or anything above the limit) means everything is maxed."""
+    return {k: top if (space or {}).get(k, -1) < 0 else min(top, space[k]) for k, top in limits(level).items()}
+
+
+def fill(space, units, table):
+    """Fills space with units, in this order, as many of each as fit."""
+    out = {}
+    for u in units:
+        n = space // table[u][0]
+        if n:
+            out[u] = n
+            space -= n * table[u][0]
+    return out
+
+
+def fit(preset, have, locked=()):
+    """Makes an army small enough. The unit that takes the most space loses one until it fits, then small
+    gaps are filled. An army that already fits is left alone."""
+    p = copy.deepcopy(preset)
+    for table, top, extra in ((TROOPS, have["troops"], SWAPS["troop"]), (SPELLS, have["spells"], SWAPS["spell"])):
+        mine = {u: n for u, n in p["army"].items() if u in table}
+        used = sum(table[u][0] * n for u, n in mine.items())
+        if used <= top:
+            continue
+        while used > top:
+            u = max(mine, key=lambda u: table[u][0] * mine[u])
+            mine[u] -= 1
+            used -= table[u][0]
+        own = sorted((u for u, n in mine.items() if n), key=lambda u: -table[u][0])
+        for u, n in fill(top - used, own + [u for u in extra if u not in locked], table).items():
+            mine[u] = mine.get(u, 0) + n
+        for u in [u for u in p["army"] if u in table]:
+            p["army"].pop(u)
+        p["army"].update({u: n for u, n in mine.items() if n})
+        p["resized"] = True
+    p["steps"] = [s for s in p["steps"] if s.get("unit", next(iter(p["army"]), None)) in p["army"]]
+    return p
+
+
+def castle(have):
+    """What to ask the clan for: dragons, and spells that help them."""
+    return {**fill(have["cc_troops"], ("Dragon", "Baby Dragon", "Balloon"), TROOPS),
+            **fill(have["cc_spells"], ("Rage Spell", "Freeze Spell"), SPELLS)}
+
+
+def all_presets(edits, locked=None, space=None):
     out = []
     for p in BUILTIN:
         q = copy.deepcopy(p)
@@ -198,15 +254,19 @@ def all_presets(edits, locked=None):
         q["edited"] = bool(edits.get(p["id"]))
         q.update({k: copy.deepcopy(v) for k, v in edits.get(p["id"], {}).items() if k in EDITABLE})
         q = without(q, (locked or {}).get(q["village"], ()))
+        q.update(resized=False, room=None, link="", castle={})
+        if q["village"] == "home":
+            q["room"] = room(q["level"], space)
+            q = fit(q, q["room"], (locked or {}).get("home", ()))
+            q["castle"] = castle(q["room"])
+            q["link"] = army_link(q["army"], q["castle"])
         q["housing"] = housing(q["army"])
-        q["space"] = TROOP_SPACE.get(q["level"]) if q["village"] == "home" else None
-        q["link"] = army_link(q["army"]) if q["village"] == "home" else ""
         out.append(q)
     return out
 
 
-def get(edits, preset_id, locked=None):
-    return next((p for p in all_presets(edits, locked) if p["id"] == preset_id), None)
+def get(edits, preset_id, locked=None, space=None):
+    return next((p for p in all_presets(edits, locked, space) if p["id"] == preset_id), None)
 
 
 # What takes the place of a unit you do not have, best first.
@@ -243,10 +303,13 @@ def housing(army):
             "spells": sum(SPELLS[u][0] * n for u, n in army.items() if u in SPELLS)}
 
 
-def army_link(army):
-    units = [f"{n}x{(TROOPS.get(u) or SIEGES[u])[1]}" for u, n in army.items() if u in TROOPS or u in SIEGES]
-    spells = [f"{n}x{SPELLS[u][1]}" for u, n in army.items() if u in SPELLS]
-    code = ("u" + "-".join(units) if units else "") + ("s" + "-".join(spells) if spells else "")
+def army_link(army, clan=None):
+    """The game's own share link. i and d are the Clan Castle's troops and spells, u and s are yours."""
+    code = ""
+    for letter, units, tables in (("i", clan or {}, (TROOPS,)), ("d", clan or {}, (SPELLS,)),
+                                  ("u", army, (TROOPS, SIEGES)), ("s", army, (SPELLS,))):
+        part = [f"{n}x{t[u][1]}" for u, n in units.items() for t in tables if u in t]
+        code += letter + "-".join(part) if part else ""
     return f"https://link.clashofclans.com/en?action=CopyArmy&army={code}"
 
 

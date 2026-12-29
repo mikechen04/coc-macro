@@ -180,7 +180,7 @@ class Manager:
     def preset_for(self, wid):
         def pick(where):
             prof = self.profile(wid)
-            chosen = presets.get(self.edits.data, prof["preset"][where], prof["locked"])
+            chosen = presets.get(self.edits.data, prof["preset"][where], prof["locked"], prof["space"])
             if not chosen or chosen["village"] != where:
                 chosen = presets.get(self.edits.data, config.DEFAULTS["preset"][where])
             return chosen
