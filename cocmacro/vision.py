@@ -1,0 +1,383 @@
+"""Reads the screen: text (OCR), numbers, colours, troop cards, and pictures you taught it.
+
+Buttons are found by their words, not by saved pictures, so any screen size works and small
+visual changes in the game do not break it. The game must be set to English.
+"""
+
+import difflib
+import os
+import re
+import threading
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from .space import Space
+
+OCR_THREADS = 2
+_LOOKALIKE = str.maketrans({"O": "0", "o": "0", "Q": "0", "D": "0", "l": "1", "I": "1", "|": "1", "i": "1",
+                            "S": "5", "s": "5", "B": "8", "Z": "2", "z": "2", "G": "6", "g": "9"})
+
+
+def key(text):
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def to_number(text):
+    """'1 234 567' -> 1234567. None when it is not a number."""
+    t = re.sub(r"[\s.,'’]", "", text)
+    if not t or sum(c.isdigit() for c in t) < len(t) / 2:
+        return None
+    t = t.translate(_LOOKALIKE)
+    return int(t) if t.isdigit() else None
+
+
+@dataclass
+class Text:
+    raw: str
+    x: int
+    y: int
+    w: int
+    h: int
+    score: float = 1.0
+
+    @property
+    def key(self):
+        return key(self.raw)
+
+    @property
+    def cx(self):
+        return self.x + self.w // 2
+
+    @property
+    def cy(self):
+        return self.y + self.h // 2
+
+
+class Reader:
+    """One shared OCR engine (loading it takes a second or two, so it is loaded once)."""
+
+    _engine, _lock = None, threading.Lock()
+
+    def read(self, img):
+        with Reader._lock:
+            if Reader._engine is None:
+                from rapidocr import RapidOCR
+                Reader._engine = RapidOCR(params={
+                    "Global.log_level": "critical",
+                    "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS})   # leaves the PC usable
+            r = Reader._engine(img, use_cls=False)
+        out = []
+        for box, txt, score in zip(r.boxes if r.boxes is not None else [], r.txts or [], r.scores or []):
+            xs, ys = [p[0] for p in box], [p[1] for p in box]
+            out.append(Text(txt, int(min(xs)), int(min(ys)), int(max(xs) - min(xs)), int(max(ys) - min(ys)),
+                            float(score)))
+        return out
+
+
+reader = Reader()
+
+
+class Screen:
+    """One screenshot with its text. Positions are real pixels."""
+
+    OCR_HEIGHT = 810
+
+    def __init__(self, img, texts=None):
+        self.img = img
+        self.h, self.w = img.shape[:2]
+        self.space = Space(self.w, self.h)
+        self._texts = texts
+
+    @property
+    def texts(self):
+        if self._texts is None:
+            f = min(1.0, self.OCR_HEIGHT / self.h)
+            small = self.img if f == 1 else cv2.resize(self.img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+            self._texts = [Text(t.raw, int(t.x / f), int(t.y / f), int(t.w / f), int(t.h / f), t.score)
+                           for t in reader.read(small)]
+        return self._texts
+
+    def add(self, texts):
+        self._texts = self.texts + texts
+        self.__dict__.pop("_all", None)
+
+    # --- words
+    def find(self, *labels, box=None):
+        """First text matching any label. Short labels must match exactly, long ones may be a bit off."""
+        for label in labels:
+            want = key(label)
+            for t in self.texts:
+                if box and not (box[0] <= t.cx <= box[2] and box[1] <= t.cy <= box[3]):
+                    continue
+                k = t.key
+                if k == want or (len(want) >= 5 and k and abs(len(k) - len(want)) <= 2
+                                 and difflib.SequenceMatcher(None, k, want).ratio() >= 0.82):
+                    return t
+        return None
+
+    def says(self, *phrases):
+        """True if any phrase appears anywhere, also when it is split over two lines."""
+        if not hasattr(self, "_all"):
+            self._all = "|".join(t.key for t in self.texts)
+            self._joined = key(" ".join(t.raw for t in self.texts))
+        return any(key(p) in self._all or key(p) in self._joined for p in phrases)
+
+    def region(self, box, scale=1.0):
+        x0, y0, x1, y1 = box
+        crop = self.img[y0:y1, x0:x1]
+        if crop.size == 0:
+            return []
+        if scale != 1.0:
+            crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        return [Text(t.raw, int(t.x / scale) + x0, int(t.y / scale) + y0, int(t.w / scale), int(t.h / scale), t.score)
+                for t in reader.read(crop)]
+
+    def numbers(self, box):
+        """Numbers inside a box, top to bottom: [(y, value)]. Pieces on one line are joined."""
+        scale = max(1.0, 1080 / self.h)
+        lines = []
+        for t in sorted(self.region(box, scale), key=lambda t: t.cy):
+            if lines and abs(lines[-1][0].cy - t.cy) < 14 * self.space.s:
+                lines[-1].append(t)
+            else:
+                lines.append([t])
+        out = []
+        for ln in lines:
+            v = to_number("".join(t.raw for t in sorted(ln, key=lambda t: t.x)))
+            if v is not None:
+                out.append((sum(t.cy for t in ln) // len(ln), v))
+        return out
+
+    # --- colours
+    def patch(self, box):
+        x0, y0, x1, y1 = box
+        return self.img[max(0, y0):y1, max(0, x0):x1]
+
+    def dimmed(self, t):
+        """True if the text's white letters are darkened: a window lies on top of them."""
+        p = self.patch((t.x, t.y, t.x + t.w, t.y + t.h))
+        return p.size == 0 or float(np.percentile(p.min(axis=2), 95)) < 190
+
+    def close_button(self):
+        """The red X of a window (the one nearest the top right), as (x, y)."""
+        hsv = cv2.cvtColor(self.img, cv2.COLOR_BGR2HSV)
+        red = (((hsv[..., 0] < 8) | (hsv[..., 0] > 172)) & (hsv[..., 1] > 130) & (hsv[..., 2] > 150)).astype(np.uint8)
+        red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        n, _, st, _ = cv2.connectedComponentsWithStats(red, 8)
+        s, best = self.space.s, None
+        for x, y, w, h, area in st[1:n]:
+            if not (34 * s <= w <= 105 * s and 34 * s <= h <= 105 * s and 0.75 <= w / h <= 1.35):
+                continue
+            if area < 0.45 * w * h or y > self.h * 0.6:
+                continue
+            mid = self.patch((x + w // 4, y + h // 4, x + 3 * w // 4, y + 3 * h // 4))
+            white = float((mid.min(axis=2) > 200).mean())
+            if 0.12 <= white <= 0.75 and (best is None or x - y > best[0]):
+                best = (x - y, (int(x + w // 2), int(y + h // 2)))
+        return best[1] if best else None
+
+    def price_colour(self, box, kinds=("gold", "elixir", "gems")):
+        """One of kinds or None, from the coin/drop/gem drawn next to a price. Grass looks like a gem."""
+        p = self.patch(box)
+        if p.size == 0:
+            return None
+        hsv = cv2.cvtColor(p, cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(int)
+        h, s, v = hsv[:, 0], hsv[:, 1], hsv[:, 2]
+        n = {"gold": ((h >= 18) & (h <= 34) & (s > 150) & (v > 170)).sum(),
+             "elixir": ((h >= 135) & (h <= 170) & (s > 90) & (v > 90)).sum(),
+             "gems": ((h >= 36) & (h <= 80) & (s > 110) & (v > 100)).sum()}
+        n = {k: n[k] for k in kinds}
+        best = max(n, key=n.get)
+        rest = sorted(n.values())[-2]
+        return best if n[best] >= 20 * self.space.s ** 2 and n[best] > 1.6 * rest else None
+
+    def has_gem(self, box):
+        """True if a gem icon may be on a green button. The gem's light facets are yellower than the button."""
+        p = self.patch(box)
+        if p.size == 0:
+            return False
+        hsv = cv2.cvtColor(p, cv2.COLOR_BGR2HSV).astype(int)
+        gem = (hsv[..., 0] >= 33) & (hsv[..., 0] <= 40) & (hsv[..., 1] > 100) & (hsv[..., 2] > 140)
+        return int(gem.sum()) > 25 * self.space.s ** 2
+
+    def storage_share(self, row):
+        """How full a storage bar is (0 to 1), or None. row 0 = gold, 1 = elixir, 2 = dark elixir.
+        The bar fills from the right, where its icon is."""
+        sp, s = self.space, self.space.s
+        left, right = sp.x(1666 if row == 2 else 1585), sp.x(1898)
+        y0 = int((20 + 62 * row) * s)
+        hsv = cv2.cvtColor(self.img[y0:y0 + int(60 * s), left:sp.x(1830)], cv2.COLOR_BGR2HSV).astype(int)
+        h, sat, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+        on = [(h >= 18) & (h <= 34) & (sat > 140) & (v > 160), (h >= 135) & (h <= 170) & (sat > 90) & (v > 130),
+              (h >= 115) & (h <= 160) & (sat > 60) & (v < 110) & (v > 15)][row]
+        best = 0
+        for line in on:                                  # the longest run from the right on any pixel row
+            off = np.flatnonzero(~line[::-1])
+            gaps = off[:-3][off[3:] - off[:-3] == 3] if len(off) > 3 else off[:0]     # 4 other pixels in a row
+            best = max(best, int(gaps[0]) if len(gaps) else len(line))
+        if best < 12 * s:
+            return None
+        return min(1.0, (best + right - sp.x(1830)) / (right - left))
+
+    # --- the troop bar
+    def cards(self):
+        """Middle x of each troop card. Cards have strong vertical edges and are about 108 px wide."""
+        s = self.space.s
+        y0, y1 = int(945 * s), int(1060 * s)
+        gray = cv2.cvtColor(self.img[y0:y1], cv2.COLOR_BGR2GRAY).astype(np.float32)
+        strong = (np.abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)) > 60).mean(axis=0) > 0.6
+        edges, start = [], None
+        for x, on in enumerate(np.append(strong, False)):
+            if on and start is None:
+                start = x
+            elif not on and start is not None:
+                edges.append((start + x - 1) / 2)
+                start = None
+        out, i = [], 0
+        while i < len(edges):
+            right = next((e for e in edges[i + 1:] if 96 * s <= e - edges[i] <= 122 * s), None)
+            if right is None:
+                i += 1
+                continue
+            out.append(round((edges[i] + right) / 2))
+            i = next(j for j, e in enumerate(edges) if e >= right - 1)
+            if edges[i] == right and i + 1 < len(edges) and edges[i + 1] - right < 20 * s:
+                i += 1                                   # skip the gap to the next card
+        return out
+
+    def card_box(self, cx):
+        s = self.space.s
+        return int(cx - 46 * s), int(955 * s), int(cx + 46 * s), int(1050 * s)
+
+    def card_used(self, cx):
+        """Cards with nothing left turn grey."""
+        p = self.patch(self.card_box(cx))
+        return p.size == 0 or float(cv2.cvtColor(p, cv2.COLOR_BGR2HSV)[..., 1].mean()) < 28
+
+    def card_counts(self, xs):
+        """{card x: number} for the cards that show 'x12'."""
+        s = self.space.s
+        out = {}
+        if not xs:
+            return out
+        texts = self.region((max(0, int(xs[0] - 70 * s)), int(900 * s), min(self.w, int(xs[-1] + 70 * s)),
+                             int(972 * s)), max(1.5, 1620 / self.h))
+        for t in texts:
+            m = re.fullmatch(r"[x×X*]?\s*([0-9OoIlSB]{1,3})", t.raw.strip())
+            if not m:
+                continue
+            n = to_number(m.group(1))
+            cx = min(xs, key=lambda c: abs(c - t.cx))
+            if n and abs(cx - t.cx) < 62 * s:
+                out[cx] = n
+        return out
+
+    # --- collectors
+    def bubbles(self):
+        """Full collectors show a small pale bubble with a coin or drop in it.
+        Returns {'gold': (x, y), 'elixir': ..., 'dark': ...}, at most one of each: one tap collects
+        every collector of that kind."""
+        s = self.space.s
+        hsv = cv2.cvtColor(self.img, cv2.COLOR_BGR2HSV)
+        h, sat, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+        pale = ((sat < 75) & (v > 165) & (h >= 15) & (h <= 45))
+        kinds = {"gold": (h >= 20) & (h <= 32) & (sat > 170) & (v > 190),
+                 "elixir": (h >= 128) & (h <= 168) & (sat > 140) & (v > 110),
+                 "dark": (v < 85) & (sat < 150)}
+        x_lo, x_hi = self.space.x(150), self.space.x(1660)
+        out = {}
+        for name, mask in kinds.items():
+            n, _, st, mid = cv2.connectedComponentsWithStats(mask.astype(np.uint8), 8)
+            best = None
+            for (x, y, w, hh, area), (mx, my) in zip(st[1:n], mid[1:n]):
+                if not (15 * s <= w <= 42 * s and 17 * s <= hh <= 44 * s) or area < 0.4 * w * hh:
+                    continue
+                if not (x_lo < mx < x_hi and 90 * s < my < 880 * s):
+                    continue
+                m = max(3, int(7 * s))
+                x0, y0, x1, y1 = max(0, x - m), max(0, y - m), x + w + m, y + hh + m
+                ring = np.ones((y1 - y0, x1 - x0), bool)
+                ring[y - y0:y - y0 + hh, x - x0:x - x0 + w] = False
+                area_pale = pale[y0:y1, x0:x1]
+                ring = ring[:area_pale.shape[0], :area_pale.shape[1]]
+                share = float(area_pale[ring].mean())
+                if share > 0.5 and (best is None or share > best[0]):
+                    best = (share, (int(mx), int(my)))
+            if best:
+                out[name] = best[1]
+        return out
+
+    def deploy_line(self):
+        """Hull of the thin red no-deploy line drawn around a base, or None."""
+        b, g, r = (self.img[..., i].astype(np.int16) for i in range(3))
+        m = ((r > 95) & (r - g > 38) & (r - b > 42) & (g < 120)).astype(np.uint8)
+        s = self.space.s
+        m[:int(110 * s)] = 0
+        m[int(760 * s):, :int(480 * s)] = 0
+        m[int(900 * s):] = 0
+        m[int(640 * s):, self.space.x(1640):] = 0
+        n, lab, st, _ = cv2.connectedComponentsWithStats(m, 8)
+        keep = np.zeros_like(m)
+        for i in range(1, n):
+            x, y, w, h, area = st[i]
+            if (w * w + h * h) ** 0.5 > 40 * s and area < 0.3 * w * h:   # long and thin
+                keep[lab == i] = 1
+        pts = cv2.findNonZero(keep)
+        if pts is None or len(pts) < 900 * s:
+            return None
+        return cv2.convexHull(pts).reshape(-1, 2)
+
+
+# --- pictures taught by the user -------------------------------------------------------------
+
+TEACHABLE = {
+    "boat_home": "The boat in your home village (sails to the Builder Base)",
+    "boat_builder": "The boat in your Builder Base (sails home)",
+    "elixir_cart": "The Elixir Cart in your Builder Base",
+    "clock_tower": "The Clock Tower in your Builder Base",
+    "loot_cart": "The Loot Cart in your home village",
+}
+
+
+class Taught:
+    """Small pictures cut out on the Teach page. They are resized to the current screen."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        os.makedirs(folder, exist_ok=True)
+
+    def path(self, name):
+        if name not in TEACHABLE:
+            raise ValueError("Unknown picture")
+        return os.path.join(self.folder, name + ".png")
+
+    def save(self, name, img, box):
+        """box is in pixels of img. Pictures are stored as if the screen were 1080 high."""
+        x0, y0, x1, y1 = (int(v) for v in box)
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(img.shape[1], x1), min(img.shape[0], y1)
+        if x1 - x0 < 12 or y1 - y0 < 12:
+            raise ValueError("Draw a bigger box")
+        f = 1080 / img.shape[0]
+        crop = cv2.resize(img[y0:y1, x0:x1], None, fx=f, fy=f)
+        with open(self.path(name), "wb") as fh:            # cv2.imwrite fails on some Windows paths
+            fh.write(cv2.imencode(".png", crop)[1].tobytes())
+
+    def have(self):
+        return [n for n in TEACHABLE if os.path.isfile(self.path(n))]
+
+    def find(self, name, screen, threshold=0.72):
+        if not os.path.isfile(self.path(name)):
+            return None
+        tpl = cv2.imdecode(np.fromfile(self.path(name), np.uint8), cv2.IMREAD_COLOR)
+        best = (0.0, None)
+        for zoom in (0.8, 0.9, 1.0, 1.1, 1.25):
+            f = zoom * screen.h / 1080
+            t = cv2.resize(tpl, None, fx=f, fy=f)
+            if t.shape[0] >= screen.h or t.shape[1] >= screen.w or min(t.shape[:2]) < 8:
+                continue
+            _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(screen.img, t, cv2.TM_CCOEFF_NORMED))
+            if score > best[0]:
+                best = (score, (x + t.shape[1] // 2, y + t.shape[0] // 2))
+        return best[1] if best[0] >= threshold else None

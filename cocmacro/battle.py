@@ -1,0 +1,569 @@
+"""Finding a base, dropping the army, and leaving once the loot is gone."""
+
+import random
+
+import cv2
+import numpy as np
+
+from .presets import kind_of
+from .screens import attack_button, classify
+
+LOOT = ("gold", "elixir", "dark")
+DARK_WORTH = 60          # 1 dark elixir counts like 60 gold when loot is added up
+# The buildable diamond when fully zoomed out, on the 1920x1080 reference screen.
+MID, HALF_W, TOP, BOTTOM = (974, 525), 734, 515, 580
+# Parts of the battle screen covered by buttons.
+COVERED = [(0, 0, 340, 270), (1575, 0, 345, 280), (810, 0, 310, 105), (0, 750, 480, 200), (1600, 700, 320, 210),
+           (0, 890, 1920, 190)]
+SIDES = {"top left": ("left", "top"), "top right": ("top", "right"), "bottom right": ("right", "bottom"),
+         "bottom left": ("bottom", "left")}
+
+
+# ---------------------------------------------------------------------- loot
+def read_loot(sc):
+    out, s = {}, sc.space.s
+    for y, v in sc.numbers(sc.space.box(74, 100, 250, 150, "l")):
+        name = "gold" if y < 148 * s else "elixir" if y < 196 * s else "dark"
+        out.setdefault(name, v)
+    return out
+
+
+def worth(loot):
+    return loot.get("gold", 0) + loot.get("elixir", 0) + DARK_WORTH * loot.get("dark", 0)
+
+
+def loot_ok(loot, rules, skipped=0):
+    """How many of your minimums must be met: 'all', 'few' (two of them) or 'one'. Minimums drop by 10%
+    after each `relax_after` skipped bases, so it never searches forever. 0 as maximum = no limit."""
+    ease = 0.9 ** (skipped // rules["relax_after"]) if rules["relax_after"] else 1.0
+    checks = []
+    for r in LOOT:
+        lo, hi = rules[r]
+        if lo <= 0 and hi <= 0:
+            continue
+        v = loot.get(r)
+        if v is None:
+            checks.append(False)
+            continue
+        if hi > 0 and v > hi:
+            return False
+        if lo > 0:
+            checks.append(v >= lo * ease)
+    if not checks:
+        return True
+    need = {"all": len(checks), "few": min(2, len(checks)), "one": 1}[rules["match"]]
+    return sum(checks) >= need
+
+
+# ---------------------------------------------------------------------- where to drop
+def covered(x, y, s, w):
+    """x, y in real pixels."""
+    ref_y = y / s
+    for bx, by, bw, bh in COVERED:
+        left = bx * s if bx < 640 else w - (1920 - bx) * s if bx > 1280 else w / 2 + (bx - 960) * s
+        right = left + bw * s
+        if bw == 1920:
+            left, right = 0, w
+        if left <= x <= right and by <= ref_y <= by + bh:
+            return True
+    return False
+
+
+def corner(space, name, out):
+    x, y = MID
+    dx, dy = {"left": (-HALF_W, 0), "right": (HALF_W, 0), "top": (0, -TOP), "bottom": (0, BOTTOM)}[name]
+    return np.array([space.w / 2 + (x + dx * out - 960) * space.s, (y + dy * out) * space.s])
+
+
+def side_points(space, side, n, out=1.05):
+    """n points along one side of the base, just outside the buildable area."""
+    a, b = (corner(space, c, out) for c in SIDES[side])
+    line = [a + (b - a) * t for t in np.linspace(0.04, 0.96, 60)]
+    ok = [p for p in line if 12 < p[0] < space.w - 12 and 12 < p[1] < space.h and not covered(*p, space.s, space.w)]
+    if not ok:
+        return []
+    idx = np.linspace(0, len(ok) - 1, n).round().astype(int) if n > 1 else [len(ok) // 2]
+    return [(int(ok[i][0]), int(ok[i][1])) for i in idx]
+
+
+def ring_points(sc, n):
+    """n points around a Builder Base, outside its red line (or outside a safe oval)."""
+    sp, hull = sc.space, sc.deploy_line()
+    pts = []
+    if hull is not None:
+        mid = hull.mean(axis=0)
+        grown = [mid + (p - mid) * (1 + 48 * sp.s / max(1.0, np.linalg.norm(p - mid))) for p in hull]
+        loop = np.array(grown + grown[:1])
+        seg = np.linalg.norm(np.diff(loop, axis=0), axis=1)
+        dist = np.concatenate([[0], np.cumsum(seg)])
+        for d in np.linspace(0, dist[-1], 73)[:-1]:
+            pts.append((np.interp(d, dist, loop[:, 0]), np.interp(d, dist, loop[:, 1])))
+    else:
+        for a in np.linspace(0, 2 * np.pi, 73)[:-1]:
+            pts.append((sp.w / 2 + 640 * sp.s * np.cos(a), (470 + 370 * np.sin(a)) * sp.s))
+    ok = [(int(x), int(y)) for x, y in pts
+          if 12 < x < sp.w - 12 and 12 < y < sp.h and not covered(x, y, sp.s, sp.w)]
+    if not ok:
+        return []
+    return [ok[int(i)] for i in np.linspace(0, len(ok), n, endpoint=False)]
+
+
+def far_apart(points):
+    """Reorders points so that each next one is as far as possible from those before it."""
+    left, out = list(points), []
+    while left:
+        p = left[0] if not out else max(left, key=lambda q: min((q[0] - o[0]) ** 2 + (q[1] - o[1]) ** 2 for o in out))
+        left.remove(p)
+        out.append(p)
+    return out
+
+
+# ---------------------------------------------------------------------- which card is what
+def name_cards(xs, counts, army):
+    """Matches the cards on the troop bar with the preset. The bar always goes troops, siege, heroes,
+    spells; heroes and siege machines have no number. Returns [{'x','unit','kind','count'}]."""
+    plain = [i for i, x in enumerate(xs) if x not in counts]
+    first, last = (plain[0], plain[-1]) if plain else (len(xs), len(xs))
+    troops = {u: n for u, n in army.items() if kind_of(u) == "troop"}
+    spells = {u: n for u, n in army.items() if kind_of(u) == "spell"}
+    siege = [u for u in army if kind_of(u) == "siege"]
+    cards = []
+    for i, x in enumerate(xs):
+        n = counts.get(x)
+        if n is None and first <= i <= last:
+            cards.append({"x": x, "unit": "", "kind": "hero", "count": 1})
+            continue
+        if not plain:                                       # no heroes: spells start where troops run out
+            group = "spell" if i >= len(xs) - len(spells) else "troop"
+        else:
+            group = "troop" if i < first else "spell"
+        cards.append({"x": x, "unit": "", "kind": group, "count": n or 1})
+    for group, wanted in (("troop", dict(troops)), ("spell", dict(spells))):
+        mine = [c for c in cards if c["kind"] == group]
+        for c in mine:                                      # exact counts first
+            u = next((u for u, n in wanted.items() if n == c["count"]), None)
+            if u:
+                c["unit"] = u
+                wanted.pop(u)
+        for c in mine:                                      # then whatever is left, in order
+            if not c["unit"] and wanted:
+                c["unit"] = next(iter(wanted))
+                wanted.pop(c["unit"])
+    first_hero = next((c for c in cards if c["kind"] == "hero"), None)
+    if siege and first_hero:
+        first_hero.update(unit=siege[0], kind="siege")
+    return cards
+
+
+# ---------------------------------------------------------------------- home village
+def home_attack(bot, preset):
+    """One attack from village to results. Returns the loot taken, or None if there was no battle."""
+    if not start_search(bot):
+        return None
+    loot = search(bot)
+    if loot is None:
+        return None
+    start = bot.clock.time()
+    drop_army(bot, preset)
+    taken = watch(bot, loot, start, preset)
+    bot.stats["attacks"] += 1
+    for r in LOOT:
+        bot.stats[r] += taken.get(r, 0)
+    bot.log.info("Attack %d done. Took %s gold, %s elixir, %s dark elixir", bot.stats["attacks"],
+                 *(f"{taken.get(r, 0):,}" for r in LOOT))
+    return taken
+
+
+def start_search(bot):
+    from .bot import Fatal, Stuck
+    bot.do("Opening the attack menu")
+    end, army_taps = bot.clock.time() + 100, 0
+    while bot.clock.time() < end:
+        sc = bot.shot()
+        state = classify(sc)
+        if state in ("scouting", "prepare"):
+            return True
+        if state == "village":
+            bot.zoom_out()
+            t = attack_button(bot.shot())
+            if t:
+                bot.tap_text(t)
+            bot.sleep(1.2)
+        elif state == "attack_menu":
+            bot.tap_text(sc.find("Find a Match"))
+            bot.sleep(1.5)
+        elif state == "army":
+            army_taps += 1
+            if army_taps == 1 and bot.cfg["request_troops"]:
+                request_troops(bot, sc)
+                continue
+            if army_taps > 4:
+                raise Fatal("The game would not start a battle. Check that your army is full, then press Start.")
+            bot.tap_text(sc.find("Attack!", box=sc.space.box(1350, 780, 570, 260)))
+            bot.do("Searching for a base")
+            bot.sleep(3)
+        elif state == "dialog" and sc.says("shield", "guard"):
+            t = sc.find("Okay", "Attack", "Continue")
+            if bot.cfg["safety"]["break_shield"] and t:
+                bot.log.info("Attacking with a shield on, so the shield ends")
+                bot.tap_text(t)
+                bot.sleep(2)
+            else:
+                raise Fatal("Your shield is on and 'Attack with a shield' is off.")
+        elif sc.says("train an army", "army is empty", "no troops"):
+            raise Fatal("Your army is empty. Load the preset's army on the Attacks page first.")
+        elif state in ("unknown", "loading"):
+            bot.sleep(1.5)                               # clouds while searching
+        else:
+            bot.handle(state, sc)
+    raise Stuck("The search did not start")
+
+
+def request_troops(bot, sc):
+    """Asks the clan for troops. While the request is recharging, that same button costs gems and
+    shows a number, so it is only pressed when nothing at all is written on or near it."""
+    sp = sc.space
+    area = sp.box(1590, 780, 240, 105, "r")
+    if any(ch.isdigit() for t in sc.region(area, max(1.5, 1620 / sc.h)) for ch in t.raw) or \
+            sc.has_gem(area):
+        return
+    p = cv2.cvtColor(sc.patch(sp.box(1640, 805, 130, 62, "r")), cv2.COLOR_BGR2HSV)
+    if float(((p[..., 0] > 32) & (p[..., 0] < 50) & (p[..., 1] > 110)).mean()) < 0.25:
+        return                                           # not the green button (already asked, or no clan)
+    bot.tap_ref(1705, 838, "r")
+    bot.sleep(1.2)
+    sc = bot.shot()
+    send = sc.find("Send")
+    if send and sc.says("request") and not sc.says("gems"):
+        bot.tap_text(send)
+        bot.log.info("Asked the clan for troops")
+        bot.sleep(1)
+    elif classify(sc) != "army":
+        bot.close_window(sc)
+
+
+def search(bot):
+    from .bot import Stuck
+    rules, skipped, blank = bot.cfg["loot"], 0, bot.clock.time()
+    while True:
+        sc = bot.shot()
+        next_btn = next((t for t in sc.region(sc.space.box(1500, 720, 420, 190, "r")) if t.key == "next"), None)
+        loot = read_loot(sc)
+        if not next_btn or "gold" not in loot:
+            state = classify(sc)
+            if state == "prepare" and loot:
+                bot.log.info("No Next button (low on gold?), so this base is attacked")
+                return loot
+            if state in ("unknown", "loading", "scouting", "prepare"):
+                if bot.clock.time() - blank > 60:
+                    bot.save_shot("search")
+                    raise Stuck("No base showed up")
+                bot.sleep(0.8)
+                continue
+            if state == "village":
+                return None
+            if state == "battle":                        # the 30 seconds ran out
+                return loot or None
+            bot.handle(state, sc)
+            continue
+        bot.sleep(0.4)
+        again = read_loot(bot.shot())                    # numbers count up when a base appears
+        if again != loot:
+            continue
+        bot.stats["searches"] += 1
+        bot.do(f"Looking at base {skipped + 1}: {loot.get('gold', 0):,} gold, {loot.get('elixir', 0):,} elixir")
+        if loot_ok(loot, rules, skipped):
+            bot.log.info("Attacking a base with %s gold, %s elixir, %s dark elixir",
+                         *(f"{loot.get(r, 0):,}" for r in LOOT))
+            return loot
+        skipped += 1
+        bot.tap_text(next_btn)
+        blank = bot.clock.time()
+        bot.sleep(1.8)
+
+
+def _changed(a, b):
+    return a.shape != b.shape or float(np.abs(a.astype(np.int16) - b).mean()) > 7
+
+
+class Drop:
+    """Drops one army. Checks after each card that the troops really came out."""
+
+    def __init__(self, bot, preset):
+        self.bot, self.preset = bot, preset
+        sc = bot.shot()
+        self.space = sc.space
+        xs = sc.cards()
+        counts = sc.card_counts(xs)
+        self.cards = name_cards(xs, counts, preset["army"])
+        self.done = set()
+        names = list(SIDES)
+        random.shuffle(names)
+        # The bottom sides are partly hidden behind buttons, so a one-side attack comes from the top.
+        names.sort(key=lambda s: s.startswith("bottom") if preset["sides"] < 4 else 0)
+        self.sides = names[:preset["sides"]]
+        self.out = 1.05
+        bot.log.debug("Cards: %s", [(c["unit"] or c["kind"], c["count"]) for c in self.cards])
+
+    def select(self, card):
+        self.bot.tap((card["x"], int(1000 * self.space.s)))
+
+    def points(self, how, n):
+        per = [max(1, n // len(self.sides) + (i < n % len(self.sides))) for i in range(len(self.sides))]
+        pts = []
+        for side, k in zip(self.sides, per):
+            line = side_points(self.space, side, max(k, 9), self.out)
+            if not line:
+                continue
+            if how == "middle":
+                pts += [line[len(line) // 2]] * k
+            elif how == "ends":
+                pts += [line[1] if i % 2 == 0 else line[-2] for i in range(k)]
+            else:
+                pts += [line[round(i * (len(line) - 1) / max(1, k - 1))] if k > 1 else line[len(line) // 2]
+                        for i in range(k)]
+        return pts[:n]
+
+    def drop(self, card, how, count=None):
+        """Drops `count` (or all) of a card. If nothing comes out, moves further out and retries."""
+        bot = self.bot
+        want = min(count or card["count"], card["count"])
+        for out in (self.out, 1.12, 0.97, 1.2):
+            self.out = out
+            sc = bot.shot()
+            before = sc.patch(sc.card_box(card["x"])).copy()
+            self.select(card)
+            bot.sleep(0.15)
+            pts = self.points(how, want)
+            bot.check()
+            if not pts:
+                return False
+            bot.dev.taps(pts)
+            bot.sleep(0.4)
+            sc = bot.shot()
+            now = sc.card_counts([c["x"] for c in self.cards]).get(card["x"])
+            if sc.card_used(card["x"]):
+                card["count"] = 0
+                return True
+            if card["kind"] in ("hero", "siege"):
+                if _changed(before, sc.patch(sc.card_box(card["x"]))):
+                    card["count"] = 0
+                    return True
+                continue
+            if now is not None and now < card["count"]:
+                left_of_want = want - (card["count"] - now)
+                card["count"] = now
+                if left_of_want <= 0:
+                    return True
+                want = left_of_want                      # some landed on a bad spot: do the rest again
+        return card["count"] == 0
+
+    def spell(self, card, count, depth, spread):
+        n = min(count, card["count"])
+        mid = np.array(corner(self.space, "left", 0))
+        pts = []
+        for i in range(n):
+            side = self.sides[i % len(self.sides)]
+            line = side_points(self.space, side, 9)
+            if not line:
+                continue
+            a, b = np.array(line[0], float), np.array(line[-1], float)
+            along = 0.5 + spread * ((i + 1) / (n + 1) - 0.5) if n > 1 else 0.5
+            p = a + (b - a) * along
+            p = p + (mid - p) * depth
+            pts.append((int(p[0]), int(p[1])))
+        if pts:
+            self.select(card)
+            self.bot.sleep(0.15)
+            self.bot.dev.taps(pts, gap=0.15)
+            card["count"] -= len(pts)
+
+    def run(self):
+        bot = self.bot
+        for step in self.preset["steps"]:
+            bot.check()
+            do = step["do"]
+            if do == "wait":
+                bot.sleep(step["s"])
+            elif do == "heroes":
+                for c in self.cards:
+                    if c["kind"] in ("hero", "siege") and c["count"]:
+                        self.drop(c, "line" if c["kind"] == "hero" else "middle")
+            elif do == "rest":
+                for c in self.cards:
+                    if c["kind"] == "troop" and c["count"]:
+                        self.drop(c, "line")
+            else:
+                for c in [c for c in self.cards if c["unit"] == step["unit"] and c["count"] > 0]:
+                    if do == "deploy":
+                        self.drop(c, step["how"], step.get("count"))
+                    else:
+                        self.spell(c, step["count"], step["depth"], step["spread"])
+        for c in self.cards:                             # nothing stays behind (bonus and event troops too)
+            if c["kind"] != "spell" and c["count"] > 0:
+                self.drop(c, "line")
+
+
+def drop_army(bot, preset):
+    from .bot import Stuck
+    bot.do("Dropping the army")
+    bot.zoom_out()
+    d = Drop(bot, preset)
+    if not d.cards:
+        bot.save_shot("no-cards")
+        leave(bot, bot.shot())
+        raise Stuck("The troop bar could not be read")
+    bot.drop = d
+    d.run()
+    bot.ability_at = bot.clock.time() + preset["ability_after"]
+
+
+def watch(bot, first, start, preset):
+    """Watches the fight and leaves once the loot left is below your limit."""
+    from .bot import Stuck
+    rules = bot.cfg["loot"]
+    left, last_change = dict(first), bot.clock.time()
+    limit = rules["end_percent"] / 100
+    ability_done = False
+    while True:
+        sc = bot.shot()
+        state = classify(sc)
+        now = bot.clock.time()
+        if state in ("results", "village", "chest"):
+            break
+        if state not in ("battle", "prepare", "scouting", "unknown", "loading"):
+            bot.handle(state, sc)
+            continue
+        if state == "battle":
+            seen = {r: v for r, v in read_loot(sc).items() if v <= left.get(r, 0)}      # loot only goes down
+            if any(v < left[r] for r, v in seen.items()):
+                last_change = now
+            left.update(seen)
+        share = worth(left) / max(1, worth(first))
+        bot.do(f"Fighting: {share:.0%} of the loot is left")
+        if not ability_done and now >= bot.ability_at:
+            ability_done = True
+            for c in bot.drop.cards:
+                if c["kind"] == "hero":
+                    bot.drop.select(c)
+                    bot.sleep(0.2)
+        has_star = sc.find("End Battle", box=sc.space.box(0, 700, 420, 220)) is not None
+        may_leave = rules["leave_early"] and (has_star or not rules["need_star"])
+        if state == "battle" and may_leave:
+            if share <= limit:
+                bot.log.info("Only %.0f%% of the loot is left, so the battle ends here", share * 100)
+                leave(bot, sc)
+                break
+            if rules["stall_seconds"] and now - last_change > rules["stall_seconds"]:
+                bot.log.info("No new loot for %d seconds, so the battle ends here", rules["stall_seconds"])
+                leave(bot, sc)
+                break
+        if now - start > 300:
+            raise Stuck("The battle did not end")
+        bot.sleep(1.2)
+    return {r: max(0, first.get(r, 0) - left.get(r, 0)) for r in LOOT} | {"worth": 1 - worth(left) / max(1, worth(first))}
+
+
+def leave(bot, sc):
+    """Surrender or End Battle, then its Okay. This Okay is only pressed right after that button."""
+    t = sc.find("End Battle", "Surrender", box=sc.space.box(0, 700, 420, 220))
+    if not t:
+        bot.sleep(1)
+        return
+    bot.tap_text(t)
+    for _ in range(4):
+        bot.sleep(0.8)
+        sc = bot.shot()
+        ok = sc.find("Okay", "Yes")
+        if ok and not sc.says("gems"):
+            bot.tap_text(ok)
+            bot.sleep(1.5)
+            return
+        if classify(sc) in ("results", "village"):
+            return
+
+
+# ---------------------------------------------------------------------- Builder Base
+def builder_attack(bot, preset):
+    from .bot import Fatal, Stuck
+    bot.do("Opening the Builder Base attack menu")
+    quick = bot.cfg["builder_mode"] == "quick"
+    start, stage, fighting_since, cards, last_ability, points = bot.clock.time(), 0, None, [], 0, []
+    while bot.clock.time() - start < 480:
+        sc = bot.shot()
+        state = classify(sc)
+        now = bot.clock.time()
+        if state == "village":
+            if stage:
+                break
+            bot.zoom_out()
+            t = attack_button(bot.shot())
+            if t:
+                bot.tap_text(t)
+            bot.sleep(1.2)
+        elif state == "builder_menu":
+            if sc.says("train an army", "army is empty"):
+                raise Fatal("Your Builder Base army is empty. Fill it once in the game, then press Start.")
+            bot.tap_text(sc.find("Find Now!"))
+            bot.do("Searching for a Builder Base")
+            bot.sleep(3)
+        elif state == "prepare" and stage < 2:
+            stage += 1
+            bot.do(f"Builder Base stage {stage}: dropping troops")
+            cards, points = drop_builder(bot, preset, stage)
+            fighting_since = last_ability = bot.clock.time()
+        elif state in ("battle", "prepare"):
+            bot.do(f"Builder Base stage {max(1, stage)}: fighting")
+            if stage == 0:
+                stage = 1
+                cards, points = drop_builder(bot, preset, stage)
+                fighting_since = last_ability = bot.clock.time()
+            elif quick and now - fighting_since > 8:
+                leave(bot, sc)
+            elif now - last_ability >= max(preset["ability_every"], 3) and now - fighting_since >= preset["ability_after"]:
+                last_ability = now
+                live = [x for x in cards if not sc.card_used(x)]
+                if live:
+                    bot.dev.taps([(x, int(1000 * sc.space.s)) for x in live], gap=0.1)
+            bot.sleep(1.5)
+        elif state == "results":
+            bot.handle(state, sc)
+            break
+        elif state in ("unknown", "loading"):
+            bot.sleep(1.5)
+        else:
+            bot.handle(state, sc)
+    else:
+        raise Stuck("The Builder Base battle did not end")
+    bot.stats["attacks"] += 1
+    return {}
+
+
+def drop_builder(bot, preset, stage):
+    """Every card at its own spot, as far apart as possible."""
+    if stage == 1:
+        bot.zoom_out()
+    sc = bot.shot()
+    xs = sc.cards()
+    counts = sc.card_counts(xs)
+    spots = far_apart(ring_points(sc, 12))
+    if not xs or not spots:
+        bot.save_shot("builder-no-cards")
+        bot.once("bb-cards", "The Builder Base troop bar could not be read")
+        return xs, spots
+    y = int(1000 * sc.space.s)
+    at = 0
+    for x in xs:
+        if sc.card_used(x):
+            continue
+        for _ in range(4):                               # a spot can be blocked: try the next one
+            before = bot.shot().patch(sc.card_box(x)).copy()
+            spot = spots[at % len(spots)]
+            at += 1
+            bot.tap((x, y))
+            bot.sleep(0.15)
+            bot.dev.taps([spot] * max(1, counts.get(x, 1)))
+            bot.sleep(0.35)
+            if _changed(before, bot.shot().patch(sc.card_box(x))):
+                break
+    return xs, spots

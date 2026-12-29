@@ -1,0 +1,237 @@
+"""Runs one bot per emulator copy, each in its own thread, and keeps their stats and logs."""
+
+import base64
+import collections
+import logging
+import os
+import subprocess
+import sys
+import threading
+import time
+
+import cv2
+
+from . import adb, config, presets
+from .bot import Bot, Fatal, Stopped
+from .screens import classify, village
+from .shell import HOTKEYS, Hotkeys
+from .vision import TEACHABLE, Screen, Taught
+
+COUNTED = ("attacks", "searches", "walls", "gold", "elixir", "dark", "restarts", "gem_offers_closed")
+
+
+def notify(title, text):
+    """A Windows notification. Does nothing on other systems."""
+    if sys.platform != "win32":
+        return
+    script = ("Add-Type -AssemblyName System.Windows.Forms;$n=New-Object System.Windows.Forms.NotifyIcon;"
+              "$n.Icon=[System.Drawing.SystemIcons]::Information;$n.Visible=$true;"
+              "$n.ShowBalloonTip(10000,$env:COC_T,$env:COC_M,'Info');Start-Sleep 11;$n.Dispose()")
+    subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
+                     env={**os.environ, "COC_T": title, "COC_M": text}, creationflags=adb.NO_WINDOW)
+
+
+class ListHandler(logging.Handler):
+    def __init__(self, lines):
+        super().__init__(logging.INFO)
+        self.lines = lines
+
+    def emit(self, r):
+        self.lines.append({"t": r.created, "level": r.levelname.lower(), "text": r.getMessage()})
+
+
+class Worker:
+    def __init__(self, emu, manager):
+        self.emu, self.m = emu, manager
+        self.lines = collections.deque(maxlen=400)
+        self.log = logging.getLogger(f"coc.{emu['id']}")
+        self.log.setLevel(logging.DEBUG)
+        self.log.handlers = [ListHandler(self.lines)]
+        fh = logging.FileHandler(os.path.join(config.data_dir(), f"log-{emu['id']}.txt"), encoding="utf-8")
+        fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        self.log.addHandler(fh)
+        self.log.propagate = False
+        self.bot = self.thread = None
+        self.state, self.error = "stopped", ""
+
+    def device(self):
+        s = self.m.settings.data["app"]
+        return self.m.make_device(self.emu["serial"], s.get("adb", ""), s.get("ld_dir", ""), self.emu.get("ld_index"))
+
+    def start(self):
+        if self.thread and self.thread.is_alive():
+            if self.bot and self.state == "paused":
+                self.bot.pause_flag, self.state = False, "running"
+            return
+        self.error, self.state = "", "running"
+        self.thread = threading.Thread(target=self._run, daemon=True, name=self.emu["id"])
+        self.thread.start()
+
+    def _run(self):
+        name = self.emu["name"]
+        try:
+            self.bot = Bot(self.device(), self.m.profile(self.emu["id"]), self.m.preset_for(self.emu["id"]),
+                           self.m.taught, self.log, os.path.join(config.data_dir(), "screens"))
+            self.bot.run()
+            notify("Clash macro finished", f"{name}: {self.bot.action}")
+        except Stopped:
+            self.log.info("Stopped")
+        except (Fatal, adb.DeviceError) as e:
+            self.error = str(e)
+            self.log.error("%s", e)
+            notify("Clash macro stopped", f"{name}: {e}")
+        except Exception as e:                        # a bug: say so instead of dying silently
+            self.error = f"Unexpected error: {e}"
+            self.log.exception("Unexpected error")
+            notify("Clash macro stopped", f"{name}: {self.error}")
+        finally:
+            self.state = "stopped"
+            if self.bot:
+                self.m.add_totals(self.emu["id"], self.bot.stats)
+                self.bot.ended = time.time()
+
+    def pause(self):
+        if self.bot and self.state == "running":
+            self.bot.pause_flag, self.state = True, "paused"
+
+    def stop(self):
+        if self.bot:
+            self.bot.stop_flag = True
+        if self.thread and self.thread.is_alive():
+            self.state = "stopping"
+
+    def view(self):
+        b, live = self.bot, self.state != "stopped"
+        stats = dict(b.stats) if b else {}
+        total = dict(self.m.totals.data.get(self.emu["id"], {}))
+        run_time = (time.time() if live else getattr(b, "ended", time.time())) - stats["started"] if stats else 0
+        if live and stats:                            # finished runs are already in the totals
+            for k in COUNTED:
+                total[k] = total.get(k, 0) + stats.get(k, 0)
+            total["seconds"] = total.get("seconds", 0) + run_time
+        return {**self.emu, "state": self.state, "error": self.error, "action": b.action if b and live else "",
+                "stats": stats, "seconds": run_time, "total": total, "log": list(self.lines)[-120:]}
+
+
+class Manager:
+    def __init__(self, make_device=adb.Device, discover=adb.discover):
+        self.make_device, self.discover = make_device, discover
+        self.settings = config.Store("settings.json", {"app": {"adb": "", "ld_dir": ""}, "profiles": {}, "last": []})
+        self.edits = config.Store("presets.json", {})
+        self.totals = config.Store("stats.json", {})
+        self.taught = Taught(os.path.join(config.data_dir(), "taught"))
+        self.workers, self.lock = {}, threading.RLock()
+        self.shots = {}
+        self.current = None                           # the tab that is open: hotkeys act on it
+        self.hotkeys = Hotkeys(self.press)
+        for emu in self.settings.data.get("last", []):
+            self.workers[emu["id"]] = Worker({**emu, "online": False, "running": False}, self)
+
+    # --- emulators
+    def scan(self, probe=False):
+        s = self.settings.data["app"]
+        found = self.discover(s.get("adb", ""), s.get("ld_dir", ""), probe)
+        with self.lock:
+            for emu in found:
+                if emu["id"] in self.workers:
+                    self.workers[emu["id"]].emu.update(emu)
+                else:
+                    self.workers[emu["id"]] = Worker(emu, self)
+            ids = {e["id"] for e in found}
+            for i, w in list(self.workers.items()):
+                if i not in ids:
+                    w.emu["online"] = False
+                    if w.state == "stopped":
+                        del self.workers[i]
+            self.settings.data["last"] = [w.emu for w in self.workers.values()]
+            self.settings.save()
+        return found
+
+    def worker(self, wid):
+        w = self.workers.get(wid)
+        if not w:
+            raise ValueError("That emulator is not in the list. Press Refresh on the Emulators page.")
+        return w
+
+    # --- hotkeys and the tray menu
+    def set_hotkeys(self, new=None):
+        app = self.settings.data["app"]
+        self.hotkeys.set({**HOTKEYS, **app.get("hotkeys", {}), **(new or {})})      # raises if one is not possible
+        app["hotkeys"] = dict(self.hotkeys.keys)
+        self.settings.save()
+
+    def press(self, what):
+        w = self.workers.get(self.current) or next(iter(self.workers.values()), None)
+        if w:
+            {"start": w.start, "stop": w.stop, "pause": w.start if w.state == "paused" else w.pause}[what]()
+
+    # --- settings
+    def profile(self, wid):
+        return config.merge(config.DEFAULTS, self.settings.data["profiles"].get(wid, {}))
+
+    def set_profile(self, wid, new):
+        self.settings.data["profiles"][wid] = config.merge(self.profile(wid), new)
+        self.settings.save()
+        w = self.workers.get(wid)
+        if w and w.bot and w.state != "stopped":      # settings apply right away; the village needs a restart
+            mode = w.bot.cfg["mode"]
+            w.bot.cfg = {**self.profile(wid), "mode": mode}
+
+    def preset_for(self, wid):
+        def pick(where):
+            prof = self.profile(wid)
+            chosen = presets.get(self.edits.data, prof["preset"][where], prof["locked"])
+            if not chosen or chosen["village"] != where:
+                chosen = presets.get(self.edits.data, config.DEFAULTS["preset"][where])
+            return chosen
+        return pick
+
+    def edit_preset(self, pid, edit):
+        base = presets.get({}, pid)
+        if not base:
+            raise ValueError("Unknown preset")
+        if edit is None:
+            self.edits.data.pop(pid, None)
+        else:
+            self.edits.data[pid] = {**self.edits.data.get(pid, {}), **presets.clean_edit(edit, base)}
+        self.edits.save()
+
+    def add_totals(self, wid, stats):
+        t = self.totals.data.setdefault(wid, {})
+        for k in COUNTED:
+            t[k] = t.get(k, 0) + stats.get(k, 0)
+        t["seconds"] = t.get("seconds", 0) + time.time() - stats["started"]
+        self.totals.save()
+
+    # --- looking at the screen
+    def grab(self, wid):
+        img = self.worker(wid).device().screenshot()
+        self.shots[wid] = img
+        ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 82])
+        return {"image": "data:image/jpeg;base64," + base64.b64encode(jpg).decode(), "w": img.shape[1],
+                "h": img.shape[0]}
+
+    def inspect(self, wid):
+        """What the macro sees right now, for finding problems."""
+        out = self.grab(wid)
+        sc = Screen(self.shots[wid])
+        state = classify(sc)
+        out["state"] = state
+        out["village"] = village(sc) if state == "village" else None
+        out["texts"] = [{"t": t.raw, "x": t.x, "y": t.y, "w": t.w, "h": t.h} for t in sc.texts]
+        out["marks"] = [{"t": k, "x": p[0], "y": p[1]} for k, p in sc.bubbles().items()] if state == "village" else []
+        if state in ("scouting", "prepare", "battle"):
+            xs = sc.cards()
+            counts = sc.card_counts(xs)
+            out["marks"] += [{"t": f"card x{counts.get(x, '-')}", "x": x, "y": int(1000 * sc.space.s)} for x in xs]
+        return out
+
+    def teach(self, wid, name, box):
+        if wid not in self.shots:
+            raise ValueError("Take a screenshot first")
+        self.taught.save(name, self.shots[wid], box)
+
+    def view(self):
+        with self.lock:
+            return {"workers": [w.view() for w in self.workers.values()], "taught": self.taught.have(),
+                    "teachable": TEACHABLE, "hotkeys_busy": self.hotkeys.failed}

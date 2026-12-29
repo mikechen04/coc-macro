@@ -1,0 +1,316 @@
+import json
+import logging
+import urllib.error
+import urllib.request
+
+import pytest
+
+from cocmacro import adb, battle, config, presets
+from cocmacro.bot import Bot, Fatal, Stopped
+from cocmacro.manager import Manager
+from cocmacro.screens import classify, village
+from cocmacro.server import make_server
+from cocmacro.shell import clean_hotkeys, parse_hotkey
+from cocmacro.vision import Screen, Taught, to_number
+from cocmacro.walls import parse_question
+from fakegame import Clock, FakeGame
+
+SIZES = [(1600, 900), (1280, 720), (1920, 1080), (2160, 1080)]
+
+
+def make(tmp_path, game_args=None, stop=None, **settings):
+    clock = Clock()
+    game = FakeGame(clock, **(game_args or {}))
+    cfg = config.merge(config.DEFAULTS, settings)
+    bot = Bot(game, cfg, lambda w: presets.get({}, cfg["preset"][w]), Taught(str(tmp_path / "t")),
+              logging.getLogger("test"), None, clock)
+    if stop:
+        real = game.screenshot
+
+        def shot():
+            if stop(game, bot):
+                bot.stop_flag = True
+            return real()
+        game.screenshot = shot
+    return game, bot
+
+
+def safe(game):
+    assert game.gems_spent == 0 and game.obstacles_removed == 0 and game.quits == 0
+
+
+# ------------------------------------------------------------------ small pieces
+def test_numbers():
+    assert to_number("1 234 567") == 1234567
+    assert to_number("2O 5l0") == 20510
+    assert to_number("Next") is None
+    assert parse_question("Walls for 4 500 000 Gold?") == (4_500_000, "gold")
+    assert parse_question("Buy for 40 gems?")[1] == "gem"
+    assert parse_question("Upgrade Walls") == (None, None)
+
+
+@pytest.mark.parametrize("match,loot,want", [
+    ("all", (2e6, 2e6, 2e4), True), ("all", (2e6, 2e6, 1), False), ("few", (2e6, 2e6, 1), True),
+    ("few", (2e6, 1, 1), False), ("one", (2e6, 1, 1), True), ("one", (1, 1, 1), False)])
+def test_loot_rules(match, loot, want):
+    rules = {**config.DEFAULTS["loot"], "match": match}
+    assert battle.loot_ok(dict(zip(battle.LOOT, loot)), rules) is want
+
+
+def test_loot_limits():
+    rules = {**config.DEFAULTS["loot"], "gold": [1_000_000, 1_500_000]}
+    good = {"gold": 1_200_000, "elixir": 1_100_000, "dark": 12_000}
+    assert battle.loot_ok(good, rules)
+    assert not battle.loot_ok({**good, "gold": 2_000_000}, rules)
+    almost = {**good, "elixir": 920_000}
+    assert not battle.loot_ok(almost, rules, 29)
+    assert battle.loot_ok(almost, rules, 30)
+
+
+def test_presets_fit_the_camps():
+    everything = presets.all_presets({})
+    for p in everything:
+        if p["village"] == "home":
+            assert p["housing"] == {"troops": p["space"], "spells": presets.SPELL_SPACE}, p["id"]
+    levels = {(p["village"], p["level"]) for p in everything}
+    assert {("home", t) for t in range(12, 20)} | {("builder", b) for b in range(4, 11)} == levels
+    assert "u13x8" in presets.get({}, "th12-main")["link"]
+    with pytest.raises(ValueError):
+        presets.clean_edit({"army": {"Dragon": 50}}, presets.get({}, "th12-main"))
+
+
+def test_ldplayer_list_and_touch():
+    rows = adb.parse_list2("0,LDPlayer,1,2,1,300,400,1600,900,240\n1,Alt, TH16,0,0,0,-1,-1,1280,720,240\n"
+                           "99999,,0,0,0,0,0,0,0,0\n")
+    assert [(r["index"], r["name"], r["running"]) for r in rows] == [(0, "LDPlayer", True), (1, "Alt, TH16", False)]
+    out = "add device 1: /dev/input/event2\n  ABS_MT_POSITION_X : value 0, min 0, max 900, fuzz 0\n" \
+          "  ABS_MT_POSITION_Y : value 0, min 0, max 1600, fuzz 0\n"
+    assert adb.parse_touch(out) == ("/dev/input/event2", 900, 1600)
+    assert adb.pinch_script("/dev/input/event2", 900, 1600).count("sendevent") > 60
+
+
+def test_settings_reject_nonsense():
+    c = config.merge(config.DEFAULTS, {"mode": "both", "collect_every": -5, "loot": {"gold": "x", "end_percent": 999},
+                                       "spend_gems": True})
+    assert c["mode"] == "home" and c["collect_every"] == 1 and c["loot"]["end_percent"] == 50
+    assert c["loot"]["gold"] == [1_000_000, 0] and "spend_gems" not in c
+
+
+# ------------------------------------------------------------------ reading screens
+@pytest.mark.parametrize("size", SIZES)
+def test_reads_screens_at_any_size(size):
+    game = FakeGame(Clock(), size=size)
+    sc = Screen(game.draw())
+    assert classify(sc) == "village" and village(sc) == "home"
+    assert set(sc.bubbles()) == {"gold", "elixir"}
+    game.place = "builder"
+    assert village(Screen(game.draw())) == "builder"
+    game.place, game.base_i = "home", 1
+    game.start_base()
+    sc = Screen(game.draw())
+    assert classify(sc) == "scouting"
+    assert battle.read_loot(sc) == {"gold": 1_400_000, "elixir": 1_250_000, "dark": 12_000}
+    xs = sc.cards()
+    assert len(xs) == 9
+    cards = battle.name_cards(xs, sc.card_counts(xs), presets.get({}, "th12-main")["army"])
+    assert [(c["unit"], c["count"]) for c in cards[:4]] == \
+        [("Dragon", 13), ("Balloon", 2), ("Baby Dragon", 1), ("Battle Blimp", 1)]
+    assert [(c["unit"], c["count"]) for c in cards[-2:]] == [("Rage Spell", 1), ("Clone Spell", 3)]
+
+
+@pytest.mark.parametrize("popup,state", [
+    ("raided", "dialog"), ("daily", "dialog"), ("offer", "window"), ("news", "window"), ("gems", "gem_offer"),
+    ("reload", "reload"), ("device", "other_device"), ("exit", "exit")])
+def test_names_popups(popup, state):
+    game = FakeGame(Clock(), popups=[popup])
+    assert classify(Screen(game.draw())) == state
+
+
+# ------------------------------------------------------------------ whole runs
+@pytest.mark.parametrize("size", SIZES)
+def test_home_attack(tmp_path, size):
+    game, bot = make(tmp_path, {"size": size}, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    assert game.base_i == 2, "the poor base should be skipped"
+    assert bot.stats["gold"] > 1_200_000
+    assert game.collected >= 2
+    assert all(c[0] == 0 for c in game.cards if c[1] != "p"), "troops were left behind"
+    assert len(game.spells) == 4
+    assert game.deployed_bad == 0
+
+
+def test_survives_every_popup(tmp_path):
+    popups = ["raided", "gems", "daily", "offer", "talk", "news", "exit", "reload", "device", "gems"]
+    game, bot = make(tmp_path, {"popups": popups}, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    assert not game.popups and bot.stats["attacks"] == 1 and bot.stats["gem_offers_closed"] >= 2
+
+
+def test_popup_between_attacks_and_chests(tmp_path):
+    game, bot = make(tmp_path, {}, lambda g, b: b.stats["attacks"] >= 2, walls={"home": False})
+    done = game.finish
+
+    def finish():
+        done()
+        game.popups.append("gems" if game.attacks == 1 else "offer")
+    game.finish = finish
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    assert bot.stats["attacks"] == 2
+
+
+def test_walls_lowest_first_and_reserve(tmp_path):
+    game, bot = make(tmp_path, {"gold": 7_000_000, "elixir": 3_100_000}, lambda g, b: b.stats["attacks"] >= 1,
+                     walls={"keep_gold": 1_000_000})
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    assert game.walls_done == bot.stats["walls"] == 6
+    assert game.walls[0][1] == 34 and game.walls[1][1] == 80
+
+
+def test_no_free_builder_keeps_farming(tmp_path):
+    game, bot = make(tmp_path, {"gold": 9_000_000, "builders": 0}, lambda g, b: b.stats["attacks"] >= 1)
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.walls_done == 0 and bot.stats["attacks"] == 1
+
+
+def test_stops_when_full(tmp_path):
+    """Without readable bars: loot came in but the numbers did not grow, twice in a row."""
+    full = {"gold": 5_000_000, "elixir": 5_000_000, "dark": 5_000_000, "cap": 5_000_000}
+    game, bot = make(tmp_path, full, walls={"home": False})
+    bot.run()
+    safe(game)
+    assert "full" in bot.action and bot.stats["attacks"] == 2
+
+
+@pytest.mark.parametrize("dark,attacks", [(200_000, 0), (180_000, 2)])
+def test_waits_for_dark_elixir(tmp_path, dark, attacks):
+    game, bot = make(tmp_path, {"gold": 5_000_000, "elixir": 5_000_000, "dark": dark, "cap": 5_000_000, "bars": True,
+                                "bases": [{"gold": 1_400_000, "elixir": 1_250_000, "dark": 12_000}]},
+                     walls={"home": False})
+    game.cap_dark = 200_000
+    bot.run()
+    assert "full" in bot.action and bot.stats["attacks"] == attacks
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_reads_storage_bars(size):
+    for gold, want in ((8_000_000, 0.4), (19_000_000, 0.95), (20_000_000, 1.0)):
+        sc = Screen(FakeGame(Clock(), size=size, gold=gold, bars=True).draw())
+        assert abs(sc.storage_share(0) - want) < 0.03
+    assert Screen(FakeGame(Clock(), size=size).draw()).storage_share(0) is None
+
+
+@pytest.mark.parametrize("kind,asked", [("free", 1), ("gems", 0)])
+def test_clan_request_never_costs_gems(tmp_path, kind, asked):
+    game, bot = make(tmp_path, {"request": kind}, lambda g, b: b.stats["attacks"] >= 2, walls={"home": False},
+                     request_troops=True)
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    assert game.requests == asked
+
+
+def test_stops_after_bad_attacks(tmp_path):
+    game, bot = make(tmp_path, walls={"home": False}, safety={"max_bad": 2})
+    game.tick_real, game.first = game.tick, {}
+
+    def no_loot():
+        game.tick_real()
+        if game.state == "battle":
+            game.loot = dict(game.first)
+    game.tick = no_loot
+    with pytest.raises(Fatal, match="2 attacks in a row"):
+        bot.run()
+    assert bot.stats["attacks"] == 2
+
+
+def test_locked_units_are_swapped():
+    p = presets.get({}, "th12-main", {"home": ["Clone Spell", "Battle Blimp"]})
+    assert "Clone Spell" not in p["army"] and "Battle Blimp" not in p["army"]
+    assert p["housing"] == {"troops": p["space"], "spells": presets.SPELL_SPACE}
+    assert not any(s.get("unit") in ("Clone Spell", "Battle Blimp") for s in p["steps"])
+
+
+def test_heroes_upgrading(tmp_path):
+    army = [(13, "t"), (2, "t"), (1, "t"), (None, "s"), (1, "p"), (3, "p")]
+    game, bot = make(tmp_path, {"army": army}, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
+    with pytest.raises(Stopped):
+        bot.run()
+    assert all(c[0] == 0 for c in game.cards if c[1] != "p")
+
+
+@pytest.mark.parametrize("size", SIZES[:2])
+def test_builder_base_full_attack(tmp_path, size):
+    game, bot = make(tmp_path, {"size": size}, lambda g, b: b.stats["attacks"] >= 1, mode="builder",
+                     walls={"builder": False})
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    assert game.place == "builder" and game.stage == 2 and game.deployed_bad == 0
+    assert len(game.deployed) == 9, "7 cards in stage 1 and 2 in stage 2"
+    first = game.deployed[:7]
+    gaps = [((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** .5 for i, a in enumerate(first) for b in first[:i]]
+    assert min(gaps) > 100 * size[1] / 1080
+    assert game.abilities > 0
+
+
+def test_never_switches_village_mid_session(tmp_path):
+    game, bot = make(tmp_path, {}, lambda g, b: b.stats["attacks"] >= 2, walls={"home": False})
+    seen = set()
+    go = game.go
+    game.go = lambda s: (seen.add(s), go(s))
+    with pytest.raises(Stopped):
+        bot.run()
+    assert "sailing" not in seen
+
+
+def test_gives_up_after_three_restarts(tmp_path):
+    game, bot = make(tmp_path)
+    game.start_game = lambda: setattr(game, "starts", game.starts + 1)      # the game never opens again
+    game.stop_game()
+    with pytest.raises(Fatal, match="3 failed restarts"):
+        bot.run()
+    assert game.starts >= 4
+
+
+# ------------------------------------------------------------------ the program around it
+def test_hotkey_rules():
+    assert parse_hotkey("F6") == (0, 0x75) and parse_hotkey("Ctrl+Alt+Q") == (3, ord("Q")) and parse_hotkey("") is None
+    for bad in ("Q", "Shift+Q", "F12", "Ctrl+", "Hyper+F2"):
+        with pytest.raises(ValueError):
+            if parse_hotkey(bad) is None:
+                raise ValueError
+    with pytest.raises(ValueError):
+        clean_hotkeys({"start": "F7", "stop": "f7"})
+
+
+def test_window_server(tmp_path, monkeypatch):
+    monkeypatch.setenv("COCMACRO_DATA", str(tmp_path))
+    game = FakeGame(Clock())
+    m = Manager(lambda *a: game, lambda *a: [{"id": "a", "name": "A", "kind": "LDPlayer", "serial": "x", "online": True}])
+    m.set_hotkeys({"start": "Ctrl+Alt+F9", "stop": "Ctrl+Alt+F10", "pause": "Ctrl+Alt+F11"})
+    assert m.hotkeys.failed == []
+    m.scan()
+    srv = make_server(m)
+
+    def call(path, body, token=srv.token, host=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_port}/api/{path}", json.dumps(body).encode(),
+                                     {"X-Token": token, **({"Host": host} if host else {})})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req) as r:
+            return json.load(r)
+    assert call("state", {})["workers"][0]["name"] == "A"
+    assert call("profile", {"id": "a", "set": {"locked": {"home": ["Clone Spell"]}}})["locked"]["home"] == ["Clone Spell"]
+    main = next(p for p in call("presets", {"id": "a"})["presets"] if p["id"] == "th12-main")
+    assert "Clone Spell" not in main["army"]
+    for kw in ({"token": "wrong"}, {"host": "evil.example"}):
+        with pytest.raises(urllib.error.HTTPError):
+            call("state", {}, **kw)
+    srv.shutdown()

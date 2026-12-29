@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Clash Macro</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-token="__TOKEN__">
+<nav aria-label="Pages">
+  <h1>Clash Macro</h1>
+  <button data-page="dash">Dashboard</button>
+  <button data-page="attacks">Attacks</button>
+  <button data-page="settings">Settings</button>
+  <button data-page="emus">Emulators</button>
+  <button data-page="teach">Teach</button>
+</nav>
+<main>
+  <header>
+    <div id="picker" role="tablist" aria-label="Emulator"></div>
+    <div class="run">
+      <button id="start" class="main">Start</button>
+      <button id="pause">Pause</button>
+      <button id="stop">Stop</button>
+    </div>
+  </header>
+  <p id="error" class="error" role="alert" hidden></p>
+  <section id="page"></section>
+</main>
+<div id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

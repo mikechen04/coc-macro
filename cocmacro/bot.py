@@ -1,0 +1,452 @@
+"""One bot plays one emulator: look at the screen, decide, tap, check that it worked."""
+
+import logging
+import os
+import re
+import time
+
+import cv2
+
+from . import battle, walls
+from .adb import DeviceError
+from .screens import RISKY_WORDS, SAFE_BUTTONS, classify, village
+from .vision import Screen
+
+BUILD_BUTTON = (1815, 975)
+SAFE_SPOT = {"home": (1830, 420), "builder": (1640, 470), None: (1830, 420)}   # empty forest: deselects things
+BOAT_SPOT = {"home": (420, 945), "builder": (1620, 120)}                       # usual place when zoomed out
+
+
+class Stopped(Exception):
+    """The user pressed Stop."""
+
+
+class Stuck(Exception):
+    """Could not get to the wanted screen. The run tries again after a restart."""
+
+
+class Fatal(Exception):
+    """Something only the user can fix."""
+
+
+class Bot:
+    def __init__(self, device, cfg, preset_of, taught, log=None, shots_dir=None, clock=time):
+        self.dev, self.cfg, self.preset_of, self.taught = device, cfg, preset_of, taught
+        self.log = log or logging.getLogger("coc")
+        self.shots_dir, self.clock = shots_dir, clock
+        self.stop_flag = self.pause_flag = False
+        self.action = "Starting"
+        self.screen = None
+        self.failures = 0
+        self.zoom_ok = True
+        self.last_collect = {}
+        self.notes = set()
+        self.stats = {"started": clock.time(), "attacks": 0, "searches": 0, "walls": 0,
+                      "gold": 0, "elixir": 0, "dark": 0, "restarts": 0, "gem_offers_closed": 0}
+
+    # ------------------------------------------------------------------ basics
+    def check(self):
+        while self.pause_flag and not self.stop_flag:
+            self.clock.sleep(0.3)
+        if self.stop_flag:
+            raise Stopped
+
+    def sleep(self, seconds):
+        end = self.clock.time() + seconds
+        while True:
+            self.check()
+            left = end - self.clock.time()
+            if left <= 0:
+                return
+            self.clock.sleep(min(0.5, left))
+
+    def do(self, text):
+        if text != self.action:
+            self.action = text
+            self.log.debug("%s", text)
+
+    def once(self, tag, text):
+        if tag not in self.notes:
+            self.notes.add(tag)
+            self.log.warning("%s", text)
+
+    def shot(self):
+        self.check()
+        self.screen = Screen(self.dev.screenshot())
+        return self.screen
+
+    def tap(self, pt, closing=False):
+        """Every single tap goes through here. The resource list at the top right is off limits
+        because its + buttons open the gem shop."""
+        self.check()
+        sp = self.screen.space
+        if not closing and pt[0] > sp.x(1575) and pt[1] < 275 * sp.s:
+            self.log.debug("Blocked a tap on the resource list")
+            return False
+        self.dev.tap(*pt)
+        return True
+
+    def tap_ref(self, x, y, anchor=None):
+        return self.tap(self.screen.space.pt(x, y, anchor))
+
+    def tap_text(self, t):
+        return self.tap((t.cx, t.cy))
+
+    def save_shot(self, tag):
+        """Keeps the last 40 confusing screens so they can be looked at later."""
+        if not self.shots_dir or self.screen is None:
+            return
+        os.makedirs(self.shots_dir, exist_ok=True)
+        old = sorted(os.listdir(self.shots_dir))
+        for f in old[:-39]:
+            os.remove(os.path.join(self.shots_dir, f))
+        name = f"{int(self.clock.time())}-{tag}.jpg"
+        with open(os.path.join(self.shots_dir, name), "wb") as fh:
+            fh.write(cv2.imencode(".jpg", self.screen.img)[1].tobytes())
+
+    # ------------------------------------------------------------------ popups and getting home
+    def close_window(self, sc):
+        x = sc.close_button()
+        t = None if x else sc.find("Cancel", "No", "Close", "Later", "No thanks", "Not now")
+        if x:
+            self.tap(x, closing=True)
+        elif t:
+            self.tap_text(t)
+        else:
+            self.dev.back()
+        self.sleep(0.9)
+
+    def handle(self, state, sc, tries=0):
+        """Deals with any screen that is in the way."""
+        if state == "exit":
+            t = sc.find("Cancel", "No")
+            self.tap_text(t) if t else self.dev.back()
+            self.sleep(0.8)
+        elif state in ("wall_question", "builder_menu", "attack_menu", "army", "build_panel", "window"):
+            self.close_window(sc)
+        elif state == "gem_offer":
+            self.stats["gem_offers_closed"] += 1
+            self.log.info("Closed a gem or shop offer without buying")
+            self.close_window(sc)
+        elif state == "update":
+            raise Fatal("The game needs an update. Update it in the Play Store, then press Start.")
+        elif state == "maintenance":
+            self.do("Waiting: the game is down for maintenance")
+            self.log.info("Maintenance break. Checking again in 5 minutes.")
+            self.sleep(300)
+            self.restart_game("maintenance", count=False)
+        elif state == "break":
+            self.do("Waiting: the game asks for a break")
+            self.log.info("The game asks for a break. Waiting 10 minutes.")
+            self.sleep(600)
+            self.restart_game("break", count=False)
+        elif state == "other_device":
+            minutes = self.cfg["safety"]["other_device_wait"]
+            self.do(f"Waiting {minutes} min: you are playing on another device")
+            self.log.info("Someone opened this account on another device. Waiting %d min.", minutes)
+            self.sleep(minutes * 60)
+            sc = self.shot()
+            t = sc.find("Reload", "Reload game", "Try again")
+            self.tap_text(t) if t else self.restart_game("other device", count=False)
+            self.sleep(8)
+        elif state == "reload":
+            t = sc.find("Try again", "Reload game", "Reload")
+            self.log.info("Connection lost or idle. Reloading.")
+            self.tap_text(t) if t else self.restart_game("reload", count=False)
+            self.sleep(8)
+        elif state == "under_attack":
+            self.do("Waiting: your village is being attacked")
+            self.sleep(20)
+        elif state == "chest":
+            self.do("Opening a chest")
+            spots = [(960, 560), (960, 420), (1180, 620), (740, 620)]
+            self.tap_ref(*spots[tries % 4], "c")
+            self.sleep(0.6)
+        elif state == "results":
+            t = sc.find("Claim Reward", "Return Home") or sc.find("Return", "Home", box=sc.space.box(560, 700, 800, 380))
+            if t:
+                self.tap_text(t)
+            else:
+                self.tap_ref(960, 912)
+            self.sleep(1.5)
+        elif state in ("scouting", "prepare", "battle"):
+            battle.leave(self, sc)
+        elif state == "loading":
+            self.sleep(2)
+        elif state == "dialog":
+            self.press_safe(sc)
+        else:
+            self.unknown(sc, tries)
+
+    def press_safe(self, sc):
+        if sc.says(*RISKY_WORDS):
+            self.close_window(sc)
+            return
+        t = sc.find(*SAFE_BUTTONS, box=sc.space.box(330, 380, 1260, 660, "c"))
+        self.tap_text(t) if t else self.close_window(sc)
+        self.sleep(1.0)
+
+    def unknown(self, sc, tries):
+        """Gentle first, rougher later: wait, tap the middle (talking characters), Back, restart."""
+        if tries in (1, 4) and not self.dev.game_in_front():
+            self.log.info("The game is not open. Starting it.")
+            self.dev.start_game()
+            self.sleep(12)
+        elif tries < 3:
+            self.sleep(1.5)
+        elif tries % 3 == 0:
+            self.tap_ref(960, 760, "c")
+            self.sleep(1)
+        elif tries % 3 == 1:
+            self.dev.back()
+            self.sleep(1)
+        else:
+            self.sleep(2)
+
+    def go_village(self, timeout=100):
+        """Gets back to a village from anywhere. Returns 'home', 'builder' or None (not sure)."""
+        start, tries, last = self.clock.time(), 0, None
+        while self.clock.time() - start < timeout:
+            sc = self.shot()
+            state = classify(sc)
+            if state == "village":
+                return village(sc)
+            if state in ("maintenance", "break", "other_device", "under_attack"):
+                self.handle(state, sc)
+                start = self.clock.time()            # waiting is not being stuck
+                continue
+            tries = tries + 1 if state == last else 0
+            last = state
+            self.do("Closing a popup" if state not in ("unknown", "loading") else "Looking for the village")
+            if tries in (6, 14):
+                self.save_shot(state)
+            if tries > 5 and state in ("window", "dialog", "gem_offer", "exit"):
+                self.dev.back()                      # its button does nothing: try the Back key
+                self.sleep(1)
+                continue
+            self.handle(state, sc, tries)
+        self.save_shot("stuck")
+        raise Stuck(f"Could not get back to the village (last screen: {last})")
+
+    def restart_game(self, why, count=True):
+        if count:
+            self.failures += 1
+            limit = self.cfg["safety"]["max_failures"]
+            if self.failures > limit:
+                raise Fatal(f"Stopped after {limit} failed restarts in a row ({why}).")
+            self.log.warning("Restarting the game (%d of %d): %s", self.failures, limit, why)
+        self.stats["restarts"] += 1
+        self.dev.stop_game()
+        self.sleep(2)
+        self.dev.start_game()
+        self.sleep(15)
+
+    def recovered(self):
+        self.failures = 0
+
+    # ------------------------------------------------------------------ village chores
+    def zoom_out(self):
+        if self.zoom_ok:
+            self.zoom_ok = self.dev.zoom_out()
+            if not self.zoom_ok:
+                self.once("zoom", "This emulator does not allow the zoom gesture. Zoom out once by hand "
+                                  "(LDPlayer: Ctrl + mouse wheel).")
+
+    def resources(self, where, sc=None):
+        """{'gold': n, 'elixir': n, 'dark': n}. Read twice, because the numbers count up."""
+        prev = None
+        for _ in range(3):
+            sc = sc or self.shot()
+            s, now = sc.space.s, {}
+            for y, v in sc.numbers(sc.space.box(1590, 20, 260, 240, "r")):
+                name = "gold" if y < 80 * s else "elixir" if y < 140 * s else "dark" if y < 205 * s else None
+                if name and not (name == "dark" and where == "builder"):
+                    now.setdefault(name, v)
+            if now == prev:
+                break
+            prev, sc = now, None
+            self.sleep(0.4)
+        return prev or {}
+
+    def free_builders(self, sc):
+        for t in sc.region(sc.space.box(1725, 840, 100, 60, "r"), max(1.5, 1620 / sc.h)):
+            m = re.search(r"(\d)\s*[/|l1I]\s*(\d)", t.raw)
+            if m:
+                return int(m.group(1))
+        return None
+
+    def collect(self, where):
+        self.do("Collecting resources")
+        self.zoom_out()
+        sc = self.shot()
+        spots = sc.bubbles()
+        for spot in spots.values():
+            self.tap(spot)
+            self.sleep(0.5)
+        extras = {"home": (("loot_cart", "Collect"),),
+                  "builder": (("elixir_cart", "Collect"), ("clock_tower", "Boost"))}[where]
+        for name, button in extras:
+            self.use_extra(name, button)
+        self.tap_ref(*SAFE_SPOT[where])
+        self.last_collect[where] = self.clock.time()
+        if spots:
+            self.log.info("Collected %s", ", ".join(k if k != "dark" else "dark elixir" for k in spots))
+        self.go_village()
+
+    def use_extra(self, name, button):
+        """Taps something taught on the Teach page, then its free button. Never a button with gems on it."""
+        spot = self.taught.find(name, self.shot())
+        if not spot:
+            return
+        self.tap(spot)
+        self.sleep(1.2)
+        sc = self.shot()
+        t, s = sc.find(button), sc.space.s
+        if not t or sc.says("gems"):
+            return
+        around = (int(t.cx - 58 * s), int(t.y - 105 * s), int(t.cx + 58 * s), int(t.y - 2 * s))
+        priced = any(ch.isdigit() for n in sc.region(around, max(1.5, 1620 / sc.h)) for ch in n.raw)
+        if priced or sc.price_colour(around) == "gems":          # a gem price always has a number
+            self.log.info("Skipped the %s button because it shows gems", button)
+            return
+        self.tap_text(t)
+        self.sleep(1.0)
+
+    def travel(self, to):
+        """Sails to the other village. True when there."""
+        here = self.go_village()
+        if here == to:
+            return True
+        here = here or ("home" if to == "builder" else "builder")
+        self.do("Sailing to the Builder Base" if to == "builder" else "Sailing home")
+        name = "boat_" + here
+        self.zoom_out()
+        pans = [None, ((1250, 300), (650, 750)), ((650, 750), (1250, 300)), ((650, 750), (1250, 300)),
+                ((650, 300), (1250, 750)), ((1250, 750), (650, 300))]
+        for pan in pans:
+            sc = self.shot()
+            if classify(sc) != "village":
+                self.go_village()
+                sc = self.shot()
+            if pan:
+                self.dev.swipe(sc.space.pt(*pan[0], "c"), sc.space.pt(*pan[1], "c"), 600)
+                self.sleep(0.8)
+                sc = self.shot()
+            spot = self.taught.find(name, sc)
+            if spot is None and pan is None:
+                spot = sc.space.pt(*BOAT_SPOT[here])
+            if spot is None:
+                continue
+            self.tap(spot, closing=here == "builder")     # the way home is near the top right
+            end = self.clock.time() + 14
+            while self.clock.time() < end:
+                self.sleep(2)
+                sc = self.shot()
+                state = classify(sc)
+                if state == "village":
+                    if village(sc) == to:
+                        return True
+                elif state not in ("unknown", "loading"):
+                    self.handle(state, sc)
+        self.once("boat", "Could not find the boat. Teach it on the Teach page so the macro can switch villages.")
+        return False
+
+    # ------------------------------------------------------------------ the main loop
+    def is_full(self, where, res, gained, before):
+        """Full when the amount you set is reached, or when loot came in but the storage did not grow."""
+        caps = self.cfg["full"][where]
+        names = ["gold", "elixir"] + (["dark"] if where == "home" else [])
+        out = []
+        for i, n in enumerate(names):
+            share = self.screen.storage_share(i)
+            if share is not None and n in res:           # read right after the resources, on the same screen
+                out.append(share >= 0.985)
+            elif caps.get(n):
+                out.append(res.get(n, 0) >= caps[n])
+            elif where == "builder" and gained and n in res and n in before:
+                out.append(res[n] <= before[n])
+            elif n in res and n in before and gained.get(n, 0) > (300 if n == "dark" else 5000):
+                out.append(res[n] - before[n] < 0.1 * gained[n])
+            else:
+                out.append(None)
+        if all(v is None for v in out):
+            return None
+        return all(v for v in out if v is not None)
+
+    def round(self, where):
+        """Collect, walls, one attack. Returns True if the storages are full."""
+        cfg = self.cfg
+        if self.clock.time() - self.last_collect.get(where, -1e9) > cfg["collect_every"] * 60:
+            self.collect(where)
+        if self.go_village() not in (where, None) and not self.travel(where):
+            raise Fatal("The game is in the other village and the boat was not found.")
+        res = self.resources(where)
+        if cfg["walls"][where] and walls.upgrade(self, where, res):
+            self.go_village()
+            res = self.resources(where)
+            self.full_hits = 0
+        # Known to be full before attacking (from the bars or the amounts you set).
+        if self.is_full(where, res, {}, {}):
+            return True
+        if not cfg["attack"][where]:
+            return False
+        attack = battle.home_attack if where == "home" else battle.builder_attack
+        gained = attack(self, self.preset_of(where))
+        self.go_village()
+        if gained is None:
+            return False
+        self.recovered()
+        if where == "home":
+            self.bad = self.bad + 1 if gained["worth"] < 0.1 else 0
+            limit = cfg["safety"]["max_bad"]
+            if limit and self.bad >= limit:
+                raise Fatal(f"Stopped after {limit} attacks in a row that took almost no loot. "
+                            "Check that the right army is loaded.")
+        after = self.resources(where)
+        if where == "builder":
+            gained = {k: max(0, after.get(k, 0) - res.get(k, 0)) for k in ("gold", "elixir")}
+            for k, v in gained.items():
+                self.stats[k] += v
+            self.log.info("Builder Base attack %d done. Gold +%s, elixir +%s", self.stats["attacks"],
+                          f"{gained['gold']:,}", f"{gained['elixir']:,}")
+        # Two attacks in a row that did not fill anything mean the storages are full.
+        self.full_hits = self.full_hits + 1 if self.is_full(where, after, gained, res) else 0
+        return self.full_hits >= 2
+
+    def run(self):
+        """Plays one village only. The two are never mixed in one session."""
+        where, self.full_hits, self.bad = self.cfg["mode"], 0, 0
+        self.dev.connect()
+        self.log.info("Started in %s mode", "Home Village" if where == "home" else "Builder Base")
+        if not self.dev.game_in_front():
+            self.do("Opening the game")
+            self.dev.start_game()
+            self.sleep(15)
+        arrived = False
+        while True:
+            try:
+                if not arrived:
+                    if not self.travel(where):
+                        raise Fatal("Could not switch villages. Sail there by hand or teach the boat on the Teach page.")
+                    arrived = True
+                full = self.round(where)
+                if full and not self.cfg["walls"][where]:
+                    self.do("Finished: storages are full")
+                    self.log.info("Storages are full and wall upgrades are off, so the macro stops here.")
+                    return
+                if full or not self.cfg["attack"][where]:
+                    self.do("Waiting 5 minutes: " + ("storages are full" if full else "attacks are off"))
+                    self.sleep(300)
+            except Stuck as e:
+                self.restart_game(str(e))
+                arrived = False
+            except DeviceError as e:
+                self.failures += 1
+                if self.failures > self.cfg["safety"]["max_failures"]:
+                    raise Fatal(str(e)) from e
+                self.log.warning("Emulator problem: %s Trying again in 20 s.", e)
+                self.sleep(20)
+                try:
+                    self.dev.connect()
+                except DeviceError:
+                    pass

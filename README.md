@@ -1,0 +1,67 @@
+# Clash Macro
+
+Farms Clash of Clans on LDPlayer 9 (or another Android emulator) while you do something else. It
+looks at the emulator's screen and taps, like a person would. It never touches the game's files,
+memory or network traffic.
+
+**Two warnings first**
+
+- Macros break Supercell's rules and can get an account banned. Try it on an account you can lose.
+- So far it has only been tested on a simulated game and on pictures of real buttons, not on the live
+  game. Watch the first few attacks.
+
+## What it does
+
+- Home Village (TH12 to TH19) or Builder Base (BH4 to BH10). One per session.
+- Collects resources, finds bases with enough loot, attacks, and leaves when the loot is gone.
+- Upgrades walls, cheapest first, with gold and elixir.
+- Closes popups, opens chests, claims free rewards, and restarts the game if it gets stuck.
+- Never spends gems and never clears obstacles.
+
+## Setup
+
+1. **LDPlayer:** Settings > Other settings > ADB debugging > Open local connection. Save and restart it.
+2. **The game:** set the language to English.
+3. **The macro:** open the [Actions tab](../../actions), click the newest green run, download
+   `ClashMacro-windows`, unzip it and run `ClashMacro.exe`. Windows may warn you because the file is
+   not signed. You need to be signed in to GitHub to download it.
+   To run from source instead, install Python 3.10 or newer and double-click `start.bat`.
+4. **Attacks page:** pick your Town Hall, untick what you have not unlocked, choose an army, press
+   **Send army to game**, and save it as your first army in the game.
+5. **Teach page:** press **Show what the macro sees**. If the numbers and buttons have boxes around
+   them, reading works. Then teach it the boat if you want the macro to sail between villages, and
+   the Loot Cart, Elixir Cart and Clock Tower if you want those used.
+6. Press **Start**, or F6.
+
+You can use other windows while it runs. Do not minimize LDPlayer if it pauses when minimized.
+
+| Key | Does |
+| --- | --- |
+| F6 | Start or resume |
+| F8 | Pause or resume |
+| F7 | Stop right away, also in the middle of an attack |
+
+Change the keys under Settings. Closing the window hides it next to the clock. Right-click that icon
+to quit.
+
+## Two accounts at once
+
+Open **LDMultiPlayer** (it comes with LDPlayer) and add a new copy. Each copy is like a separate
+phone. Install the game in it, sign in with the other account, and turn on ADB debugging there too.
+Press Refresh on the Emulators page. Each copy gets its own tab with its own settings, army and Start
+button. Each needs about 2 to 4 GB of memory.
+
+## Good to know
+
+- Hero abilities go off a set number of seconds after the army is down, not when a hero is low.
+- Asking the clan for troops is off at first. When it is on, the button is only pressed if there is
+  no number and no gem on it.
+- If something looks wrong, check `data/screens`: confusing screens are saved there. `data/log-*.txt`
+  has the full log.
+
+## For developers
+
+`pip install -r requirements.txt pytest`, then `python -m pytest tests`. The tests play full sessions
+against a pretend game (`tests/fakegame.py`) that fails them if a gem is spent.
+
+The Lexend font is under the SIL Open Font License (`cocmacro/web/lexend-LICENSE.txt`).

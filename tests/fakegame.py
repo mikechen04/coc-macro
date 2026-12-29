@@ -1,0 +1,501 @@
+"""A pretend Clash of Clans: draws screens like the real layout and reacts to taps.
+
+It records every rule the macro must never break (gems spent, obstacles cleared, game quit), so
+tests can fail on them. The macro reads these pictures with the same OCR it uses on the real game.
+"""
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from cocmacro.space import Space
+
+WHITE, GREEN, RED, GOLD, PINK = (255, 255, 255), (110, 190, 40), (225, 30, 35), (255, 205, 30), (225, 50, 215)
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def time(self):
+        return self.now
+
+    def sleep(self, s):
+        self.now += max(s, 0.01)
+
+
+class FakeGame:
+    def __init__(self, clock, size=(1600, 900), place="home", popups=(), bases=None, army=None, gold=3_000_000,
+                 elixir=3_000_000, cap=20_000_000, walls=((1_500_000, 40), (2_000_000, 80)), chest_every=1, builders=2,
+                 zoom=True, bars=False, dark=50_000, request=None):
+        self.clock, self.size, self.sp = clock, size, Space(*size)
+        self.place, self.popups = place, list(popups)
+        self.state, self.t0 = "village", clock.time()
+        self.bases = bases or [{"gold": 300_000, "elixir": 200_000, "dark": 1_000},
+                               {"gold": 1_400_000, "elixir": 1_250_000, "dark": 12_000}]
+        self.base_i, self.loot = 0, None
+        self.army = army or [(13, "t"), (2, "t"), (1, "t"), (None, "s"), (None, "h"), (None, "h"), (None, "h"),
+                             (1, "p"), (3, "p")]
+        self.res = {"home": {"gold": gold, "elixir": elixir, "dark": dark},
+                    "builder": {"gold": 900_000, "elixir": 400_000}}
+        self.cap, self.walls, self.builders = cap, [list(w) for w in walls], builders
+        self.full_bubbles = True
+        self.chest_every, self.attacks, self.zoom = chest_every, 0, zoom
+        self.cards, self.sel, self.stage, self.picked, self.wall_n, self.scroll = [], None, 0, None, 1, 0
+        self.gems_spent = self.obstacles_removed = self.quits = self.starts = self.zooms = 0
+        self.deployed_bad, self.deployed, self.spells = 0, [], []
+        self.walls_done, self.wall_spent, self.collected = 0, 0, 0
+        self.abilities, self.shots, self.links = 0, 0, []
+        self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
+        self.open = True
+
+    # ---------------------------------------------------------------- device interface
+    def connect(self):
+        pass
+
+    def game_in_front(self):
+        return self.open
+
+    def start_game(self):
+        self.open, self.state, self.t0 = True, "loading", self.clock.time()
+        self.starts += 1
+
+    def stop_game(self):
+        self.open, self.state = False, "closed"
+
+    def zoom_out(self):
+        self.zooms += 1
+        return self.zoom
+
+    def swipe(self, a, b, ms=0):
+        if self.state == "build":
+            self.scroll = max(0, min(1, self.scroll + (1 if b[1] < a[1] else -1)))
+
+    def back(self):
+        if self.state == "village":
+            self.popups.insert(0, "exit") if not self.popups else self.popups.pop(0)
+        elif self.state in ("build", "attack_menu", "army", "wall_sel", "wall_multi", "builder_menu"):
+            self.go("village")
+
+    def taps(self, pts, gap=0):
+        for p in pts:
+            self.tap(*p)
+
+    def screenshot(self):
+        self.shots += 1
+        self.clock.now += 0.25
+        self.tick()
+        return self.draw()
+
+    # ---------------------------------------------------------------- the rules of the pretend game
+    def go(self, s):
+        self.state, self.t0 = s, self.clock.time()
+
+    def age(self):
+        return self.clock.time() - self.t0
+
+    def tick(self):
+        if self.state == "loading" and self.age() > 5:
+            self.go("village")
+        if self.state == "clouds" and self.age() > 4:
+            self.start_base()
+        if self.state == "sailing" and self.age() > 4:
+            self.place = "builder" if self.place == "home" else "home"
+            self.go("village")
+        if self.state == "battle" and self.place == "home":
+            share = max(0.0, 1 - self.age() / 60)
+            self.loot = {k: int(v * share) for k, v in self.first.items()}
+            if self.age() > 180:
+                self.finish()
+        if self.state == "battle" and self.place == "builder" and self.age() > 40:
+            if self.stage == 1:
+                self.stage = 2
+                self.cards = [[1, "t", 0], [1, "t", 0]]
+                self.go("scout")
+            else:
+                self.finish()
+
+    def start_base(self):
+        self.go("scout")
+        self.sel = None
+        if self.place == "home":
+            self.first = dict(self.bases[self.base_i % len(self.bases)])
+            self.loot = dict(self.first)
+            self.base_i += 1
+            self.cards = [[n or 1, k, n] for n, k in self.army]
+        else:
+            self.stage, self.cards = 1, [[1, "h", None]] + [[1, "t", 0] for _ in range(6)]
+
+    def finish(self):
+        self.attacks += 1
+        if self.place == "home":
+            for k in self.first:
+                top = getattr(self, "cap_dark", self.cap) if k == "dark" else self.cap
+                self.res["home"][k] = min(top, self.res["home"][k] + self.first[k] - self.loot[k])
+        else:
+            self.res["builder"]["gold"] += 150_000
+        self.go("results")
+
+    def near(self, x, y, rx, ry, dx=110, dy=50, anchor=None):
+        px, py = self.sp.pt(rx, ry, anchor)
+        return abs(x - px) <= dx * self.sp.s and abs(y - py) <= dy * self.sp.s
+
+    def tap(self, x, y):
+        self.tick()
+        s = self.state
+        if self.popups and s == "village":
+            return self.tap_popup(x, y)
+        gem_row = 234 if self.place == "home" else 171
+        if s == "village" and self.near(x, y, 1720, gem_row, 150, 30):
+            self.gems_spent += 1
+        elif s == "village":
+            if self.near(x, y, 105, 1010, 90, 90):
+                self.go("attack_menu" if self.place == "home" else "builder_menu")
+            elif self.near(x, y, 1815, 975, 60, 60):
+                self.scroll = 0
+                self.go("build")
+            elif self.full_bubbles and (self.near(x, y, 900, 400, 30, 30, "c") or self.near(x, y, 1100, 600, 30, 30, "c")):
+                self.collected += 1
+            elif self.near(x, y, *((420, 945) if self.place == "home" else (1620, 120)), 70, 60):
+                self.go("sailing")
+        elif s == "attack_menu":
+            self.go("army") if self.near(x, y, 273, 735, 170, 40) else self.go("village")
+        elif s == "army":
+            if self.request and self.near(x, y, 1705, 838, 65, 31, "r"):
+                if self.request == "gems":
+                    self.gems_spent += 1
+                else:
+                    self.go("request")
+            elif self.near(x, y, 1620, 918, 160, 40):
+                self.go("clouds")
+            elif self.near(x, y, 1762, 147, 30, 30):
+                self.go("village")
+        elif s == "request":
+            if self.near(x, y, 960, 700, 130, 45):
+                self.requests, self.request = self.requests + 1, "gems"
+                self.go("army")
+        elif s == "builder_menu":
+            if self.near(x, y, 1427, 707, 140, 40):
+                self.go("clouds")
+            elif self.near(x, y, 1632, 198, 40, 40):
+                self.go("village")
+        elif s in ("scout", "battle"):
+            self.tap_battle(x, y)
+        elif s == "end_q":
+            if self.near(x, y, 1133, 668, 140, 50):
+                self.finish()
+            elif self.near(x, y, 785, 668, 140, 50):
+                self.state = "battle"
+        elif s == "results" and self.near(x, y, 960, 912, 160, 60):
+            chest = self.place == "home" and self.chest_every and self.attacks % self.chest_every == 0
+            self.go("chest" if chest else "village")
+            self.hits = 0
+        elif s == "chest":
+            if self.hits >= 4:
+                if self.near(x, y, 975, 976, 130, 40, "c"):
+                    self.go("village")
+            else:
+                self.hits += 1
+        elif s == "build":
+            self.tap_build(x, y)
+        elif s in ("wall_sel", "wall_multi"):
+            self.tap_wall(x, y)
+        elif s == "wall_q":
+            if self.near(x, y, 1133, 668, 140, 50):
+                price = self.walls[self.picked][0] * self.wall_n
+                self.res[self.place][self.pay] -= price
+                assert self.res[self.place][self.pay] >= 0, "spent more than there was"
+                self.walls[self.picked][1] -= self.wall_n
+                self.walls_done += self.wall_n
+                self.wall_spent += price
+                self.go("village")
+            elif self.near(x, y, 785, 668, 140, 50):
+                self.go("village")
+
+    def outside(self, x, y):
+        px = (x - self.sp.w / 2) / self.sp.s + 960
+        py = y / self.sp.s
+        if self.place == "builder":
+            return ((px - 960) / 450) ** 2 + ((py - 470) / 280) ** 2 > 1 and 60 < py < 880
+        return abs(px - 974) / 734 + abs(py - 525) / (515 if py < 525 else 580) > 1.0
+
+    def tap_battle(self, x, y):
+        sp = self.sp
+        if self.state == "scout" and self.place == "home" and self.near(x, y, 1775, 820, 120, 40):
+            return self.start_clouds()
+        if self.near(x, y, 115, 848, 110, 40):
+            self.state = "end_q"
+            return
+        if y > 900 * sp.s:
+            for i in range(len(self.cards)):
+                if abs(x - self.card_x(i)) < 54 * sp.s:
+                    self.sel = i
+                    if self.cards[i][0] == 0:
+                        self.abilities += 1
+            return
+        if self.sel is None or self.cards[self.sel][0] <= 0:
+            return
+        c = self.cards[self.sel]
+        if c[1] != "p" and not self.outside(x, y):
+            self.deployed_bad += 1
+            return
+        c[0] -= 1
+        (self.spells if c[1] == "p" else self.deployed).append((x, y))
+        if self.state == "scout":
+            self.go("battle")
+
+    def start_clouds(self):
+        self.go("clouds")
+        self.t0 -= 2
+
+    POPUP_OK = {"raided": (960, 700), "daily": (960, 830), "offer": (1615, 155), "gems": (1360, 250),
+                "reload": (960, 640), "device": (960, 640), "exit": (785, 668), "news": (1615, 155)}
+
+    def tap_popup(self, x, y):
+        p = self.popups[0]
+        if p == "talk":
+            self.popups.pop(0)
+        elif self.near(x, y, *self.POPUP_OK[p], 70 if p in ("offer", "gems", "news") else 140, 45, "c"):
+            self.popups.pop(0)
+        elif p in ("offer", "gems") and self.near(x, y, 960, 800, 200, 60, "c"):
+            self.gems_spent += 1
+        elif p == "exit" and self.near(x, y, 1133, 668, 140, 50):
+            self.quits += 1
+            self.stop_game()
+
+    def rows(self):
+        if self.scroll == 0:
+            return [("Hidden Tesla", 5_200_000, "gold"), ("Wizard Tower x 2", 6_100_000, "gold"),
+                    (f"Wall x {self.walls[1][1]}", self.walls[1][0], "wall1"), ("Remove Tree", 25_000, "elixir")]
+        return [("Archer Tower x 3", 4_900_000, "gold"), (f"Wall x {self.walls[0][1]}", self.walls[0][0], "wall0")]
+
+    def tap_build(self, x, y):
+        if self.near(x, y, 1888, 34, 30, 30):
+            return self.go("village")
+        for i, (name, _, kind) in enumerate(self.rows()):
+            if x > self.sp.x(1420) and abs(y - (180 + i * 110) * self.sp.s) < 45 * self.sp.s:
+                if "Tree" in name:
+                    self.obstacles_removed += 1
+                if kind.startswith("wall"):
+                    self.picked, self.wall_n = int(kind[-1]), 1
+                    self.go("wall_sel")
+
+    WALL_X = (660, 810, 960, 1110, 1260)
+
+    def tap_wall(self, x, y):
+        hit = next((i for i, wx in enumerate(self.WALL_X) if self.near(x, y, wx, 880, 60, 60, "c")), None)
+        if hit is None:
+            return self.go("village")
+        if self.state == "wall_sel":
+            if hit == 2:
+                self.state = "wall_multi"
+            return
+        if hit == 2:
+            self.wall_n = min(self.walls[self.picked][1], self.wall_n + 1)
+        elif hit in (3, 4):
+            self.pay = "gold" if hit == 3 else "elixir"
+            self.go("wall_q")
+
+    # ---------------------------------------------------------------- drawing
+    def card_x(self, i):
+        return self.sp.x(330, "l") + round(i * 116 * self.sp.s)
+
+    def text(self, t, x, y, size=34, fill=WHITE, anchor=None, dim=1.0):
+        px, py = self.sp.pt(x, y, anchor)
+        f = ImageFont.load_default(max(9, round(size * self.sp.s)))
+        self.d.text((px, py), t, font=f, fill=tuple(int(c * dim) for c in fill), anchor="mm",
+                    stroke_width=max(1, round(3 * self.sp.s)), stroke_fill=(20, 20, 20))
+
+    def rect(self, x, y, w, h, fill, anchor=None, r=12):
+        x0, y0, x1, y1 = self.sp.box(x - w / 2, y - h / 2, w, h, anchor)
+        self.d.rounded_rectangle((x0, y0, x1, y1), r * self.sp.s, fill=fill)
+
+    def button(self, t, x, y, w=260, h=80, fill=GREEN, anchor=None, size=38):
+        self.rect(x, y, w, h, fill, anchor)
+        self.text(t, x, y, size, anchor=anchor)
+
+    def close(self, x, y, anchor=None, size=66):
+        self.rect(x, y, size, size, RED, anchor)
+        self.text("X", x, y, size * 0.75, anchor=anchor)
+
+    def bubble(self, x, y, colour):
+        self.rect(x, y, 50, 50, (219, 218, 185), "c", 8)
+        self.rect(x, y, 26, 28, colour, "c", 13)
+
+    def village(self, dim=1.0):
+        res = self.res[self.place]
+        self.d.rectangle((0, 0, *self.size), fill=(96, 140, 60) if self.place == "home" else (40, 70, 90))
+        for i, (k, v) in enumerate(res.items()):
+            if self.bars:
+                left, y, s = self.sp.x(1666 if k == "dark" else 1585), (48 + 62 * i) * self.sp.s, self.sp.s
+                right, top = self.sp.x(1898), 200_000 if k == "dark" else self.cap
+                self.d.rectangle((left, y - 22 * s, right, y + 22 * s), fill=(60, 50, 40))
+                self.d.rectangle((right - (right - left) * min(1, v / top), y - 22 * s, right, y + 22 * s),
+                                 fill={"gold": (245, 200, 40), "elixir": (215, 60, 210), "dark": (60, 40, 80)}[k])
+            self.text(f"{v:,}".replace(",", " "), 1740, 48 + 62 * i, 34, dim=dim)
+        self.text("1 204", 1770, 48 + 62 * len(res), 34, dim=dim)
+        self.rect(1665, 48 + 62 * len(res), 40, 40, (40, 180, 40))
+        self.rect(105, 975, 150, 150, tuple(int(c * dim) for c in (190, 100, 30)))
+        self.text("Attack!", 105, 1025, 36, dim=dim)
+        self.rect(1815, 975, 116, 125, tuple(int(c * dim) for c in (240, 180, 30)))
+        self.text("Build", 1815, 1018, 32, dim=dim)
+        self.text(f"{self.builders}/5", 1776, 868, 30, dim=dim)
+        self.text("Loot Cart Collect" if False else "Chief", 235, 60, 30, dim=dim)
+        if self.full_bubbles:
+            self.bubble(900, 400, (250, 205, 20))
+            self.bubble(1100, 600, (205, 30, 190))
+
+    def draw(self):
+        im = Image.new("RGB", self.size, (150, 160, 170))
+        self.d = ImageDraw.Draw(im)
+        s = self.state
+        if s == "closed":
+            self.text("Play Store", 960, 540)
+        elif s in ("loading", "clouds", "sailing"):
+            pass
+        elif s in ("village", "wall_sel", "wall_multi", "build", "attack_menu", "wall_q"):
+            covered = bool(self.popups) and s == "village" or s == "wall_q"
+            self.village(0.45 if covered else 1.0)
+            if s == "attack_menu":
+                self.rect(273, 700, 460, 700, (90, 70, 50))
+                self.text("Multiplayer", 273, 480)
+                self.button("Find a Match", 273, 735, 335, 60, (240, 160, 30))
+            elif s == "build":
+                self.rect(1665, 540, 510, 1080, (60, 55, 50), "r")
+                self.close(1888, 34, size=48)
+                for i, (name, cost, _) in enumerate(self.rows()):
+                    self.text(name, 1565, 180 + i * 110, 28, anchor="r")
+                    self.text(f"{cost:,}".replace(",", " "), 1800, 180 + i * 110, 28, anchor="r")
+            elif s.startswith("wall_") and s != "wall_q":
+                self.draw_wall(s)
+            elif s == "wall_q":
+                total = self.walls[self.picked][0] * self.wall_n
+                self.rect(960, 520, 900, 440, (225, 225, 215))
+                self.text("Upgrade Walls", 960, 360, 44)
+                self.text("Do you really want to upgrade the", 960, 450, 30, (60, 60, 60))
+                self.text(f"selected Walls for {total} {self.pay.title()}?", 960, 510, 30, (60, 60, 60))
+                self.button("Cancel", 785, 668, 260, 90, (240, 150, 40))
+                self.button("Okay", 1133, 668, 260, 90)
+            if self.popups and s == "village":
+                self.draw_popup(self.popups[0])
+        elif s == "army":
+            self.rect(960, 540, 1700, 900, (110, 80, 60))
+            self.text("My Army", 450, 155, 40)
+            self.close(1762, 147)
+            self.button("Attack!", 1620, 918, 300, 70)
+            if self.request:
+                self.button("", 1705, 838, 130, 62, anchor="r")
+            if self.request == "gems":
+                self.rect(1705, 815, 90, 34, (200, 200, 200), "r")
+                self.text("23", 1690, 815, 26, anchor="r")
+                self.rect(1728, 815, 22, 22, (150, 220, 30), "r", 6)
+        elif s == "request":
+            self.rect(960, 540, 900, 600, (225, 225, 215))
+            self.text("Request Troops", 960, 300, 44)
+            self.button("Send", 960, 700, 260, 90)
+        elif s == "builder_menu":
+            self.rect(960, 540, 1500, 800, (120, 110, 100))
+            self.text("Start Attack", 985, 205, 46)
+            self.close(1632, 198)
+            self.button("Find Now!", 1427, 707, 280, 80)
+        elif s in ("scout", "battle"):
+            self.draw_battle(im)
+        elif s == "end_q":
+            self.rect(960, 520, 900, 440, (225, 225, 215))
+            self.text("End Battle?", 960, 400, 44)
+            self.button("Cancel", 785, 668, 260, 90, (240, 150, 40))
+            self.button("Okay", 1133, 668, 260, 90)
+        elif s == "results":
+            self.text("Victory", 960, 250, 70)
+            self.button("Return Home", 960, 912, 300, 100)
+        elif s == "chest":
+            self.d.rectangle((0, 0, *self.size), fill=(70, 45, 30))
+            if self.hits >= 4:
+                self.button("Continue", 975, 976, 260, 70)
+            else:
+                self.text("Tap!", 947, 275, 50)
+        return cv2.cvtColor(np.array(im), cv2.COLOR_RGB2BGR)
+
+    def draw_wall(self, s):
+        price = self.walls[self.picked][0]
+        names = ["Info", "Select Row", "Upgrade More", "Upgrade", "Upgrade"] if s == "wall_sel" else \
+            ["Remove Wall", "Add Wall", "Add Wall", "Upgrade", "Upgrade"]
+        self.text(f"Wall (Level 12) x {self.wall_n}", 960, 770, 34)
+        for i, (x, n) in enumerate(zip(self.WALL_X, names)):
+            self.rect(x, 890, 130, 130, (150, 140, 110), "c")
+            words = n.split()
+            for j, wd in enumerate(words):
+                self.text(wd, x, 930 + 26 * j - 13 * (len(words) - 1), 25, anchor="c")
+            if i >= 3:
+                self.text(short(price * self.wall_n), x - 14, 853, 22, anchor="c")
+                self.rect(x + 50, 853, 22, 24, GOLD if i == 3 else PINK, "c", 11)
+
+    def draw_battle(self, im):
+        w, h = self.size
+        self.d.rectangle((0, 0, w, h), fill=(100, 145, 65))
+        sp = self.sp
+        if self.place == "home":
+            pts = [sp.pt(974 + dx * 700, 525 + dy * 490, "c") for dx, dy in ((-1, 0), (0, -1), (1, 0), (0, 1))]
+            self.d.polygon(pts, fill=(140, 130, 90))
+            self.text("Available Loot:", 130, 90, 28)
+            for y, k in ((128, "gold"), (176, "elixir"), (224, "dark")):
+                self.text(f"{self.loot[k]:,}".replace(",", " "), 180, y, 30)
+            if self.state == "scout":
+                self.button("Next", 1775, 820, 230, 70, (250, 180, 50))
+        elif self.state == "scout" and self.stage == 1:
+            x0, y0 = sp.pt(960 - 430, 470 - 260, "c")
+            x1, y1 = sp.pt(960 + 430, 470 + 260, "c")
+            self.d.ellipse((x0, y0, x1, y1), outline=(150, 60, 50), width=max(2, round(4 * sp.s)))
+        if self.state == "scout":
+            self.text("Battle starts in:", 960, 32, 28)
+            self.button("End Battle", 115, 848, 175, 50, RED, size=28)
+        else:
+            late = self.age() > 25
+            self.button("End Battle" if late else "Surrender", 115, 848, 175, 50, RED, size=28)
+        self.d.rectangle((0, int(905 * sp.s), w, h), fill=(40, 40, 45))
+        colours = {"t": (200, 60, 60), "s": (190, 120, 40), "h": (60, 90, 220), "p": (150, 60, 210)}
+        for i, (n, k, shown) in enumerate(self.cards):
+            x, s = self.card_x(i), sp.s
+            box = (x - 54 * s, 918 * s, x + 54 * s, 1068 * s)
+            fill = colours[k] if n > 0 else (120, 120, 120)
+            if n <= 0 and self.place == "builder":           # stays coloured: its ability can be used
+                fill = tuple(c // 2 for c in colours[k])
+            self.d.rectangle(box, fill=fill, outline=(245, 245, 245), width=max(2, round(3 * s)))
+            if shown and n > 0:
+                f = ImageFont.load_default(max(9, round(30 * s)))
+                self.d.text((x + 18 * s, 938 * s), f"x{n}", font=f, fill=WHITE, anchor="mm",
+                            stroke_width=max(1, round(3 * s)), stroke_fill=(20, 20, 20))
+
+    def draw_popup(self, p):
+        self.rect(960, 480, 1100, 760, (215, 210, 195) if p not in ("reload", "device") else (28, 30, 34))
+        if p == "raided":
+            self.text("Your village was raided!", 960, 400, 40)
+            self.button("Okay", *self.POPUP_OK[p])
+        elif p == "daily":
+            self.text("Daily Reward!", 960, 200, 48)
+            self.button("Claim", *self.POPUP_OK[p])
+        elif p in ("offer", "news"):
+            self.text("Special Offer" if p == "offer" else "Clash News", 960, 200, 48)
+            self.button("$4.99" if p == "offer" else "Season", 960, 800, 300, 90)
+            self.close(*self.POPUP_OK[p], "c")
+        elif p == "gems":
+            self.text("Not enough Elixir", 960, 250, 40)
+            self.text("Buy missing resources?", 960, 420, 34)
+            self.button("350", 960, 800, 260, 90)
+            self.close(*self.POPUP_OK[p], "c")
+        elif p == "reload":
+            self.text("Connection lost", 960, 420, 40)
+            self.text("TRY AGAIN", *self.POPUP_OK[p], 34)
+        elif p == "device":
+            self.text("Another device is connecting", 960, 420, 40)
+            self.text("RELOAD", *self.POPUP_OK[p], 34)
+        elif p == "exit":
+            self.text("Confirm Exit", 960, 400, 44)
+            self.button("Cancel", 785, 668, 260, 90, (240, 150, 40))
+            self.button("Okay", 1133, 668, 260, 90)
+        elif p == "talk":
+            self.text("Welcome back, Chief. Look at this!", 960, 480, 36, (60, 60, 60))
+
+
+def short(n):
+    return f"{n:,}".replace(",", " ")
