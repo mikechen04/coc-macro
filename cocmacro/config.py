@@ -23,11 +23,14 @@ DEFAULTS = {
               "min_spend_home": 1_000_000, "min_spend_builder": 200_000},
     "setup_done": False,                             # the "what have you unlocked" list was answered
     "locked": {"home": [], "builder": []},           # units you do not have yet
+    # Space this account has at home. -1 = everything its Town Hall allows.
+    "space": {"troops": -1, "spells": -1, "cc_troops": -1, "cc_spells": -1, "cc_sieges": -1},
     "request_troops": False,
     "full": {"home": {"gold": 0, "elixir": 0, "dark": 0}, "builder": {"gold": 0, "elixir": 0}},     # 0 = notice by itself
     "safety": {"max_failures": 3, "max_bad": 5, "other_device_wait": 5, "break_shield": True},
 }
 LIMITS = {
+    "troops": (-1, 400), "spells": (-1, 20), "cc_troops": (-1, 100), "cc_spells": (-1, 10), "cc_sieges": (-1, 5),
     "collect_every": (1, 600), "relax_after": (0, 500), "end_percent": (1, 50), "stall_seconds": (0, 180),
     "max_batch": (1, 100), "start_at": (5, 100), "max_bad": (0, 50), "max_failures": (1, 20), "other_device_wait": (1, 240),
 }

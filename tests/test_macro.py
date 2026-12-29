@@ -71,12 +71,27 @@ def test_presets_fit_the_camps():
     everything = presets.all_presets({})
     for p in everything:
         if p["village"] == "home":
-            assert p["housing"] == {"troops": p["space"], "spells": presets.SPELL_SPACE}, p["id"]
+            assert p["housing"] == {"troops": p["room"]["troops"], "spells": presets.SPELL_SPACE}, p["id"]
+            assert not p["resized"]
     levels = {(p["village"], p["level"]) for p in everything}
     assert {("home", t) for t in range(12, 20)} | {("builder", b) for b in range(4, 11)} == levels
     assert "u13x8" in presets.get({}, "th12-main")["link"]
     with pytest.raises(ValueError):
         presets.clean_edit({"army": {"Dragon": 50}}, presets.get({}, "th12-main"))
+
+
+def test_armies_fit_any_space():
+    for troops, spells in ((100, 1), (240, 7), (255, 9), (279, 10)):
+        for p in presets.all_presets({}, {"home": ["Rage Spell"]}, {"troops": troops, "spells": spells}):
+            if p["village"] == "home":
+                used = p["housing"]
+                assert troops - 1 <= used["troops"] <= troops and used["spells"] == spells, p["id"]
+                assert "Rage Spell" not in p["army"] and p["resized"]
+                assert all(n > 0 for n in p["army"].values())
+    p = presets.get({}, "th12-main", None, {"cc_troops": 25, "cc_spells": 0, "troops": 9999})
+    assert p["castle"] == {"Dragon": 1, "Balloon": 1} and p["army"]["Dragon"] == 13
+    assert "army=i1x8-1x5u13x8" in p["link"]
+    assert "i2x8d1x2u13x8" in presets.get({}, "th12-main")["link"]
 
 
 def test_ldplayer_list_and_touch():
@@ -235,7 +250,7 @@ def test_stops_after_bad_attacks(tmp_path):
 def test_locked_units_are_swapped():
     p = presets.get({}, "th12-main", {"home": ["Clone Spell", "Battle Blimp"]})
     assert "Clone Spell" not in p["army"] and "Battle Blimp" not in p["army"]
-    assert p["housing"] == {"troops": p["space"], "spells": presets.SPELL_SPACE}
+    assert p["housing"] == {"troops": p["room"]["troops"], "spells": presets.SPELL_SPACE}
     assert not any(s.get("unit") in ("Clone Spell", "Battle Blimp") for s in p["steps"])
 
 

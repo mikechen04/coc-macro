@@ -26,7 +26,7 @@ memory or network traffic.
    `ClashMacro-windows`, unzip it and run `ClashMacro.exe`. Windows may warn you because the file is
    not signed. You need to be signed in to GitHub to download it.
    To run from source instead, install Python 3.10 or newer and double-click `start.bat`.
-4. **Attacks page:** pick your Town Hall, untick what you have not unlocked, choose an army, press
+4. **Attacks page:** pick your Town Hall, set the sliders to your camp, spell and Clan Castle space, untick what you have not unlocked, choose an army, press
    **Send army to game**, and save it as your first army in the game.
 5. **Teach page:** press **Show what the macro sees**. If the numbers and buttons have boxes around
    them, reading works. Then teach it the boat if you want the macro to sail between villages, and

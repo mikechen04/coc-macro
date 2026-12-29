@@ -25,8 +25,9 @@ def make_server(manager, port=0):
             return m.view()
         if path == "presets":
             units = {"troops": presets.TROOPS, "sieges": presets.SIEGES, "spells": presets.SPELLS}
-            locked = m.profile(d["id"])["locked"] if d.get("id") else None
-            return {"presets": presets.all_presets(m.edits.data, locked), "spell_space": presets.SPELL_SPACE,
+            prof = m.profile(d["id"]) if d.get("id") else {}
+            return {"presets": presets.all_presets(m.edits.data, prof.get("locked"), prof.get("space")),
+                    "limits": {th: presets.limits(th) for th in presets.TROOP_SPACE},
                     "swaps": sorted({u for t in presets.SWAPS.values() for u in t}),
                     "units": {k: {u: v[0] for u, v in t.items()} for k, t in units.items()}}
         if path == "preset":
@@ -64,7 +65,8 @@ def make_server(manager, port=0):
         if path == "zoom":
             return {"ok": m.worker(d["id"]).device().zoom_out()}
         if path == "army":
-            p = presets.get(m.edits.data, d["preset"], m.profile(d["id"])["locked"])
+            prof = m.profile(d["id"])
+            p = presets.get(m.edits.data, d["preset"], prof["locked"], prof["space"])
             if not p or not p["link"]:
                 raise ValueError("This preset has no army link")
             m.worker(d["id"]).device().open_link(p["link"])

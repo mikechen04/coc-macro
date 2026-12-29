@@ -136,10 +136,33 @@ function attacks() {
   level[v] ??= chosen.level;
   const levels = [...new Set(mine.map(p => p.level))];
   return [
-    v === "home" ? unlocks(mine.filter(p => p.level === level[v])) : null,
     el("div", {class: "levels", role: "group", "aria-label": "Level"}, levels.map(l => el("button", {"aria-pressed": String(l === level[v]),
       on: {click: () => { level[v] = l; editing = null; draw(); }}}, (v === "home" ? "TH" : "BH") + l))),
+    v === "home" ? spaces(level.home) : null,
+    v === "home" ? unlocks(mine.filter(p => p.level === level[v])) : null,
     el("div", {class: "cols"}, mine.filter(p => p.level === level[v]).map(p => editing?.id === p.id ? editCard(editing) : showCard(p, v)))].filter(Boolean);
+}
+/* How much room this account has. The far right means everything its Town Hall allows. */
+const SPACES = [["troops", "Army camps", "Your troops", 100], ["spells", "Spells", "Your own spells", 1], ["cc_troops", "Clan Castle troops", "Troops your clan gives you", 10],
+  ["cc_spells", "Clan Castle spells", "Spells your clan gives you", 0], ["cc_sieges", "Clan Castle siege machines", "Only one can be used per attack", 0]];
+function spaces(th) {
+  const top = book.limits[th];
+  return card("Your army space", el("p", {class: "dim"}, `Set these to what your account has. They start at the most TH${th} allows, and every army below resizes to fit.`),
+    el("div", {class: "spaces"}, SPACES.map(([k, label, help, low]) => {
+      const have = prof.space[k] < 0 ? top[k] : Math.min(top[k], prof.space[k]);
+      const range = el("input", {type: "range", id: "sp-" + k, min: low, max: top[k], step: k === "cc_troops" ? 5 : 1, value: have, "aria-label": label});
+      const out = el("input", {type: "number", id: "sn-" + k, min: low, max: top[k], value: have, "aria-label": label + " number"});
+      const set = act(async (raw, id) => {
+        const n = Math.max(low, Math.min(top[k], Math.round(raw) || low));
+        await save({space: {[k]: n === top[k] ? -1 : n}});
+        await loadBook(); draw();
+        document.getElementById(id)?.focus();
+      });
+      range.oninput = () => out.value = range.value;
+      range.onchange = () => set(+range.value, range.id);
+      out.onchange = () => set(+out.value, out.id);
+      return field(label, help, el("div", {class: "row"}, range, out, el("span", {class: "dim"}, "of " + top[k])));
+    })));
 }
 /* The list of units to tick. What is not ticked gets swapped for something else in every army. */
 function unlocks(shown) {
@@ -155,7 +178,7 @@ function unlocks(shown) {
     el("input", {type: "checkbox", id: "u-" + u, checked: !locked.has(u), on: {change: e => set(u, e.target.checked)}}), u)));
   if (prof.setup_done) return card("", el("details", {open: unlocks.open, on: {toggle: e => unlocks.open = e.target.open}},
     el("summary", {}, `What you have unlocked${locked.size ? ` (${locked.size} missing)` : ""}`), list));
-  return card("What have you unlocked?", el("p", {class: "dim"}, "Pick your Town Hall below, then untick anything you do not have yet. The armies swap those for something you do have."),
+  return card("What have you unlocked?", el("p", {class: "dim"}, "Untick anything you do not have yet. The armies swap those for something you do have."),
     list, el("div", {class: "row", style: "margin-top:14px"}, el("button", {class: "main", on: {click: async () => { await save({setup_done: true}); draw(); }}}, "Done")));
 }
 function showCard(p, v) {
@@ -164,8 +187,10 @@ function showCard(p, v) {
       on ? el("span", {class: "tag"}, "In use") : null),
     p.village === "home"
       ? [el("ul", {class: "army"}, Object.entries(p.army).map(([u, n]) => el("li", {}, el("b", {}, n), " " + u))),
-        el("p", {class: "dim"}, `Heroes: ${p.heroes}. Uses ${p.housing.troops} of ${p.space} troop space and ${p.housing.spells} of ${book.spell_space} spell space.`)]
+        el("p", {class: "dim"}, `Heroes: ${p.heroes}. Uses ${p.housing.troops} of ${p.room.troops} troop space and ${p.housing.spells} of ${p.room.spells} spell space.`),
+        el("p", {class: "dim"}, "Ask your clan for: " + ([...Object.entries(p.castle).map(([u, n]) => `${n} ${u}`), p.room.cc_sieges && "a siege machine"].filter(Boolean).join(", ") || "nothing") + ".")]
       : el("p", {style: "margin-top:10px"}, p.fill + "."),
+    p.resized ? el("p", {class: "tag", style: "margin-top:8px"}, "Made smaller to fit your space") : null,
     p.swapped.length ? el("p", {class: "tag", style: "margin-top:8px"}, "Swapped: " + p.swapped.map(([a, b]) => b.length ? `${a} for ${b.join(" and ")}` : `no ${a}`).join(", ")) : null,
     p.note ? el("p", {style: "margin-top:8px"}, p.note) : null,
     el("p", {class: "dim", style: "overflow-wrap:anywhere;margin:8px 0 14px"}, "Source: " + p.source + (p.edited ? ". Edited by you." : "")),
@@ -189,7 +214,7 @@ function editCard(p) {
     kids.push(el("ul", {class: "army"}, Object.keys(p.army).map(u => el("li", {}, u, num(p.army, u, 0, 400)))),
       el("select", {"aria-label": "Add a unit", on: {change: e => { p.army[e.target.value] = 1; draw(); }}},
         el("option", {value: ""}, "Add a unit"), Object.keys(all).filter(u => !(u in p.army)).map(u => el("option", {value: u}, u))),
-      el("p", {class: "dim", style: "margin-top:8px"}, `${used("troops")} of ${p.space} troop space, ${used("spells")} of ${book.spell_space} spell space`),
+      el("p", {class: "dim", style: "margin-top:8px"}, `${used("troops")} of ${p.room.troops} troop space, ${used("spells")} of ${p.room.spells} spell space`),
       field("Attack from", "How many sides the troops come from", el("div", {}, pick({get s() { return String(p.sides); }, set s(x) { p.sides = +x; }}, "s", [["1", "1 side"], ["2", "2 sides"], ["3", "3 sides"], ["4", "All sides"]]))),
       field("Hero abilities", "Seconds after the army is down", num(p, "ability_after", 0, 120)),
       el("h2", {style: "margin-top:12px"}, "Attack order"));
