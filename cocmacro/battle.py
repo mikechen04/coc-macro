@@ -88,36 +88,43 @@ def side_points(space, side, n, out=1.05):
     return [(int(ok[i][0]), int(ok[i][1])) for i in idx]
 
 
-def ring_points(sc, n):
-    """n points around a Builder Base, outside its red line (or outside a safe oval)."""
+STEPS = 72
+
+
+def ring(sc):
+    """72 evenly spaced points around a Builder Base, outside its red line (or a safe oval). None where a button is."""
     sp, hull = sc.space, sc.deploy_line()
-    pts = []
     if hull is not None:
         mid = hull.mean(axis=0)
-        grown = [mid + (p - mid) * (1 + 48 * sp.s / max(1.0, np.linalg.norm(p - mid))) for p in hull]
-        loop = np.array(grown + grown[:1])
-        seg = np.linalg.norm(np.diff(loop, axis=0), axis=1)
-        dist = np.concatenate([[0], np.cumsum(seg)])
-        for d in np.linspace(0, dist[-1], 73)[:-1]:
-            pts.append((np.interp(d, dist, loop[:, 0]), np.interp(d, dist, loop[:, 1])))
+        loop = [mid + (p - mid) * (1 + 48 * sp.s / max(1.0, np.linalg.norm(p - mid))) for p in hull]
     else:
-        for a in np.linspace(0, 2 * np.pi, 73)[:-1]:
-            pts.append((sp.w / 2 + 640 * sp.s * np.cos(a), (470 + 370 * np.sin(a)) * sp.s))
-    ok = [(int(x), int(y)) for x, y in pts
-          if 12 < x < sp.w - 12 and 12 < y < sp.h and not covered(x, y, sp.s, sp.w)]
-    if not ok:
+        loop = [(sp.w / 2 + 640 * sp.s * np.cos(a), (470 + 370 * np.sin(a)) * sp.s)
+                for a in np.linspace(0, 2 * np.pi, 181)[:-1]]
+    loop = np.array([*loop, loop[0]])
+    dist = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(loop, axis=0), axis=1))])
+    pts = [(int(np.interp(d, dist, loop[:, 0])), int(np.interp(d, dist, loop[:, 1])))
+           for d in np.linspace(0, dist[-1], STEPS, endpoint=False)]
+    return [p if 12 < p[0] < sp.w - 12 and 12 < p[1] < sp.h and not covered(*p, sp.s, sp.w) else None for p in pts]
+
+
+def shape(points, n):
+    """n places spread evenly around the ring: 4 make a square, 5 a pentagon and so on. The shape is turned so
+    that its corners miss the buttons. Each place is a list: the corner first, then spots right next to it."""
+    size = len(points)
+    free = [i for i, p in enumerate(points) if p]
+    if not free or n < 1:
         return []
-    return [ok[int(i)] for i in np.linspace(0, len(ok), n, endpoint=False)]
 
-
-def far_apart(points):
-    """Reorders points so that each next one is as far as possible from those before it."""
-    left, out = list(points), []
-    while left:
-        p = left[0] if not out else max(left, key=lambda q: min((q[0] - o[0]) ** 2 + (q[1] - o[1]) ** 2 for o in out))
-        left.remove(p)
-        out.append(p)
-    return out
+    def off(a, b):
+        return min((a - b) % size, (b - a) % size)
+    best = None
+    for turn in np.arange(0, size / n, 0.5):
+        want = [(turn + k * size / n) % size for k in range(n)]
+        got = [min(free, key=lambda i: off(i, w)) for w in want]
+        cost = max(off(g, w) for g, w in zip(got, want))
+        if best is None or cost < best[0]:
+            best = (cost, got)
+    return [[points[(i + d) % size] for d in (0, 1, -1, 2, -2) if points[(i + d) % size]] for i in best[1]]
 
 
 # ---------------------------------------------------------------------- which card is what
@@ -609,11 +616,14 @@ def leave(bot, sc):
 
 
 # ---------------------------------------------------------------------- Builder Base
+MOST_CORNERS = 8
+
+
 def builder_attack(bot, preset):
     from .bot import Fatal, Stuck
     bot.do("Opening the Builder Base attack menu")
     quick = bot.cfg["builder_mode"] == "quick"
-    start, stage, fighting_since, cards, last_ability, points = bot.clock.time(), 0, None, [], 0, []
+    start, stage, fighting_since, cards, last_ability = bot.clock.time(), 0, None, [], 0
     while bot.clock.time() - start < 480:
         sc = bot.shot()
         state = classify(sc)
@@ -635,13 +645,13 @@ def builder_attack(bot, preset):
         elif state == "prepare" and stage < 2:
             stage += 1
             bot.do(f"Builder Base stage {stage}: dropping troops")
-            cards, points = drop_builder(bot, preset, stage)
+            cards = drop_builder(bot, preset, stage)
             fighting_since = last_ability = bot.clock.time()
         elif state in ("battle", "prepare"):
             bot.do(f"Builder Base stage {max(1, stage)}: fighting")
             if stage == 0:
                 stage = 1
-                cards, points = drop_builder(bot, preset, stage)
+                cards = drop_builder(bot, preset, stage)
                 fighting_since = last_ability = bot.clock.time()
             elif quick and now - fighting_since > 8:
                 leave(bot, sc)
@@ -665,30 +675,26 @@ def builder_attack(bot, preset):
 
 
 def drop_builder(bot, preset, stage):
-    """Every card at its own spot, as far apart as possible."""
+    """The hero and every camp of Baby Dragons at its own corner of a shape around the whole base."""
     if stage == 1:
         bot.zoom_out()
     sc = bot.shot()
     xs = sc.cards()
     counts = sc.card_counts(xs)
-    spots = far_apart(ring_points(sc, 12))
-    if not xs or not spots:
+    live = [x for x in xs if not sc.card_used(x)]
+    corners = shape(ring(sc), min(len(live), MOST_CORNERS))
+    if not live or not corners:
         bot.save_shot("builder-no-cards")
         bot.once("bb-cards", "The Builder Base troop bar could not be read")
-        return xs, spots
+        return xs
     y = int(1000 * sc.space.s)
-    at = 0
-    for x in xs:
-        if sc.card_used(x):
-            continue
-        for _ in range(4):                               # a spot can be blocked: try the next one
+    for i, x in enumerate(live):
+        for spot in corners[i % len(corners)]:           # a spot can be blocked: try right next to it
             before = bot.shot().patch(sc.card_box(x)).copy()
-            spot = spots[at % len(spots)]
-            at += 1
             bot.tap((x, y))
             bot.sleep(0.15)
             bot.dev.taps([spot] * max(1, counts.get(x, 1)))
             bot.sleep(0.35)
             if _changed(before, bot.shot().patch(sc.card_box(x))):
                 break
-    return xs, spots
+    return xs

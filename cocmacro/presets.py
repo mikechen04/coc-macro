@@ -186,14 +186,9 @@ for _bh in range(4, 11):
     BUILTIN.append(_builder(
         _bh, "babies", "Spread Baby Dragons" if _bh == 4 else "Hero + spread Baby Dragons",
         _hero + "a Baby Dragon in every camp",
-        "Baby Dragons hit harder when no other air troop is near, so they are dropped far apart."
+        "Dropped evenly around the whole base: 4 make a square, 5 a pentagon, and so on up to 8. Baby Dragons hit "
+        "harder when no other air troop is near."
         + (" No hero at this level." if _bh == 4 else ""), "Your own pick"))
-for _bh in (9, 10):
-    BUILTIN.append(_builder(
-        _bh, "tank", "Tanks, then Baby Dragons",
-        "In this order: hero, Boxer Giants, Power P.E.K.K.A, then Baby Dragons in every other camp",
-        "Tanks go in first and soak up damage, the dragons follow.",
-        "https://www.allclash.com/attacking-strategies-for-bh9/"))
 
 EDITABLE = {"army", "sides", "ability_after", "ability_every", "steps", "name"}
 

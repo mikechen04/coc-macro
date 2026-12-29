@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import urllib.error
 import urllib.request
 
@@ -416,6 +417,23 @@ def test_builder_base_full_attack(tmp_path, size):
     gaps = [((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** .5 for i, a in enumerate(first) for b in first[:i]]
     assert min(gaps) > 100 * size[1] / 1080
     assert game.abilities > 0
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_builder_shapes(tmp_path, size):
+    """4 camps make a square, 4 camps and a hero a pentagon, and so on up to 8."""
+    for camps in ("tttt", "htttt", "httttt", "htttttt", "httttttt"):
+        game, bot = make(tmp_path, {"size": size, "place": "builder"})
+        game.camps = camps
+        game.start_base()
+        battle.drop_builder(bot, None, 1)
+        n = len(camps)
+        assert len(game.deployed) == n and game.deployed_bad == 0
+        s = size[1] / 1080
+        turn = sorted(math.atan2((y / s - 470) / 308, ((x - size[0] / 2) / s) / 478) for x, y in game.deployed)
+        gaps = [math.degrees((b - a) % (2 * math.pi)) for a, b in zip(turn, turn[1:] + turn[:1])]
+        print(size, n, [round(g) for g in gaps])
+        assert all(abs(g - 360 / n) < 0.3 * 360 / n for g in gaps), (n, gaps)
 
 
 def test_never_switches_village_mid_session(tmp_path):

@@ -47,6 +47,7 @@ class FakeGame:
         self.walls_done, self.wall_spent, self.collected = 0, 0, 0
         self.abilities, self.shots, self.links = 0, 0, []
         self.health_bars = True
+        self.camps = "htttttt"                          # Builder Base: hero and six camps
         self.saved, self.loaded, self.camp = {"Main": self.army}, "Main", ("280/280", "11/11")
         self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
         self.open = True
@@ -127,7 +128,7 @@ class FakeGame:
             self.cards = [[n or 1, k, n] for n, k in self.army]
             self.landed, self.ability_health = {}, []
         else:
-            self.stage, self.cards = 1, [[1, "h", None]] + [[1, "t", 0] for _ in range(6)]
+            self.stage, self.cards = 1, [[1, k, None if k == "h" else 0] for k in self.camps]
 
     def finish(self):
         self.attacks += 1
