@@ -94,6 +94,19 @@ def test_armies_fit_any_space():
     assert "i2x8d1x2u13x8" in presets.get({}, "th12-main")["link"]
 
 
+@pytest.mark.parametrize("locked", [[], ["Dragon"], ["Clone Spell", "Rage Spell", "Balloon"],
+                                    ["Dragon", "Electro Dragon", "Dragon Rider", "Battle Blimp", "Freeze Spell"]])
+def test_built_armies_use_only_what_you_have(locked):
+    for space in (None, {"troops": 243, "spells": 8}):
+        made = [p for p in presets.all_presets({}, {"home": locked}, space) if p["built"]]
+        assert {p["level"] for p in made} == set(range(12, 20))
+        for p in made:
+            assert not set(p["army"]) & set(locked) and not p["swapped"], p["id"]
+            assert p["housing"] == {"troops": p["room"]["troops"], "spells": p["room"]["spells"]}, p["id"]
+            assert any(s["do"] == "spell" for s in p["steps"])
+    assert not [p for p in presets.all_presets({}, {"home": [c[2] for c in presets.CORES]}) if p["built"]]
+
+
 def test_ldplayer_list_and_touch():
     rows = adb.parse_list2("0,LDPlayer,1,2,1,300,400,1600,900,240\n1,Alt, TH16,0,0,0,-1,-1,1280,720,240\n"
                            "99999,,0,0,0,0,0,0,0,0\n")
@@ -234,17 +247,41 @@ def test_clan_request_never_costs_gems(tmp_path, kind, asked):
 
 
 def test_stops_after_bad_attacks(tmp_path):
-    game, bot = make(tmp_path, walls={"home": False}, safety={"max_bad": 2})
-    game.tick_real, game.first = game.tick, {}
+    """More than 2 in a row, so the third one stops it."""
+    game, bot = make(tmp_path, walls={"home": False}, safety={"max_bad": 2}, loot={"stall_seconds": 5})
+    real, game.first = game.tick, {}
 
-    def no_loot():
-        game.tick_real()
+    def little_loot():
+        real()
         if game.state == "battle":
-            game.loot = dict(game.first)
-    game.tick = no_loot
-    with pytest.raises(Fatal, match="2 attacks in a row"):
+            game.loot = {k: int(v * 0.85) for k, v in game.first.items()}
+    game.tick = little_loot
+    with pytest.raises(Fatal, match="3 attacks in a row took less than 20%"):
         bot.run()
-    assert bot.stats["attacks"] == 2
+    assert bot.stats["attacks"] == 3
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_hero_abilities_when_low(tmp_path, monkeypatch, size):
+    """Only the battle, with the text reading replaced, so it is quick."""
+    game, bot = make(tmp_path, {"size": size}, loot={"leave_early": False})
+    game.start_base()
+    monkeypatch.setattr(battle, "classify", lambda sc: "battle" if game.state in ("scout", "battle") else game.state)
+    monkeypatch.setattr(battle, "read_loot", lambda sc: dict(game.loot))
+    monkeypatch.setattr(Screen, "find", lambda *a, **k: None)
+    preset, start = presets.get({}, "th12-main"), bot.clock.time()
+    battle.drop_army(bot, preset)
+    battle.watch(bot, dict(game.first), start, preset)
+    assert len(game.ability_health) == bot.stats["heroes"] == 3
+    assert all(0.1 < h <= 0.4 for h in game.ability_health), game.ability_health
+
+
+def test_hero_timer_without_health_bars(tmp_path):
+    game, bot = make(tmp_path, {}, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
+    game.health_bars = False
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.abilities >= 2 and "hero-bar" in bot.notes
 
 
 def test_locked_units_are_swapped():
@@ -325,6 +362,9 @@ def test_window_server(tmp_path, monkeypatch):
     assert call("profile", {"id": "a", "set": {"locked": {"home": ["Clone Spell"]}}})["locked"]["home"] == ["Clone Spell"]
     main = next(p for p in call("presets", {"id": "a"})["presets"] if p["id"] == "th12-main")
     assert "Clone Spell" not in main["army"]
+    call("profile", {"id": "a", "set": {"preset": {"home": "th16-built-dragon"}, "locked": {"home": ["Dragon"]}}})
+    assert m.preset_for("a")("home")["id"] == "th16-dragons", "an army that is gone falls back within its level"
+    call("preset", {"id": "th16-built-baby", "edit": {"sides": 2}})
     for kw in ({"token": "wrong"}, {"host": "evil.example"}):
         with pytest.raises(urllib.error.HTTPError):
             call("state", {}, **kw)

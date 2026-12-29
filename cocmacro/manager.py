@@ -182,12 +182,17 @@ class Manager:
             prof = self.profile(wid)
             chosen = presets.get(self.edits.data, prof["preset"][where], prof["locked"], prof["space"])
             if not chosen or chosen["village"] != where:
-                chosen = presets.get(self.edits.data, config.DEFAULTS["preset"][where])
+                # Gone, for example a calculated army whose main troop was unticked: the best one of that level.
+                old = presets.original(prof["preset"][where]) or {}
+                level = old.get("level") if old.get("village") == where else None
+                every = presets.all_presets(self.edits.data, prof["locked"], prof["space"])
+                chosen = next((p for p in every if p["village"] == where and p["level"] == level), None) or \
+                    next(p for p in every if p["id"] == config.DEFAULTS["preset"][where])
             return chosen
         return pick
 
     def edit_preset(self, pid, edit):
-        base = presets.get({}, pid)
+        base = presets.original(pid)
         if not base:
             raise ValueError("Unknown preset")
         if edit is None:

@@ -256,6 +256,44 @@ class Screen:
         p = self.patch(self.card_box(cx))
         return p.size == 0 or float(cv2.cvtColor(p, cv2.COLOR_BGR2HSV)[..., 1].mean()) < 28
 
+    def health_bar(self, cx):
+        """The green health bar on a hero's card, as (y, left, right). Looked for right after the hero is
+        dropped, while the bar is still full, so its exact place does not have to be known. None if not seen."""
+        s = self.space.s
+        x0, x1 = max(0, int(cx - 70 * s)), min(self.w, int(cx + 70 * s))
+        y0 = int(885 * s)
+        hsv = cv2.cvtColor(self.img[y0:int(1078 * s), x0:x1], cv2.COLOR_BGR2HSV)
+        green = (hsv[..., 0] >= 38) & (hsv[..., 0] <= 85) & (hsv[..., 1] > 120) & (hsv[..., 2] > 110)
+        rows = []
+        for i, line in enumerate(green):
+            edge = np.flatnonzero(np.diff(np.concatenate([[0], line.astype(np.int8), [0]])))
+            runs = edge.reshape(-1, 2)
+            if len(runs):
+                a, b = max(runs, key=lambda r: r[1] - r[0])
+                # Grass runs past the card on both sides; a bar does not.
+                if 60 * s <= b - a <= 116 * s and abs((a + b) / 2 + x0 - cx) < 14 * s:
+                    rows.append((i, a, b))
+        best = None
+        while rows:
+            band = [rows.pop(0)]
+            while rows and rows[0][0] == band[-1][0] + 1:
+                band.append(rows.pop(0))
+            if 3 * s <= len(band) <= 22 * s and (best is None or len(band) > len(best)):
+                best = band
+        if not best:
+            return None
+        i, a, b = best[len(best) // 2]
+        return y0 + i, x0 + int(a), x0 + int(b)
+
+    def health(self, bar):
+        """How full a bar found by health_bar is now, 0 to 1. The bar turns yellow and red as it empties."""
+        y, a, b = bar
+        hsv = cv2.cvtColor(self.img[y:y + 1, a:b], cv2.COLOR_BGR2HSV)[0]
+        h = hsv[:, 0]
+        on = ((h <= 85) | (h >= 172)) & (hsv[:, 1] > 110) & (hsv[:, 2] > 110)
+        off = np.flatnonzero(~on)
+        return float((off[0] if len(off) else len(on)) / len(on))
+
     def card_counts(self, xs):
         """{card x: number} for the cards that show 'x12'."""
         s = self.space.s

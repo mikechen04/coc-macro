@@ -46,6 +46,7 @@ class FakeGame:
         self.deployed_bad, self.deployed, self.spells = 0, [], []
         self.walls_done, self.wall_spent, self.collected = 0, 0, 0
         self.abilities, self.shots, self.links = 0, 0, []
+        self.health_bars = True
         self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
         self.open = True
 
@@ -123,6 +124,7 @@ class FakeGame:
             self.loot = dict(self.first)
             self.base_i += 1
             self.cards = [[n or 1, k, n] for n, k in self.army]
+            self.landed, self.ability_health = {}, []
         else:
             self.stage, self.cards = 1, [[1, "h", None]] + [[1, "t", 0] for _ in range(6)]
 
@@ -212,6 +214,10 @@ class FakeGame:
             elif self.near(x, y, 785, 668, 140, 50):
                 self.go("village")
 
+    def hero_health(self, i):
+        """Each hero loses health at its own speed."""
+        return max(0.0, 1 - (self.clock.time() - self.landed[i]) / (30 + 6 * i))
+
     def outside(self, x, y):
         px = (x - self.sp.w / 2) / self.sp.s + 960
         py = y / self.sp.s
@@ -232,6 +238,8 @@ class FakeGame:
                     self.sel = i
                     if self.cards[i][0] == 0:
                         self.abilities += 1
+                        if self.place == "home" and self.cards[i][1] == "h":
+                            self.ability_health.append(self.hero_health(i))
             return
         if self.sel is None or self.cards[self.sel][0] <= 0:
             return
@@ -240,6 +248,8 @@ class FakeGame:
             self.deployed_bad += 1
             return
         c[0] -= 1
+        if self.place == "home":
+            self.landed[self.sel] = self.clock.time()
         (self.spells if c[1] == "p" else self.deployed).append((x, y))
         if self.state == "scout":
             self.go("battle")
@@ -458,9 +468,15 @@ class FakeGame:
             x, s = self.card_x(i), sp.s
             box = (x - 54 * s, 918 * s, x + 54 * s, 1068 * s)
             fill = colours[k] if n > 0 else (120, 120, 120)
-            if n <= 0 and self.place == "builder":           # stays coloured: its ability can be used
+            if n <= 0 and (self.place == "builder" or k == "h"):           # stays coloured: its ability can be used
                 fill = tuple(c // 2 for c in colours[k])
             self.d.rectangle(box, fill=fill, outline=(245, 245, 245), width=max(2, round(3 * s)))
+            if k == "h" and i in getattr(self, "landed", {}) and self.place == "home" and self.health_bars:
+                hp = self.hero_health(i)
+                self.d.rectangle((x - 46 * s, 1040 * s, x + 46 * s, 1050 * s), fill=(25, 25, 25))
+                if hp > 0:
+                    self.d.rectangle((x - 46 * s, 1040 * s, x - 46 * s + 92 * s * hp, 1050 * s),
+                                     fill=(80, 210, 40) if hp > .5 else (240, 200, 40) if hp > .25 else (225, 40, 30))
             if shown and n > 0:
                 f = ImageFont.load_default(max(9, round(30 * s)))
                 self.d.text((x + 18 * s, 938 * s), f"x{n}", font=f, fill=WHITE, anchor="mm",

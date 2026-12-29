@@ -53,7 +53,9 @@ button. Each needs about 2 to 4 GB of memory.
 
 ## Good to know
 
-- Hero abilities go off a set number of seconds after the army is down, not when a hero is low.
+- Hero abilities go off when a hero gets low (40% health, adjustable). If the macro cannot see the health
+  bar, it uses a timer instead and says so in the log.
+- **Recalculate armies** on the Attacks page builds armies from the units you ticked.
 - Asking the clan for troops is off at first. When it is on, the button is only pressed if there is
   no number and no gem on it.
 - If something looks wrong, check `data/screens`: confusing screens are saved there. `data/log-*.txt`

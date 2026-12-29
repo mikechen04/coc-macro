@@ -15,24 +15,27 @@ DEFAULTS = {
         "gold": [1_000_000, 0], "elixir": [1_000_000, 0], "dark": [10_000, 0],     # [min, max], max 0 = no limit
         "match": "all",                              # all / few (two of them) / one
         "relax_after": 30,                           # minimums drop 10% after this many skips, 0 = never
-        "leave_early": True, "end_percent": 8, "stall_seconds": 45, "need_star": False,
+        "leave_early": True, "end_percent": 10, "stall_seconds": 45, "need_star": False,
     },
+    "hero_low": 40,                                  # percent health at which a hero uses its ability
     "builder_mode": "full",                          # "full" or "quick"
     "walls": {"home": True, "builder": True, "pay": "both", "keep_gold": 0, "keep_elixir": 0, "max_batch": 20,
               "start_at": 90,                      # percent full before walls are bought
               "min_spend_home": 1_000_000, "min_spend_builder": 200_000},
     "setup_done": False,                             # the "what have you unlocked" list was answered
+    "built": False,                                  # show the armies calculated from the ticks
     "locked": {"home": [], "builder": []},           # units you do not have yet
     # Space this account has at home. -1 = everything its Town Hall allows.
     "space": {"troops": -1, "spells": -1, "cc_troops": -1, "cc_spells": -1, "cc_sieges": -1},
     "request_troops": False,
     "full": {"home": {"gold": 0, "elixir": 0, "dark": 0}, "builder": {"gold": 0, "elixir": 0}},     # 0 = notice by itself
-    "safety": {"max_failures": 3, "max_bad": 5, "other_device_wait": 5, "break_shield": True},
+    "safety": {"max_failures": 3, "max_bad": 3, "bad_share": 20,   # stops when more than max_bad in a row take less
+               "other_device_wait": 5, "break_shield": True},
 }
 LIMITS = {
     "troops": (-1, 400), "spells": (-1, 20), "cc_troops": (-1, 100), "cc_spells": (-1, 10), "cc_sieges": (-1, 5),
     "collect_every": (1, 600), "relax_after": (0, 500), "end_percent": (1, 50), "stall_seconds": (0, 180),
-    "max_batch": (1, 100), "start_at": (5, 100), "max_bad": (0, 50), "max_failures": (1, 20), "other_device_wait": (1, 240),
+    "max_batch": (1, 100), "start_at": (5, 100), "max_bad": (0, 50), "bad_share": (1, 90), "hero_low": (5, 90), "max_failures": (1, 20), "other_device_wait": (1, 240),
 }
 CHOICES = {"mode": ("home", "builder"), "match": ("all", "few", "one"), "builder_mode": ("full", "quick"),
            "pay": ("gold", "elixir", "both")}

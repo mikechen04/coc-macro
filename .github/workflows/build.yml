@@ -12,7 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         part: ["home_attack", "not home_attack and (walls or builder or popup or full or dark)",
-               "not (home_attack or walls or builder or popup or full or dark)"]
+               "not (home_attack or walls or builder or popup or full or dark) and (hero or bad or request)",
+               "not (home_attack or walls or builder or popup or full or dark or hero or bad or request)"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6

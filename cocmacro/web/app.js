@@ -117,7 +117,7 @@ function live() {
     row("Gold", short(s.gold || 0), `${short(Math.round((s.gold || 0) / hours))} an hour, ${short(t.gold || 0)} in total`, true),
     row("Elixir", short(s.elixir || 0), `${short(Math.round((s.elixir || 0) / hours))} an hour, ${short(t.elixir || 0)} in total`, true),
     row("Dark elixir", short(s.dark || 0), short(t.dark || 0) + " in total", true),
-    row("Attacks", fmt(s.attacks), fmt(t.attacks) + " in total"),
+    row("Attacks", fmt(s.attacks), fmt(t.attacks) + " in total" + (s.heroes != null ? `, ${s.heroes} hero${s.heroes === 1 ? "" : "es"} last time` : "")),
     row("Walls upgraded", fmt(s.walls), fmt(t.walls) + " in total"));
   const key = cur + w.log.length + (w.log.at(-1)?.t || "");
   if (key !== lastLog || !$("#log").children.length) {
@@ -131,8 +131,8 @@ function live() {
 /* ---------- attacks ---------- */
 const HOW = [["line", "along the side"], ["ends", "at both ends"], ["middle", "in the middle"]];
 function attacks() {
-  const v = prof.mode, mine = book.presets.filter(p => p.village === v);
-  const chosen = mine.find(p => p.id === prof.preset[v]) || mine[0];
+  const v = prof.mode, mine = book.presets.filter(p => p.village === v && (!p.built || prof.built || prof.preset[v] === p.id));
+  const chosen = mine.find(p => p.id === prof.preset[v]) || mine.find(p => p.level === parseInt(prof.preset[v].slice(2))) || mine[0];
   level[v] ??= chosen.level;
   const levels = [...new Set(mine.map(p => p.level))];
   return [
@@ -140,7 +140,11 @@ function attacks() {
       on: {click: () => { level[v] = l; editing = null; draw(); }}}, (v === "home" ? "TH" : "BH") + l))),
     v === "home" ? spaces(level.home) : null,
     v === "home" ? unlocks(mine.filter(p => p.level === level[v])) : null,
-    el("div", {class: "cols"}, mine.filter(p => p.level === level[v]).map(p => editing?.id === p.id ? editCard(editing) : showCard(p, v)))].filter(Boolean);
+    ...[false, true].map(built => {
+      const cards = mine.filter(p => p.level === level[v] && p.built === built).map(p => editing?.id === p.id ? editCard(editing) : showCard(p, v));
+      return cards.length ? el("div", {class: built ? "built" : ""}, prof.built && v === "home" ? el("h2", {style: "margin:8px 0 12px"}, built ? "Calculated from what you have" : "From guides") : null,
+        el("div", {class: "cols", style: "margin-bottom:16px"}, cards)) : null;
+    })].filter(Boolean);
 }
 /* How much room this account has. The far right means everything its Town Hall allows. */
 const SPACES = [["troops", "Army camps", "Your troops", 100], ["spells", "Spells", "Your own spells", 1], ["cc_troops", "Clan Castle troops", "Troops your clan gives you", 10],
@@ -176,10 +180,21 @@ function unlocks(shown) {
   });
   const list = el("div", {class: "ticks"}, Object.keys(all).filter(u => inUse.has(u)).map(u => el("label", {},
     el("input", {type: "checkbox", id: "u-" + u, checked: !locked.has(u), on: {change: e => set(u, e.target.checked)}}), u)));
-  if (prof.setup_done) return card("", el("details", {open: unlocks.open, on: {toggle: e => unlocks.open = e.target.open}},
-    el("summary", {}, `What you have unlocked${locked.size ? ` (${locked.size} missing)` : ""}`), list));
+  const recalc = el("button", {class: prof.setup_done ? "main" : "", on: {click: act(async () => {
+    await save({built: true, setup_done: true});
+    await loadBook(); draw();
+    document.querySelector(".built")?.scrollIntoView({block: "start"});
+    const n = book.presets.filter(p => p.built && p.level === level.home).length;
+    toast(n ? `Made ${n} ${n === 1 ? "army" : "armies"} from what you have. They update when you change a tick or your space.` : "Tick at least one kind of dragon or Lava Hound first");
+  })}}, "Recalculate armies");
+  if (prof.setup_done) return card("", el("div", {class: "row", style: "justify-content:space-between"},
+    el("details", {open: unlocks.open, style: "flex:1 1 300px", on: {toggle: e => unlocks.open = e.target.open}},
+      el("summary", {}, `What you have unlocked${locked.size ? ` (${locked.size} missing)` : ""}`), list), recalc));
   return card("What have you unlocked?", el("p", {class: "dim"}, "Untick anything you do not have yet. The armies swap those for something you do have."),
-    list, el("div", {class: "row", style: "margin-top:14px"}, el("button", {class: "main", on: {click: async () => { await save({setup_done: true}); draw(); }}}, "Done")));
+    list, el("div", {class: "row", style: "margin-top:14px"}, el("button", {class: "main", on: {click: async () => {
+      const now = book.presets.find(p => p.id === prof.preset.home);     // start with the best army of the level on screen
+      await save({setup_done: true, ...(now?.level === level.home ? {} : {preset: {home: shown[0].id}})}); draw();
+    }}}, "Done"), recalc));
 }
 function showCard(p, v) {
   const on = prof.preset[v] === p.id;
@@ -216,7 +231,7 @@ function editCard(p) {
         el("option", {value: ""}, "Add a unit"), Object.keys(all).filter(u => !(u in p.army)).map(u => el("option", {value: u}, u))),
       el("p", {class: "dim", style: "margin-top:8px"}, `${used("troops")} of ${p.room.troops} troop space, ${used("spells")} of ${p.room.spells} spell space`),
       field("Attack from", "How many sides the troops come from", el("div", {}, pick({get s() { return String(p.sides); }, set s(x) { p.sides = +x; }}, "s", [["1", "1 side"], ["2", "2 sides"], ["3", "3 sides"], ["4", "All sides"]]))),
-      field("Hero abilities", "Seconds after the army is down", num(p, "ability_after", 0, 120)),
+      field("Hero ability backup", "Seconds after the army is down. Only used when the health bar cannot be seen.", num(p, "ability_after", 0, 120)),
       el("h2", {style: "margin-top:12px"}, "Attack order"));
     kids.push(el("ul", {class: "steps"}, p.steps.map((s, i) => el("li", {},
       s.do === "wait" ? ["Wait", num(s, "s", 0, 60, .5), "seconds"]
@@ -253,6 +268,7 @@ function settings() {
       card("Attacks", toggle("attack." + v, "Attack", "Off means only collecting and walls"),
         home ? [toggle("loot.leave_early", "Leave when the loot is gone", "Off means every battle is played to the end"),
           slider("loot.end_percent", "End the battle when loot is below", "Share of what the base started with", 1, 30, 1, n => n + "%"),
+          slider("hero_low", "Use a hero's ability at", "Health left on the hero", 10, 80, 5, n => n + "%"),
           slider("loot.stall_seconds", "End if no new loot for", "", 0, 120, 5, n => n ? n + " s" : "never"),
           toggle("loot.need_star", "Get one star before leaving", "Slower, but counts toward the Star Bonus"),
           toggle("request_troops", "Ask the clan for troops", "Only while it is free. If a gem price or any number is on the button, it is not pressed."),
@@ -272,7 +288,8 @@ function settings() {
       windowCard(),
       card("If something goes wrong", slider("safety.other_device_wait", "Wait when I play on my phone", "", 1, 60, 1, n => n + " min"),
         slider("safety.max_failures", "Stop after failed restarts", "You get a Windows notification", 1, 10, 1, String),
-        home ? slider("safety.max_bad", "Stop after bad attacks in a row", "Attacks that took almost no loot", 0, 20, 1, n => n || "never") : null,
+        home ? slider("safety.bad_share", "An attack is bad when it takes less than", "Share of the base's total loot", 5, 60, 5, n => n + "%") : null,
+        home ? slider("safety.max_bad", "Stop when bad attacks in a row go over", "", 0, 20, 1, n => n || "never") : null,
         el("p", {class: "dim", style: "padding-top:12px;border-top:1px solid var(--line)"}, "Gems are never spent and obstacles are never cleared. There is no setting for either.")))];
 }
 

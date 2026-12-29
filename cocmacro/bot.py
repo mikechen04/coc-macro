@@ -42,7 +42,8 @@ class Bot:
         self.last_collect = {}
         self.notes = set()
         self.stats = {"started": clock.time(), "attacks": 0, "searches": 0, "walls": 0,
-                      "gold": 0, "elixir": 0, "dark": 0, "restarts": 0, "gem_offers_closed": 0}
+                      "gold": 0, "elixir": 0, "dark": 0, "restarts": 0, "gem_offers_closed": 0, "heroes": None}
+        self.most_heroes = 0
 
     # ------------------------------------------------------------------ basics
     def check(self):
@@ -59,6 +60,15 @@ class Bot:
             if left <= 0:
                 return
             self.clock.sleep(min(0.5, left))
+
+    def saw_heroes(self, n):
+        """Remembers how many heroes joined. Fewer than before means one is probably upgrading."""
+        if n < self.most_heroes and n != self.stats["heroes"]:
+            self.log.info("%d of %d heroes joined. The missing one is probably upgrading.", n, self.most_heroes)
+        elif n != self.stats["heroes"]:
+            self.log.info("%d hero%s joined the attack", n, "" if n == 1 else "es")
+        self.most_heroes = max(self.most_heroes, n)
+        self.stats["heroes"] = n
 
     def do(self, text):
         if text != self.action:
@@ -397,10 +407,11 @@ class Bot:
             return False
         self.recovered()
         if where == "home":
-            self.bad = self.bad + 1 if gained["worth"] < 0.1 else 0
+            share = cfg["safety"]["bad_share"]
+            self.bad = self.bad + 1 if gained["worth"] < share / 100 else 0
             limit = cfg["safety"]["max_bad"]
-            if limit and self.bad >= limit:
-                raise Fatal(f"Stopped after {limit} attacks in a row that took almost no loot. "
+            if limit and self.bad > limit:
+                raise Fatal(f"Stopped: {self.bad} attacks in a row took less than {share}% of the loot. "
                             "Check that the right army is loaded.")
         after = self.resources(where)
         if where == "builder":

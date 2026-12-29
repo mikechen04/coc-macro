@@ -130,6 +130,10 @@ BUILTIN = [
           _clone_dragons(), _Q + ", Royal Champion", CP + "15 (adapted)",
           "The guide walks the Royal Champion with 9 Invisibility Spells. That needs aiming, so it uses Clones instead.",
           key="main"),
+    _home(16, "Clone Dragons", {"Dragon": 15, "Baby Dragon": 2, "Siege Barracks": 1, "Rage Spell": 1,
+                                "Clone Spell": 3},
+          _clone_dragons(), _Q + ", Royal Champion", CP + "15 (same space at TH16)",
+          "The TH15 dragon army, which fits TH16 exactly. Pick Hydra below for the stronger TH16 army.", key="dragons"),
     _home(16, "Hydra", {"Dragon": 7, "Dragon Rider": 5, "Ice Hound": 1, "Baby Dragon": 1, "Minion": 2, "Archer": 1,
                         "Rage Spell": 1, "Freeze Spell": 1, "Overgrowth Spell": 1, "Revive Spell": 1,
                         "Totem Spell": 4},
@@ -246,11 +250,61 @@ def castle(have):
             **fill(have["cc_spells"], ("Rage Spell", "Freeze Spell"), SPELLS)}
 
 
+# Armies made from what is ticked: (id, name, main troop, first Town Hall, its share of the camps, the rest).
+CORES = [("dragon", "Dragons", "Dragon", 12, 0.9, ("Balloon", "Baby Dragon")),
+         ("edrag", "Electro Dragons", "Electro Dragon", 12, 0.85, ("Balloon", "Baby Dragon")),
+         ("rider", "Dragon Riders", "Dragon Rider", 13, 0.6, ("Dragon", "Balloon")),
+         ("lava", "Lava Hounds and Balloons", "Lava Hound", 12, 0.3, ("Balloon", "Minion")),
+         ("baby", "Baby Dragons", "Baby Dragon", 12, 0.9, ("Balloon", "Minion"))]
+SMALL = ("Minion", "Archer", "Barbarian")
+SIEGE_ORDER = (("Battle Blimp", 12), ("Siege Barracks", 13), ("Stone Slammer", 12), ("Wall Wrecker", 12))
+MAX_BUILT = 3
+
+
+def built_units():
+    """Every unit a built army can use, for the list of ticks."""
+    return {*(c[2] for c in CORES), *(u for c in CORES for u in c[5]), *SMALL, *(s for s, _ in SIEGE_ORDER),
+            "Clone Spell", "Rage Spell", "Freeze Spell", "Lightning Spell"}
+
+
+def build(level, locked=(), limit=MAX_BUILT):
+    """Up to three armies for a Town Hall from the unlocked units, dragons first. Always fills the camps."""
+    out = []
+    for key, name, core, first, share, rest in CORES:
+        if core in locked or level < first or len(out) == limit:
+            continue
+        top = TROOP_SPACE[level]
+        n = int(top * share) // TROOPS[core][0]
+        army = {core: n}
+        for u, k in fill(top - n * TROOPS[core][0], [u for u in (*rest, *SMALL) if u not in locked], TROOPS).items():
+            army[u] = army.get(u, 0) + k
+        siege = next((s for s, th in SIEGE_ORDER if s not in locked and level >= th), None)
+        if siege:
+            army[siege] = 1
+        clone = core == "Dragon" and "Clone Spell" not in locked
+        wanted = {"Clone Spell": 3, "Rage Spell": 1} if clone else {"Rage Spell": 3, "Freeze Spell": 5}
+        spells = {u: k for u, k in wanted.items() if u not in locked}
+        left = SPELL_SPACE - sum(SPELLS[u][0] * k for u, k in spells.items())
+        for u, k in fill(left, [u for u in SWAPS["spell"] if u not in locked], SPELLS).items():
+            spells[u] = spells.get(u, 0) + k
+        steps = _clone_dragons() if clone else \
+            [D(core, "ends", 2), W(3), D(core), D(siege or "", "middle"), HEROES, D("Balloon"), REST, W(5),
+             S("Rage Spell", 2, 0.35), W(9), S("Rage Spell", 9, 0.7), S("Freeze Spell", 2, 0.9), W(5),
+             S("Freeze Spell", 9, 1.0), S("Lightning Spell", 11, 1.0)]
+        out.append({"id": f"th{level}-built-{key}", "village": "home", "level": level, "name": name,
+                    "army": {**army, **spells}, "steps": copy.deepcopy(steps), "heroes": "Any", "sides": 1,
+                    "ability_after": 12, "built": True, "source": "Calculated from your ticks and your space",
+                    "note": "Calculated, not taken from a guide, so try it a few times before you trust it."})
+    return out
+
+
 def all_presets(edits, locked=None, space=None):
     out = []
-    for p in BUILTIN:
+    mine = [p for th in TROOP_SPACE for p in build(th, (locked or {}).get("home", ()))]
+    for p in BUILTIN + mine:
         q = copy.deepcopy(p)
         q.setdefault("steps", [])
+        q.setdefault("built", False)
         q["edited"] = bool(edits.get(p["id"]))
         q.update({k: copy.deepcopy(v) for k, v in edits.get(p["id"], {}).items() if k in EDITABLE})
         q = without(q, (locked or {}).get(q["village"], ()))
@@ -263,6 +317,12 @@ def all_presets(edits, locked=None, space=None):
         q["housing"] = housing(q["army"])
         out.append(q)
     return out
+
+
+def original(preset_id):
+    """A preset before any edits, also a built one that is not in the top three right now."""
+    made = [p for th in TROOP_SPACE for p in build(th, limit=len(CORES))]
+    return copy.deepcopy(next((p for p in BUILTIN + made if p["id"] == preset_id), None))
 
 
 def get(edits, preset_id, locked=None, space=None):
