@@ -115,11 +115,12 @@ def know_the_words(game):
     vision.Screen.__init__, vision.Screen.texts, vision.Screen.region = start, property(texts), region
 
 
-def play(where="home", hours=8, seed=1, trouble=1.0, log=None, **settings):
+def play(where="home", hours=8, seed=1, trouble=1.0, log=None, game_args=None, **settings):
     """One session, started again by its owner after every stop that has a good reason. Returns (game, bot, stops)."""
     luck, clock = random.Random(seed), Clock()
     random.seed(seed)
-    game = Chaos(clock, luck, trouble, place=where, cap=60_000_000, gold=4_000_000, elixir=4_000_000, walls=((1_500_000, 300), (2_000_000, 300)))
+    game = Chaos(clock, luck, trouble, **{"place": where, "cap": 60_000_000, "gold": 4_000_000, "elixir": 4_000_000,
+                                          "walls": ((1_500_000, 300), (2_000_000, 300)), **(game_args or {})})
     know_the_words(game)
     cfg = config.merge(config.DEFAULTS, {"mode": where, "stop_after": 480, **settings})
     log = log or logging.getLogger("long")
