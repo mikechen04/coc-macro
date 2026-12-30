@@ -848,6 +848,7 @@ def test_zoom_tries_other_ways(tmp_path, monkeypatch):
     monkeypatch.setattr(adb.time, "sleep", lambda s: None)
     dev = adb.Device.__new__(adb.Device)
     dev.adb, dev.serial, dev.ld_dir, dev.ld_index, dev._pinch = "adb", "emulator-5554", str(tmp_path), 0, None
+    dev._touch, dev._sent = {}, set()
     assert dev.zoom_out() and dev._pinch == "ld"
     assert "ld.exe -s 0 sh /data/local/tmp/pinch.sh" in ran[-1]
     dev.ld_dir, dev._pinch = "", None
@@ -975,7 +976,7 @@ def test_unclear_village_goes_by_the_picked_mode(tmp_path, monkeypatch, hidden):
     game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
     seen, numbers = dragged(game), Screen.numbers
     if hidden == "gems":
-        monkeypatch.setattr(Screen, "numbers", lambda self, box: numbers(self, box)[:3])
+        monkeypatch.setattr(Screen, "numbers", lambda self, *a: numbers(self, *a)[:3])
     else:
         monkeypatch.setattr(Screen, "list_rows", lambda self: ([], None))
     with pytest.raises(Stopped):
