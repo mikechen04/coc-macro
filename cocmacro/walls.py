@@ -88,6 +88,8 @@ def upgrade(bot, where, res):
             failed.add((price, r))                       # after two times: not again in this run
             bot.wall_fails[(price, r)] = bot.wall_fails.get((price, r), 0) + 1
         bot.go_village()
+        if not n:                                        # it can have been paid after all: count again
+            money = budget(bot.cfg, bot.resources(where))
     return done
 
 
@@ -151,6 +153,9 @@ def one_batch(bot, where, money, failed, full):
     area = sc.space.box(250, 780, 1150, 210, "c")
     sc = bot.shot()
     more = sc.find("Upgrade More", "More", box=area)
+    if not more:                                         # small words get lost when a whole screen is read
+        sc.add(sc.region(area, max(1.5, 1620 / sc.h)))
+        more = sc.find("Upgrade More", "More", box=area)
     if not more:
         bot.log.info("The wall for %s has no Upgrade More button, so it is skipped", f"{price:,}")
         bot.save_shot("wall-buttons")
@@ -164,6 +169,8 @@ def one_batch(bot, where, money, failed, full):
         bot.sleep(0.15)
     bot.sleep(0.4)
     sc = bot.shot()
+    if sum(t.key == "upgrade" for t in sc.texts) < 2:
+        sc.add(sc.region(area, max(1.5, 1620 / sc.h)))
     labels = [t for t in sc.texts if t.key == "upgrade" and area[0] <= t.cx <= area[2] and area[1] <= t.cy <= area[3]]
     button = next((t for t in labels if sc.price_colour(
         (int(t.cx - 70 * s), int(t.y - 95 * s), int(t.cx + 75 * s), int(t.y - 45 * s)), ("gold", "elixir")) == r), None)

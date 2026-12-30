@@ -23,6 +23,7 @@ const ICONS = (() => {
   const flame = (x, y, s = 1) => p("M7 0c1 5 6 7 6 13 0 4-3 7-6.500 7S0 17 0 13c0-3 2-4 3-7 1 1 2 2 2 3 2-2 3-5 2-9z", "#ff8a2b", `transform="translate(${x} ${y}) scale(${s})"`)
     + p("M6.500 9c1 3 3 4 3 6.500S8 19 6.500 19 3.500 18 3.500 15.500 6 12 6.500 9z", "#ffd84d", `transform="translate(${x} ${y}) scale(${s})"`);
   const star = p("M39 1l2.200 4.600 5 .7-3.600 3.500.9 5L39 12.400l-4.500 2.400.9-5-3.600-3.500 5-.7z", "#ffc93c", 'stroke="#7a4a00" stroke-width=".8"');
+  const starLeft = `<g transform="translate(-30 0)">${star}</g>`;       // for those who hold something on the right
   const skull = (x, y, s) => `<g transform="translate(${x} ${y}) scale(${s})">` + p("M0-10c6 0 10 4 10 9 0 3-1 5-4 6v5H-6V5c-3-1-4-3-4-6 0-5 4-9 10-9z", "#f4efe6") + dot(-4, 0, 2.6, D) + dot(4, 0, 2.6, D) + line("M-2 7v3M2 7v3", D, 1) + "</g>";
   const wings = c => p("M15 28C8 14 3 14 1 16c0 10 4 17 14 18zM33 28c7-14 12-14 14-12 0 10-4 17-14 18z", c);
   const person = (cloth, skin, over, back = "") => back + body(cloth) + head(skin) + eyes() + over;
@@ -60,7 +61,7 @@ const ICONS = (() => {
     "Dragon": dragon("#7b4fc0", "#c9a7ee", "#ecdcb4"),
     "P.E.K.K.A": p("M13 14L5 2l14 6zM35 14L43 2l-14 6z", "#9aa4c0") + p("M5 47c0-11 6-15 19-15s19 4 19 15z", "#3b4470") + p("M12 12l12-6 12 6v16l-6 8H18l-6-8z", "#525d92") + p("M15 19l8 3v4l-8-2zM33 19l-8 3v4l8-2z", "#ff7be5") + line("M24 26v9", "#3b4470", 2),
     "Minion": minion("#4c7fd6"),
-    "Hog Rider": person("#8a4f2c", "#9a6440", p("M20 13c-1-7 1-11 4-11s5 4 4 11z", D) + beard(D) + line("M41 18v27", WOOD, 3) + box(35, 9, 12, 10, STEEL)),
+    "Hog Rider": person("#a35c30", "#b57a50", p("M20 13c-1-7 1-11 4-11s5 4 4 11z", "#6b4a56") + beard("#6b4a56") + eyes() + line("M41 18v27", WOOD, 3) + box(35, 9, 12, 10, STEEL)),
     "Valkyrie": person("#7d5234", S, short("#ef7f2c") + line("M41 12v34", WOOD, 3) + p("M41 8c-7-1-8 14 0 13 8 1 7-14 0-13z", STEEL), long("#ef7f2c")),
     "Golem": rock("#8d8794", "#5f5a68", "#d07bff"),
     "Witch": witch("#6b3fa0", "#a56be0"),
@@ -73,20 +74,20 @@ const ICONS = (() => {
     "Electro Dragon": dragon("#2f8fc9", "#a7e6f7", "#ffe14d", "#fff") + bolt(33, 27, .95),
     "Inferno Dragon": dragon("#b23434", "#f3a05a", "#5a3030") + flame(1, 34, .65),
     "Dragon Rider": dragon("#5d7486", "#b7c7d2", "#e2553f") + box(26, 5, 12, 9, STEEL, 4) + line("M29 9.500h7", D, 2),
-    "Headhunter": person("#3b3550", "#cfa88c", hood("#554a78") + box(14, 24, 20, 7, "#3b3550") + p("M41 14l3 4-2 14h-3l-1-14z", "#a9ef6a") + box(38, 32, 6, 9, D, 1)),
+    "Headhunter": person("#3b3550", "#cfa88c", hood("#554a78") + box(13.5, 25.5, 21, 8, "#7466a3") + eyes(D, 21.5) + p("M41 14l3 4-2 14h-3l-1-14z", "#a9ef6a") + box(38, 32, 6, 9, D, 1)),
     "Electro Titan": person("#3a5fb0", "#c9b6f0", short("#6fd6ff") + bolt(1, 20, 1.100) + bolt(36, 20, 1.100), long("#6fd6ff")),
     "Root Rider": person("#6b4a2c", "#a8743f", short("#69b04a") + line("M4 46c2-8 8-4 8-12M44 46c-2-8-8-4-8-12", "#8a5a2e", 4), long("#69b04a")),
     "Druid": person("#4d7a4a", S, hood("#4d7a4a") + beard("#efe9dc") + line("M15 8L9 1M12 5L6 6M33 8l6-7M36 5l6 1", WOOD, 2)),
-    "Thrower": person("#a8543a", "#8a5a3a", short("#2f2422") + line("M39 4v42", WOOD, 2.5) + p("M39 0l4 9h-8z", STEEL)),
+    "Thrower": person("#c0623f", "#b0774f", short("#59413f") + line("M39 4v42", WOOD, 2.5) + p("M39 0l4 9h-8z", STEEL)),
     "Ice Hound": hound("#7cc4ea", "#3f86b5", "#fff") + line("M15 14l4 4M33 14l-4 4M24 12v6", "#e4f7ff", 2) + star,
-    "Super Barbarian": barbarian("#ff9a2b") + star,
-    "Super Archer": archer("#7c4be0") + star,
+    "Super Barbarian": barbarian("#ff9a2b") + starLeft,
+    "Super Archer": archer("#7c4be0") + starLeft,
     "Super Wall Breaker": bomber + star,
     "Super Giant": giant("#c2413c") + star,
     "Sneaky Goblin": goblin + body("#4a4058") + head("#7fb648") + p("M12 18c0-8 5-13 12-13s12 5 12 13z", "#4a4058") + box(12, 19, 24, 7, "#4a4058") + eyes("#fff", 22.500) + line("M18 30c3 2 9 2 12 0", D, 2) + star,
     "Rocket Balloon": balloon("#e07a2a", "#ffc04d") + flame(5, 32, .7) + flame(34, 32, .7) + star,
-    "Super Witch": witch("#a02f6c", "#f07ab8") + star,
-    "Super Bowler": bowler("#a04fc0") + star,
+    "Super Witch": witch("#a02f6c", "#f07ab8") + starLeft,
+    "Super Bowler": bowler("#a04fc0") + starLeft,
     "Super Dragon": dragon("#d8592f", "#ffc98a", "#4a3a5a") + star,
     "Super Wizard": wizard("#6a3cc8", bolt(1, 20)) + star,
     "Super Minion": minion("#8a4fd0") + star};

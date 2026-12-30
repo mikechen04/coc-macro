@@ -2,10 +2,13 @@
 
 import copy
 import json
+import logging
 import os
 import shutil
 import sys
+import tempfile
 import threading
+import time
 
 DEFAULTS = {
     "mode": "home",                                  # "home" or "builder": one village per session
@@ -71,12 +74,22 @@ def merge(base, new, name=""):
     return out
 
 
+def writable(folder):
+    try:
+        with tempfile.TemporaryFile(dir=folder):
+            return True
+    except OSError:
+        return False
+
+
 def data_dir():
     if os.environ.get("COCMACRO_DATA"):
         d = os.environ["COCMACRO_DATA"]
     elif getattr(sys, "frozen", False):              # the .exe: next to the program
         d = os.path.join(os.path.dirname(sys.executable), "data")
-        if not os.path.exists(d):
+        if not writable(os.path.dirname(d)):         # for example unzipped into Program Files
+            d = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "SakuraMacro", "data")
+        elif not os.path.exists(d):
             carry_over(d)
     else:
         d = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
@@ -117,7 +130,7 @@ def carry_over(new):
     part = new + ".copying"
     try:
         shutil.rmtree(part, ignore_errors=True)
-        shutil.copytree(old[0], part, ignore=shutil.ignore_patterns("screens", "log-*", "*.tmp", "*.broken"))
+        shutil.copytree(old[0], part, ignore=shutil.ignore_patterns("screens", "log-*", "*.tmp", "*.broken", "*.lock"))
         os.replace(part, new)
     except OSError:                                      # start fresh rather than with half of the files
         shutil.rmtree(part, ignore_errors=True)
@@ -125,24 +138,80 @@ def carry_over(new):
     return old[0]
 
 
+def patient(do, tries=20):
+    """Virus scanners and OneDrive can hold a file for a moment, so a refused file is tried again for 2 seconds."""
+    for left in range(tries - 1, -1, -1):
+        try:
+            return do()
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.1)
+
+
 class Store:
-    """One JSON file, written safely (a crash never leaves half a file)."""
+    """One JSON file, written safely (a crash never leaves half a file). `empty` also says which parts must be
+    there and of what kind: a damaged part is replaced, the rest is kept."""
 
     def __init__(self, name, empty):
         self.path = os.path.join(data_dir(), name)
         self.lock = threading.RLock()
         try:
-            with open(self.path, encoding="utf-8") as fh:
-                self.data = json.load(fh)
+            self.data = json.loads(patient(self._read))
+            if not isinstance(self.data, dict):
+                raise ValueError("not a settings file")
         except FileNotFoundError:
-            self.data = empty
-        except (OSError, ValueError):
-            os.replace(self.path, self.path + ".broken")
-            self.data = empty
+            self.data = {}
+        except ValueError:
+            patient(lambda: os.replace(self.path, self.path + ".broken"))
+            self.data = {}
+        for k, v in empty.items():
+            if not isinstance(self.data.get(k), type(v)):
+                self.data[k] = copy.deepcopy(v)
+
+    def _read(self):
+        with open(self.path, encoding="utf-8-sig") as fh:      # Notepad can put a mark at the start
+            return fh.read()
 
     def save(self):
+        """Never raises: a run must not end because its settings could not be written this time."""
         with self.lock:
             tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(self.data, fh, indent=2)
-            os.replace(tmp, self.path)
+            try:
+                text = self._text()
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                    fh.flush()
+                    os.fsync(fh.fileno())                # really on the disk before the old file goes
+                patient(lambda: os.replace(tmp, self.path))
+            except OSError as e:
+                logging.getLogger("coc").warning("Could not save %s: %s", os.path.basename(self.path), e)
+
+    def _text(self):
+        for _ in range(5):
+            try:
+                return json.dumps(self.data, indent=2)
+            except RuntimeError:                         # another thread changed it just now
+                time.sleep(0.02)
+        return json.dumps(self.data, indent=2)
+
+
+_held = []
+
+
+def only_one():
+    """False if this copy of the macro is already open: two of them would play on the same emulator."""
+    fh = open(os.path.join(data_dir(), "open.lock"), "a+b")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return False
+    _held.append(fh)                                     # Windows lets go of it when the program ends
+    return True

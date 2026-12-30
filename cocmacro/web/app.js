@@ -75,7 +75,7 @@ const village = after => choice("mode", "Village", [["home", "Home Village"], ["
   if (me().state !== "stopped") toast("Applies the next time you press Start");
   after?.();
 });
-const head = (title, ...kids) => el("div", {class: "head"}, el("h2", {}, title), ...kids);
+const head = (title, ...kids) => el("div", {class: "head"}, el("h2", {}, title, /^(Attacks|Settings)$/.test(title) ? whose() : null), ...kids);
 function minmax(path, label, top, step) {
   const [lo0, hi0] = read(path);
   const lo = el("input", {type: "range", min: 0, max: top, step, value: lo0, "aria-label": label + " minimum"});
@@ -114,6 +114,30 @@ function dash() {
   return [el("div", {class: "head"}, village(), seg), el("dl", {class: "loot", id: "loot"}), el("dl", {class: "facts", id: "facts"}),
     card("Log", el("ul", {id: "log"}))];
 }
+/* A question from the macro. It waits for the answer, so this shows on every page. */
+async function ask(q) {
+  const box = $("#ask"), sig = q ? cur + "/" + q.id : "";
+  if ((box.dataset.sig || "") === sig) return;
+  box.dataset.sig = sig;
+  box.hidden = !q;
+  prof = await api("profile", {id: cur});            // the setup can change the settings
+  level.home = level.builder = null;
+  await loadBook(); draw();
+  if (!q) return;
+  const say = answer => ({on: {click: act(async () => { await api("answer", {id: cur, question: q.id, answer}); })}});
+  const open = el("button", {class: "main", on: {click: () => $('[data-page="attacks"]').click()}}, "Open Attacks");
+  const pick = el("select", {"aria-label": q.text}, q.guess ? null : el("option", {value: ""}, "Pick one"), q.levels.map(n => el("option", {value: n, selected: n === q.guess}, n)),
+    el("option", {value: 0}, "Another level"));
+  box.replaceChildren(el("div", {class: "row", style: "justify-content:start"}, q.image ? el("img", {src: q.image, alt: "What the macro sees", width: 96}) : null, el("p", {}, q.text)),
+    el("div", {class: "row gap", style: "justify-content:start"}, ...{
+      yesno: () => [el("button", {class: "main", ...say(true)}, "Yes"), el("button", say(false), "No")],
+      level: () => [pick, el("button", {class: "main", on: {click: act(async () => {
+        if (pick.value === "") throw new Error("Pick your level first");
+        await api("answer", {id: cur, question: q.id, answer: +pick.value}); })}}, "Next")],
+      army: () => [el("button", {class: "main", ...say(true)}, "Attack with it"), el("button", say(false), "Pick another")],
+      attacks: () => [open],
+    }[q.kind]()));
+}
 let lastLog = "";
 function live() {
   const w = me();
@@ -122,15 +146,21 @@ function live() {
   $("#pause").disabled = !w || w.state !== "running";
   $("#stop").disabled = !w || !["running", "paused"].includes(w.state);
   $("#error").hidden = !w || !w.error;
-  put($("#error"), w ? w.error : "");
-  const sig = JSON.stringify(state.workers.map(x => [x.id, x.name, x.state, x.id === cur]));
+  if (w && $("#error").dataset.text !== w.error) {
+    $("#error").dataset.text = w.error;
+    $("#error").replaceChildren(w.error, /on ADB|USB debugging/.test(w.error) && w.kind === "LDPlayer"
+      ? el("button", {class: "link", on: {click: () => { unfolded.add("usb"); go("emus"); $("#usb")?.scrollIntoView({block: "center"}); }}}, "Show me how") : "");
+  }
+  ask(w && w.question);
+  const sig = JSON.stringify(state.workers.map(x => [x.id, x.name, x.state, x.online, x.running, x.id === cur]));
   if ($("#picker").dataset.sig !== sig) {
     $("#picker").dataset.sig = sig;
     $("#picker").replaceChildren(...state.workers.map(x => el("button", {role: "tab", "aria-selected": String(x.id === cur),
       on: {click: () => pickWorker(x.id)}}, el("span", {class: "dot " + x.state}), x.name)));
+    if ((page === "profiles" && !naming || page === "emus") && $("#page").children.length && !$("#page").contains(document.activeElement)) draw();
   }
   put($("#now"), !w ? "No emulator yet" : w.state === "paused" ? "Paused" : w.state === "stopping" ? "Stopping" : w.action || (w.state === "running" ? "Working" : w.online ? "Ready to start"
-    : w.kind === "LDPlayer" ? "LDPlayer is closed. Start opens it." : "Not connected. Open the emulator first."));
+    : w.kind === "LDPlayer" ? (w.running ? "LDPlayer is open. Press Start." : "LDPlayer is closed. Start opens it.") : "Not connected. Open the emulator first."));
   if ($("#now").title !== $("#now").textContent) $("#now").title = $("#now").textContent;
   $("#picker").hidden = state.workers.length < 2;
   if (page !== "dash" || !w || !$("#loot")) return;
@@ -145,14 +175,16 @@ function live() {
     ...(!total && s.heroes != null ? [row("Heroes last attack", s.heroes)] : []));
   logs(w);
 }
+const line = l => el("li", {class: l.level},
+  el("time", {}, new Date(l.t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})), l.text);
 function logs(w) {
-  const key = cur + w.log.length + (w.log.at(-1)?.t || "");
-  if (key !== lastLog || !$("#log").children.length) {
-    lastLog = key;
-    $("#log").replaceChildren(...w.log.slice().reverse().map(l => el("li", {class: l.level},
-      el("time", {}, new Date(l.t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})), l.text)));
-    if (!w.log.length) $("#log").append(el("li", {class: "dim"}, "", "Nothing yet."));
-  }
+  const list = $("#log"), key = l => cur + l.t + l.text, last = w.log.at(-1), now = last ? key(last) : cur;
+  if (now === lastLog && list.children.length) return;
+  const seen = list.children.length ? w.log.findLastIndex(l => key(l) === lastLog) : -1;
+  lastLog = now;
+  if (seen < 0) return list.replaceChildren(...(last ? w.log.map(line).reverse() : [el("li", {class: "none dim"}, "Nothing yet.")]));
+  list.prepend(...w.log.slice(seen + 1).map(line).reverse());      // only the new lines, so reading older ones is not interrupted
+  while (list.children.length > w.log.length) list.lastChild.remove();
 }
 
 /* ---------- attacks ---------- */
@@ -173,12 +205,12 @@ function attacks() {
   return [head("Attacks", village(draw)), el("div", {style: "margin-bottom:18px"}, picker), first, cards(true), cards(false), ...setup].filter(Boolean);
 }
 /* How much room this account has. The far right means everything its Town Hall allows. */
-const SPACES = [["troops", "Army camps", 100], ["spells", "Spells", 1], ["cc_troops", "Clan Castle troops", 10],
+const SPACES = [["troops", "Army camps", 20], ["spells", "Spells", 1], ["cc_troops", "Clan Castle troops", 10],
   ["cc_spells", "Clan Castle spells", 0], ["cc_sieges", "Clan Castle siege machines", 0]];
 function spaces(th) {
   const top = book.limits[th], has = k => prof.space[k] < 0 ? top[k] : Math.min(top[k], prof.space[k]);
-  return fold("space", "Army space", `${has("troops")} troops, ${has("spells")} spells`,
-    el("div", {class: "spaces"}, SPACES.map(([k, label, low]) => {
+  return fold("space", "Army space", `${has("troops")} troops` + (top.spells ? `, ${has("spells")} spells` : ""),
+    el("div", {class: "spaces"}, SPACES.filter(([k]) => top[k]).map(([k, label, low]) => {
       const have = has(k);
       const range = el("input", {type: "range", id: "sp-" + k, min: low, max: top[k], step: k === "cc_troops" ? 5 : 1, value: have, "aria-label": label});
       const out = el("input", {type: "number", id: "sn-" + k, min: low, max: top[k], value: have, "aria-label": label + " number"});
@@ -229,7 +261,7 @@ function unlocks(here) {
     await loadBook(); draw();
     document.getElementById("u-" + u)?.focus({preventScroll: true});
   });
-  const list = el("div", {class: "ticks"}, Object.keys(all).filter(u => inUse.has(u)).map(u => el("label", {},
+  const list = el("div", {class: "ticks"}, Object.keys(all).filter(u => inUse.has(u) && (book.first[u] ?? 0) <= level.home).map(u => el("label", {},
     el("input", {type: "checkbox", id: "u-" + u, checked: !locked.has(u), on: {change: e => set(u, e.target.checked)}}),
     picture(u), el("span", {}, u))));
   const own = [el("button", {on: {click: act(async () => { const r = await api("pictures", {}); toast("Put pictures named like dragon.png or rage.png in " + r.folder); })}}, "Open pictures folder"),
@@ -246,7 +278,7 @@ function unlocks(here) {
   return card("Untick what you haven't unlocked", el("div", {style: "margin-top:14px"}, list),
     el("div", {class: "row", style: "margin-top:16px"}, el("button", {class: "main", on: {click: async () => {
       const now = book.presets.find(p => p.id === prof.preset.home);     // start with the best army of the level on screen
-      await save({setup_done: true, ...(now?.level === level.home ? {} : {preset: {home: here[0].id}})}); draw();
+      await save({setup_done: true, ...(now?.level === level.home ? {} : {preset: {home: here[0].id}})}); draw(); $("main").scrollTop = 0;
     }}}, "Done"), recalc, own));
 }
 function showCard(p, v) {
@@ -256,16 +288,17 @@ function showCard(p, v) {
     "Clan Castle: " + ([...list(p.castle), p.room.cc_sieges && "a siege machine"].filter(Boolean).join(", ") || "nothing")] : [];
   const changed = [p.swapped.length && "Swapped " + p.swapped.map(([a, b]) => b.length ? `${a} for ${b.join(" and ")}` : `out ${a}`).join(", "),
     p.resized && "Resized to fit your space", p.edited && "Edited by you"].filter(Boolean);
+  const send = p.link ? el("button", {on: {click: act(async () => { await api("army", {id: cur, preset: p.id}); toast(`Opened in the game. Save it there as ${p.id === book.backup ? prof.armies.backup : prof.armies.main}.`); })}}, "Send army to game") : null;
   return el("div", {class: "card army" + (on ? " on" : "")},
     el("div", {class: "row"}, el("h2", {}, p.name), on ? el("span", {class: "tag"}, "In use")
       : el("button", {on: {click: async () => { await save(nest("preset." + v, p.id)); draw(); }}, "aria-label": "Use " + p.name}, "Use")),
     home ? el("ul", {class: "units"}, Object.entries(p.army).map(([u, n]) => el("li", {}, picture(u), el("span", {}, el("b", {}, n), " " + u)))) : el("p", {class: "gap"}, p.fill),
     changed.length ? el("p", {class: "tag gap"}, changed.join(". ")) : null,
+    on && send ? el("div", {class: "row gap", style: "justify-content:start"}, send, el("span", {class: "dim"}, `Save it in the game as ${prof.armies.main}`)) : null,
     fold(p.id, "Details", "", el("div", {class: "gap"}, facts.map(f => el("p", {}, f)), p.note ? el("p", {}, p.note) : null,
         el("p", {class: "dim", style: "overflow-wrap:anywhere"}, "Source: " + p.source)),
       el("div", {class: "row gap", style: "justify-content:start"},
-        p.link ? el("button", {on: {click: act(async () => { await api("army", {id: cur, preset: p.id}); toast(`Opened in the game. Save it there as ${p.id === book.backup ? prof.armies.backup : prof.armies.main}.`); })}}, "Send army to game") : null,
-        el("button", {on: {click: () => { editing = structuredClone(p); draw(); }}}, "Edit"),
+        on ? null : send, el("button", {on: {click: () => { editing = structuredClone(p); draw(); }}}, "Edit"),
         p.edited ? el("button", {on: {click: act(async () => { await api("preset", {id: p.id}); await loadBook(); draw(); })}}, "Undo my edits") : null)));
 }
 function editCard(p) {
@@ -310,7 +343,7 @@ function editCard(p) {
 }
 
 /* ---------- settings ---------- */
-const TABS = {loot: "Loot", attack: "Attacks", walls: "Walls", stop: "Stopping", app: "Hotkeys"};
+const TABS = {loot: "Loot", attack: "Attacks", walls: "Walls", stop: "Session", app: "Hotkeys"};
 function settings() {
   const v = prof.mode, home = v === "home", names = Object.keys(TABS).filter(k => home || k !== "loot");
   if (!names.includes(tab)) tab = "attack";
@@ -366,14 +399,68 @@ function hotkeys() {
       "aria-label": "Keep running when closed", on: {change: act(async e => { app = await api("app", {set: {tray: e.target.checked}}); })}}))];
 }
 
+/* ---------- profiles: one per game account, with its own settings and armies ---------- */
+let using;                                                 // the profile whose settings are on the screen
+let naming = null;                                        // the row with a text box: {do, id}, or a delete to confirm
+const profileOf = w => state.profiles?.find(p => p.id === w?.profile);
+const whose = () => profileOf(me()) ? el("span", {class: "dim"}, profileOf(me()).name) : null;
+function profiles() {
+  const mine = me().profile, stopped = me().state === "stopped";
+  const change = act(async (what, profile, name) => {
+    state = await api("profiles", {id: cur, do: what, profile, name});
+    naming = null;
+    await pickWorker(cur);                                // another profile means other settings and armies
+  });
+  const ask = (what, id) => { naming = {do: what, id}; draw(); $("#pname")?.focus(); $("#pname")?.select(); };
+  const cancel = () => el("button", {on: {click: () => { naming = null; draw(); }}}, "Cancel");
+  const box = (what, id, value) => {
+    const go = () => {
+      const name = input.value.trim();
+      if (state.profiles.some(p => p.name === name && !(what === "rename" && p.id === id))) toast("Another profile has that name");
+      else if (name) change(what, id, name);
+    };
+    const input = el("input", {type: "text", id: "pname", value, maxLength: 30, placeholder: "Name", "aria-label": "Profile name",
+      on: {keydown: e => { if (e.key === "Enter") go(); if (e.key === "Escape") { naming = null; draw(); } }}});
+    return el("div", {class: "row naming"}, input, el("button", {class: "main", on: {click: go}}, "Save"), cancel());
+  };
+  const row = p => {
+    if (naming?.id === p.id && naming.do !== "delete") return el("div", {class: "field wide"}, el("div", {class: "ctl"}, box(naming.do, p.id, naming.do === "copy" ? (p.name + " copy").slice(0, 30) : p.name)));
+    const others = state.workers.filter(w => w.profile === p.id && w.id !== cur).map(w => w.name);
+    const about = [p.th && "TH" + p.th, p.bh && "BH" + p.bh, p.tag, others.length && (p.id === mine ? "Also used by " : "Used by ") + others.join(", ")].filter(Boolean).join(", ");
+    const used = p.id === mine || others.length;
+    return field(p.name, about, naming?.id === p.id
+      ? el("div", {class: "row"}, el("button", {class: "main", on: {click: () => change("delete", p.id)}}, "Delete for good"), cancel())
+      : el("div", {class: "row"}, p.id === mine ? el("span", {class: "tag"}, "In use") : el("button", {disabled: !stopped, title: stopped ? "" : "Press Stop first", "aria-label": "Use " + p.name, on: {click: () => change("pick", p.id)}}, "Use"),
+        el("button", {class: "link", "aria-label": "Rename " + p.name, on: {click: () => ask("rename", p.id)}}, "Rename"),
+        el("button", {class: "link", "aria-label": "Copy " + p.name, on: {click: () => ask("copy", p.id)}}, "Copy"),
+        used ? null : el("button", {class: "link", "aria-label": "Delete " + p.name, on: {click: () => ask("delete", p.id)}}, "Delete")));
+  };
+  return [head("Profiles", el("button", {class: "main", disabled: !stopped, title: stopped ? "" : "Press Stop first", on: {click: () => ask("new", "")}}, "New profile")),
+    naming?.do === "new" ? card("", box("new", "", "")) : null, card("", (state.profiles || []).map(row))].filter(Boolean);
+}
+
 /* ---------- emulators ---------- */
+async function rescan(probe) {
+  state = await api("scan", {probe});
+  if (!me()) await pickWorker(state.workers[0]?.id);
+  draw();
+}
+const USB = ["In LDPlayer, open the Settings app. It can be inside System Apps.", "Open About phone or About tablet, and click Build number 7 times.",
+  "Go back, then open System, then Developer options.", "Turn on USB debugging and press OK.", "Press Start here. If LDPlayer asks to allow USB debugging, tick Always allow."];
 function emus() {
-  const refresh = probe => act(async () => { toast("Looking for emulators"); state = await api("scan", {probe}); if (!me()) await pickWorker(state.workers[0]?.id); draw(); });
+  const refresh = probe => act(async () => {
+    toast("Looking for emulators");
+    await rescan(probe);
+    toast(state.workers.length ? `Found ${state.workers.length}` : "None found");
+  });
   const kids = [head("Emulators", el("div", {class: "row"}, el("button", {class: "main", on: {click: refresh(false)}}, "Refresh"),
       el("button", {on: {click: refresh(true)}}, "Look for other brands"))),
     card("", state.workers.length ? state.workers.map(w => field(w.name, `${w.kind}, ${w.serial}${w.size ? `, ${w.size[0]} x ${w.size[1]}` : ""}`,
-      el("span", {class: w.online ? "tag" : "dim"}, w.online ? "Connected" : "Not connected")))
-      : el("p", {}, "None found. Open your emulator, turn on ADB debugging in its settings, then press Refresh."))];
+      el("span", {class: w.online || w.state !== "stopped" ? "tag" : "dim"}, w.state !== "stopped" ? "In use" : w.online ? "Connected" : w.kind === "LDPlayer" && !w.running ? "Closed" : "Not connected")))
+      : app?.found_ld ? el("p", {}, "LDPlayer is installed but has no copies yet. Open it once, and it shows up here.")
+      : [el("p", {}, "Install LDPlayer and open it once. It shows up here by itself."),
+        el("p", {class: "dim gap"}, "Already installed? Paste its folder below. Another emulator? Open it, turn on ADB in its settings, then look for other brands.")])];
+  if (!state.workers.length && !app?.found_ld) unfolded.add("ld");
   if (me()) {
     const w = me(), [a, b, c] = w.size || [1600, 900, 240];
     const inp = (id, v, l) => el("input", {type: "number", id, value: v, "aria-label": l, style: "width:100px"});
@@ -383,13 +470,21 @@ function emus() {
   const found = el("span", {class: "dim"}), where = el("p", {class: "dim", style: "overflow-wrap:anywhere;margin-bottom:10px"});
   const ld = el("input", {type: "text", id: "ld", placeholder: "C:\\LDPlayer\\LDPlayer14", "aria-label": "LDPlayer folder"});
   const paths = fold("ld", "LDPlayer folder", "", where, el("div", {class: "row", style: "flex-wrap:nowrap"}, ld,
-    el("button", {on: {click: act(async () => { await api("app", {set: {ld_dir: ld.value}}); draw(); toast("Saved"); })}}, "Save")));
+    el("button", {on: {click: act(async () => { 
+      app = await api("app", {set: {ld_dir: ld.value}});
+      await rescan();
+      toast(!ld.value.trim() || app.found_ld ? "Saved" : "ldconsole.exe is not in that folder");
+    })}}, "Save")));
   paths.firstChild.append(found);
   api("app").then(a => {
     ld.value = a.ld_dir;
     found.textContent = a.found_adb ? "Found" : "Not found";
     where.textContent = a.found_adb || "Paste the folder that has ldconsole.exe in it.";
   }).catch(e => toast(e.message));
+  const usb = fold("usb", "LDPlayer won't connect", "", el("ol", {}, USB.map(t => el("li", {}, t))),
+    el("p", {class: "dim gap"}, "LDPlayer 14 can forget this when it restarts."));
+  usb.id = "usb";
+  if (state.workers.some(w => w.kind === "LDPlayer")) kids.push(usb);
   kids.push(paths, fold("accounts", "Add another account", "", el("p", {}, "Add a copy in LDMultiPlayer, install the game there and sign in. Then press Refresh.")));
   return kids;
 }
@@ -416,7 +511,7 @@ function teach() {
     view.onpointerup = () => from = null;
   }
   const grab = path => act(async () => { toast("Reading the screen"); box = null; shot = await api(path, {id: cur}); draw(); });
-  return [head("Teach"), card("", el("p", {}, "Take a screenshot, drag a box around one of these, then save it."),
+  return [head("Teach"), card("", el("p", {}, "Optional. Take a screenshot, drag a box around one of these, then save it."),
     el("div", {class: "row", style: "margin:14px 0"}, el("button", {class: "main", on: {click: grab("shot")}}, "Take screenshot"),
       el("button", {on: {click: grab("inspect")}}, "Show what the macro sees"),
       el("button", {on: {click: act(async () => { const r = await api("zoom", {id: cur}); toast(r.ok ? "Zoom gesture sent" : "This emulator blocks the zoom gesture. Zoom out by hand once."); })}}, "Test zoom out")),
@@ -426,18 +521,19 @@ function teach() {
 }
 
 /* ---------- shell ---------- */
-const PAGES = {dash, attacks, settings, emus, teach};
+const PAGES = {dash, attacks, settings, profiles, emus, teach};
 function draw() {
   for (const b of document.querySelectorAll("nav button")) b.toggleAttribute("aria-current", b.dataset.page === page);
   const need = page !== "emus" && (!me() || !prof);
-  $("#page").replaceChildren(...(need ? [card("No emulator yet", el("p", {style: "margin-bottom:14px"}, "Find yours on the Emulators page, then press Start."),
-    el("button", {class: "main", on: {click: () => go("emus")}}, "Go to Emulators"))] : PAGES[page]()));
+  const same = e => e.tagName + (e.id || e.getAttribute("aria-label") || e.textContent), at = $("#page").contains(document.activeElement) && same(document.activeElement);
+  $("#page").replaceChildren(...(need ? [card("Connect your emulator first", el("button", {class: "main gap", on: {click: () => go("emus")}}, "Go to Emulators"))] : PAGES[page]()));
+  if (at) [...$("#page").querySelectorAll("button,input,select,summary")].find(e => same(e) === at)?.focus({preventScroll: true});   // for the keyboard
   live();
 }
-function go(p) { page = p; editing = null; draw(); $("main").scrollTop = 0; }
+function go(p) { page = p; editing = naming = null; draw(); $("main").scrollTop = 0; }
 async function loadBook() { book = await api("presets", {id: cur}); }
 async function pickWorker(id) {
-  cur = id || null; prof = null; editing = null; shot = box = null; level = {home: null, builder: null};
+  cur = id || null; prof = null; editing = null; shot = box = null; level = {home: null, builder: null}; using = me()?.profile;
   if (cur) prof = await api("profile", {id: cur});
   await loadBook();
   draw();
@@ -456,9 +552,13 @@ $("#theme").onclick = act(async () => {
 });
 paint();
 for (const k of ["start", "pause", "stop"]) $("#" + k).onclick = act(async () => { await api(k, {id: cur}); await poll(); });
+let polls = 0, lost = 0;
 async function poll() {
   state = await api("state");
+  const w = me(), waiting = !w || w.kind === "LDPlayer" && w.state === "stopped" && !w.online;
+  if (waiting && ++polls % 7 === 0 && !document.hidden) state = await api("scan", {keep: true});      // LDPlayer was just installed or opened
   if (!me() && state.workers.length) await pickWorker(state.workers[0].id);
+  else if (me() && me().profile !== using) await pickWorker(cur);                 // the macro recognized another account
   else live();
 }
 (async () => {
@@ -466,5 +566,11 @@ async function poll() {
   app = await api("app");
   await act(poll)();
   draw();
-  setInterval(() => poll().catch(() => { $("#error").hidden = false; $("#error").textContent = "The macro was closed. Start it again."; }), 1200);
+  const again = () => setTimeout(async () => {
+    try { await poll(); lost = 0; } catch (e) {
+      if (++lost > 1) { $("#error").hidden = false; $("#error").dataset.text = ""; $("#error").textContent = "Sakura Macro was closed. Open it again."; }
+    }
+    again();
+  }, 1200);
+  again();
 })();

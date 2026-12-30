@@ -217,7 +217,8 @@ class Screen:
         return 1.0 if abs(ui - 1) < 0.05 else round(ui, 3)
 
     def plus_buttons(self):
-        """Heights of the green + buttons in the resource list: next to the gems, and the shield below them."""
+        """Heights of the green + buttons in the resource list: next to the gems, and the shield below them.
+        They stand exactly below each other, so if two of them do not, one is a number on grass: both are dropped."""
         s, y0 = self.space.s, int(140 * self.space.s)
         x0 = self.space.x(1480)
         hsv = cv2.cvtColor(self.img[y0:int(400 * s), x0:self.space.x(1720)], cv2.COLOR_BGR2HSV)
@@ -230,9 +231,12 @@ class Screen:
         score, out, r = np.where((green > 0.5) & (white > 0.35), green + white, 0), [], int(30 * s)
         while score.max() > 0:
             y, x = np.unravel_index(score.argmax(), score.shape)
-            out.append(int(y + y0))
+            out.append((int(y + y0), int(x)))
             score[max(0, y - r):y + r, max(0, x - r):x + r] = 0
-        return sorted(out)
+        out.sort()
+        if len(out) > 1 and abs(out[0][1] - out[1][1]) > 14 * s:
+            return []
+        return [y for y, _ in out]
 
     def price_colour(self, box, kinds=("gold", "elixir", "gems")):
         """One of kinds or None, from the coin/drop/gem drawn next to a price. Grass looks like a gem."""
@@ -389,7 +393,44 @@ class Screen:
                     top = self.region((max(0, int(x - 58 * s)), self.space.y(908), int(x + 62 * s), self.space.y(966)),
                                       max(2.5, 2700 / self.h))
                     take(t for t in top if re.match(r"[x×X*]", t.raw.strip()))
+            if self.h < 700:                             # so small that a card's edge can look like a 1
+                out = {x: n for x, n in out.items() if n > 1 or self.count_of(x) == 1}
         return out
+
+    def count_of(self, x):
+        """The number on one card, or None."""
+        s = self.space.s
+        top = self.region((max(0, int(x - 58 * s)), self.space.y(908), int(x + 62 * s), self.space.y(966)),
+                          max(2.5, 2700 / self.h))
+        for t in top:
+            m = re.fullmatch(r"[x×X*]\s*([0-9OoIlSB]{1,3})", t.raw.strip())
+            if m:
+                return to_number(m.group(1))
+        return None
+
+    def is_siege(self, cx):
+        """Siege machines have a plain teal card. Heroes have a purple one, and neither has a number."""
+        s = self.space.s
+        p = self.patch((int(cx - 44 * s), self.space.y(925), int(cx + 44 * s), self.space.y(945)))
+        if p.size == 0:
+            return False
+        hsv = cv2.cvtColor(p, cv2.COLOR_BGR2HSV)
+        return float(((hsv[..., 0] > 84) & (hsv[..., 0] < 101) & (hsv[..., 1] > 100)).mean()) > 0.4
+
+    def siege_picture(self, cx):
+        """The drawing on a siege card, always the same size, without its level and swap button."""
+        s = self.space.s
+        return cv2.resize(self.patch((int(cx - 40 * s), self.space.y(940), int(cx + 40 * s), self.space.y(1015))), (80, 75))
+
+    def swap_button(self, cx):
+        """The green arrows on a card with a choice, for example your siege machine or the clan's. None if not there."""
+        s, y = self.space.s, self.space.y(1047)
+        p = self.patch((int(cx + 2 * s), int(y - 12 * s), int(cx + 44 * s), int(y + 12 * s)))
+        if p.size == 0:
+            return None
+        hsv = cv2.cvtColor(p, cv2.COLOR_BGR2HSV)
+        green = (hsv[..., 0] > 33) & (hsv[..., 0] < 70) & (hsv[..., 1] > 80) & (hsv[..., 2] > 110)
+        return (int(cx + 24 * s), y) if float(green.mean()) > 0.4 else None
 
     # --- collectors
     def bubbles(self):
@@ -484,6 +525,31 @@ class Taught:
         crop = cv2.resize(img[y0:y1, x0:x1], None, fx=f, fy=f)
         with open(self.path(name), "wb") as fh:            # cv2.imwrite fails on some Windows paths
             fh.write(cv2.imencode(".png", crop)[1].tobytes())
+
+    # Siege machine cards, confirmed once by the person. "other" holds the ones they said no to.
+    def sieges(self):
+        """[(name, picture)] of every confirmed card."""
+        out = []
+        for f in sorted(os.listdir(self.folder)):
+            m = re.fullmatch(r"siege-(.+)-\d+\.png", f)
+            if m:
+                out.append((m.group(1), cv2.imdecode(np.fromfile(os.path.join(self.folder, f), np.uint8), cv2.IMREAD_COLOR)))
+        return out
+
+    def add_siege(self, name, picture):
+        same = [f for f in os.listdir(self.folder) if f.startswith("siege-")]
+        n = max([int(re.search(r"(\d+)\.png$", f).group(1)) for f in same] or [0]) + 1
+        with open(os.path.join(self.folder, f"siege-{name}-{n}.png"), "wb") as fh:
+            fh.write(cv2.imencode(".png", picture)[1].tobytes())
+
+    def which_siege(self, picture, wanted=None):
+        """The name of the siege machine on this picture, or None if it was never confirmed."""
+        best = (0.75, None)
+        for name, known in self.sieges():
+            score = float(cv2.matchTemplate(known, picture[7:-7, 7:-7], cv2.TM_CCOEFF_NORMED).max())
+            if score > best[0] or score == best[0] and name == wanted:
+                best = (score, name)
+        return best[1]
 
     def have(self):
         return [n for n in TEACHABLE if os.path.isfile(self.path(n))]

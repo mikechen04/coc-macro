@@ -6,7 +6,10 @@ are stored in data/presets.json and never touch this file.
 """
 
 import copy
+import logging
 import re
+
+log = logging.getLogger("coc")
 
 # name: (housing space, id used in the game's army links)
 TROOPS = {
@@ -31,17 +34,48 @@ SPELLS = {
     "Clone Spell": (3, 16), "Skeleton Spell": (1, 17), "Bat Spell": (1, 28), "Invisibility Spell": (1, 35),
     "Recall Spell": (2, 53), "Overgrowth Spell": (2, 70), "Revive Spell": (2, 98), "Totem Spell": (1, 120),
 }
-TROOP_SPACE = {12: 280, 13: 300, 14: 300, 15: 320, 16: 320, 17: 340, 18: 352, 19: 352}
-SPELL_SPACE = 11
+# The Town Hall that unlocks each unit, from the building tables on houseofclashers.com (checked December 2026).
+# What is not listed is there from the start.
+FIRST = {
+    "Wall Breaker": 3, "Balloon": 4, "Wizard": 5, "Healer": 6, "Dragon": 7, "P.E.K.K.A": 8, "Baby Dragon": 9, "Miner": 10,
+    "Electro Dragon": 11, "Yeti": 12, "Dragon Rider": 13, "Electro Titan": 14, "Root Rider": 15, "Thrower": 16,
+    "Minion": 7, "Hog Rider": 7, "Valkyrie": 8, "Golem": 8, "Witch": 9, "Lava Hound": 9, "Bowler": 10, "Ice Golem": 11,
+    "Headhunter": 12, "Druid": 14,
+    **{u: 11 for u in ("Super Barbarian", "Super Archer", "Super Wall Breaker", "Super Giant", "Sneaky Goblin", "Rocket Balloon",
+                       "Inferno Dragon", "Super Witch", "Ice Hound", "Super Bowler", "Super Dragon", "Super Wizard", "Super Minion")},
+    "Wall Wrecker": 12, "Battle Blimp": 12, "Stone Slammer": 12, "Siege Barracks": 13, "Log Launcher": 13, "Flame Flinger": 14,
+    "Battle Drill": 15,
+    "Lightning Spell": 5, "Healing Spell": 6, "Rage Spell": 7, "Freeze Spell": 9, "Jump Spell": 9, "Clone Spell": 10,
+    "Invisibility Spell": 11, "Recall Spell": 13, "Revive Spell": 15, "Totem Spell": 16, "Poison Spell": 8,
+    "Earthquake Spell": 8, "Haste Spell": 9, "Skeleton Spell": 9, "Bat Spell": 10, "Overgrowth Spell": 12,
+}
+TROOP_SPACE = {3: 70, 4: 80, 5: 135, 6: 150, 7: 200, 8: 200, 9: 220, 10: 240, 11: 260, 12: 280, 13: 300, 14: 300, 15: 320, 16: 320, 17: 340, 18: 352, 19: 352}
+SPELL_SPACE = {th: {3: 0, 4: 0, 5: 2, 6: 4, 7: 6, 8: 7, 9: 9}.get(th, 11) for th in TROOP_SPACE}
+DARK_FROM = 7                                            # below this Town Hall there is no dark elixir
+# Below Town Hall 12 bases hold much less. About half of what one can lose at most (1337wiki.com, gold storage).
+LOOT = {3: 20_000, 4: 50_000, 5: 100_000, 6: 100_000, 7: 180_000, 8: 240_000, 9: 280_000, 10: 300_000, 11: 350_000}
 # Clan Castle room for (troops, spells, siege machines) at each Town Hall's best castle.
 # From houseofclashers.com/home-village/army-buildings/clan-castle
-CASTLE = {12: (40, 2, 1), 13: (45, 2, 1), 14: (45, 3, 1), 15: (50, 3, 1), 16: (50, 3, 2), 17: (55, 3, 2),
+CASTLE = {3: (10, 0, 0), 4: (15, 0, 0), 5: (15, 0, 0), 6: (20, 0, 0), 7: (20, 0, 0), 8: (25, 1, 0), 9: (30, 1, 0),
+          10: (35, 1, 1), 11: (35, 2, 1), 12: (40, 2, 1), 13: (45, 2, 1), 14: (45, 3, 1), 15: (50, 3, 1), 16: (50, 3, 2), 17: (55, 3, 2),
           18: (55, 4, 2), 19: (60, 4, 2)}
 CP = "https://clashprogress.com/army/th"
 
 
 def kind_of(unit):
     return "troop" if unit in TROOPS else "siege" if unit in SIEGES else "spell" if unit in SPELLS else "hero"
+
+
+def early(level):
+    """Units that this Town Hall cannot have yet."""
+    return {u for u, th in FIRST.items() if th > level}
+
+
+def loot_for(level):
+    """The minimum loot and the smallest wall budget to start with."""
+    n = LOOT.get(level, 1_000_000)
+    dark = 10_000 if level >= 12 else 0
+    return {"loot": {"gold": [n, 0], "elixir": [n, 0], "dark": [dark, 0]}, "walls": {"min_spend_home": n}}
 
 
 def D(unit, how="line", count=None):
@@ -68,11 +102,11 @@ def _edrag(boost="Rage Spell", hold="Freeze Spell", first=()):
     """E-Drags on the ends to clear the sides, the rest in the middle, spells as they move in."""
     return [D("Electro Dragon", "ends", 2), W(3), *first, D("Electro Dragon"), D("Siege Barracks", "middle"),
             D("Stone Slammer", "middle"), HEROES, D("Balloon"), D("Baby Dragon", "ends"), REST, W(5),
-            S(boost, 2, 0.35), W(9), S(boost, 1, 0.7), S(hold, 2, 0.9), W(5), S(hold, 2, 1.0), W(5), S(hold, 9, 1.1)]
+            S(boost, 2, 0.35), S("Poison Spell", 9, 0.5), W(9), S(boost, 1, 0.7), S(hold, 2, 0.9), W(5), S(hold, 2, 1.0), W(5), S(hold, 9, 1.1)]
 
 
 GOB_STEPS = [D("Super Wall Breaker"), W(2), D("Sneaky Goblin"), W(4), S("Jump Spell", 2, 0.6), REST, HEROES,
-             W(4), S("Rage Spell", 3, 0.7)]
+             W(4), S("Rage Spell", 3, 0.7), W(4), S("Freeze Spell", 9, 0.9)]
 
 
 def _goblins(th):
@@ -117,6 +151,43 @@ def _hydra():
             S("Overgrowth Spell", 1, 1.15), S("Freeze Spell", 1, 1.0), W(5), S("Revive Spell", 1, 0.8)]
 
 
+def _march(*spells):
+    """Giants take the hits, Wall Breakers open the first wall, everything else follows behind them."""
+    return [D("Giant"), W(2), D("Wall Breaker", "middle"), W(1), HEROES, D("Healer", "middle"), D("Balloon"), D("Barbarian"),
+            D("Goblin"), D("Wizard"), D("Archer"), REST, W(5), *spells]
+
+
+def _hogs():
+    return [D("Golem", "middle"), W(2), D("Wall Breaker", "middle"), HEROES, D("Hog Rider"), W(2), D("Wizard"), D("Archer"), REST,
+            W(4), S("Rage Spell", 1, 0.3), S("Healing Spell", 1, 0.45), W(5), S("Healing Spell", 1, 0.7), W(5),
+            S("Healing Spell", 9, 0.95), S("Poison Spell", 9, 0.6)]
+
+
+def _witches():
+    return [D("Golem"), D("Giant"), W(3), D("Wall Breaker", "middle"), D("Witch"), HEROES, REST, W(5), S("Jump Spell", 1, 0.4),
+            W(4), S("Rage Spell", 1, 0.4), S("Healing Spell", 1, 0.45), W(7), S("Jump Spell", 1, 0.8), S("Rage Spell", 9, 0.75),
+            S("Healing Spell", 9, 0.75), W(4), S("Freeze Spell", 9, 1.0), S("Poison Spell", 9, 0.6)]
+
+
+def _dragons():
+    """Dragons on both ends clear the sides, the others and the Balloons follow, Rage goes with them."""
+    return [D("Dragon", "ends", 2), D("Baby Dragon", "ends"), W(3), D("Dragon"), HEROES, D("Balloon"), REST, W(6),
+            S("Rage Spell", 1, 0.35), W(5), S("Rage Spell", 1, 0.6), S("Poison Spell", 9, 0.6), W(6), S("Rage Spell", 9, 0.85),
+            S("Freeze Spell", 1, 0.9), W(5), S("Freeze Spell", 9, 1.0)]
+
+
+def _little_goblins(th, giants, breakers, wizards=0, spells=None):
+    """The farming army before Sneaky Goblins: Goblins do double damage to storages and collectors."""
+    goblins = TROOP_SPACE[th] - giants * 5 - breakers * 2 - wizards * 4
+    army = {"Giant": giants, "Wall Breaker": breakers, "Wizard": wizards, "Goblin": goblins, **(spells or {})}
+    return _home(th, "Goblins and Giants", {u: n for u, n in army.items() if n},
+                 _march(S("Healing Spell", 1, 0.45), S("Rage Spell", 1, 0.5), S("Jump Spell", 1, 0.6), W(6), S("Rage Spell", 9, 0.8),
+                        S("Healing Spell", 9, 0.8), S("Lightning Spell", 9, 0.8)),
+                 "Any", "Goblins with Giants for loot: 1337wiki.com town hall guides. Counts: filled to your camp size.",
+                 "Takes the loot, not the stars.", key="goblins")
+
+
+WIKI = "Troop choice: 1337wiki.com town hall guides. Counts: filled to your camp size."
 _CLONE_NOTE = "Clone and Rage are timed to land on the dragons as they push in."
 _HYDRA_NOTE = "Strong air army with timed spells."
 _HYDRA18 = {"Dragon": 8, "Dragon Rider": 6, "Ice Hound": 1, "Minion": 1, "Rage Spell": 1, "Freeze Spell": 2,
@@ -129,6 +200,33 @@ _18_STEPS = _edrag("Totem Spell", "Totem Spell", first=(D("Dragon", "ends"),))
 
 # The first army of each level is the default: stronger, with timed spells. The second is simpler.
 BUILTIN = [
+    _home(3, "Giants and Archers", {"Giant": 6, "Wall Breaker": 4, "Archer": 20, "Barbarian": 12}, _march(), "None yet", WIKI, key="main"),
+    _home(4, "Giants and Balloons", {"Giant": 8, "Balloon": 6, "Archer": 10}, _march(), "King", WIKI, key="main"),
+    _home(5, "Giants and Wizards", {"Giant": 12, "Wizard": 12, "Wall Breaker": 5, "Archer": 17, "Lightning Spell": 2},
+          _march(S("Lightning Spell", 2, 0.6, 0.1)), "King", WIKI, key="main"),
+    _home(6, "Giants and Wizards with Healing", {"Giant": 14, "Healer": 2, "Wizard": 10, "Wall Breaker": 6, "Healing Spell": 2},
+          _march(S("Healing Spell", 1, 0.45), W(7), S("Healing Spell", 1, 0.8)), "King", WIKI, key="main"),
+    _home(7, "Dragons and Balloons", {"Dragon": 9, "Balloon": 4, "Rage Spell": 3}, _dragons(), "King", CP + "7", key="main"),
+    _home(8, "Dragons with Rage", {"Dragon": 10, "Rage Spell": 3, "Poison Spell": 1}, _dragons(), "King or Queen", CP + "8 (adapted)",
+          "The guide uses 7 Lightning on Air Defenses. That needs aiming, so it is swapped for Rage.", key="main"),
+    _home(9, "Dragons and Balloons", {"Dragon": 9, "Balloon": 6, "Baby Dragon": 1, "Rage Spell": 3, "Freeze Spell": 3}, _dragons(),
+          "Queen, Minion Prince", CP + "9 (adapted)",
+          "The guide uses Lightning and Earthquake on Air Defenses. That needs aiming, so they are swapped for Rage and Freeze.", key="main"),
+    _home(10, "Dragons and Balloons", {"Dragon": 10, "Balloon": 4, "Baby Dragon": 2, "Rage Spell": 4, "Freeze Spell": 3}, _dragons(),
+          "Queen, Minion Prince", CP + "10 (adapted)",
+          "The guide uses Lightning and Earthquake on Air Defenses. That needs aiming, so they are swapped for Rage and Freeze.", key="main"),
+    _home(11, "Clone Dragons", {"Dragon": 11, "Balloon": 4, "Baby Dragon": 2, "Rage Spell": 1, "Clone Spell": 3},
+          _clone_dragons(), "Queen, Minion Prince, Warden", CP + "11", "Clone and Rage are timed to land on the dragons.", key="main"),
+    _home(7, "Hog Riders", {"Hog Rider": 32, "Wizard": 8, "Wall Breaker": 3, "Archer": 2, "Healing Spell": 3}, _hogs(), "King", CP + "7"),
+    _home(8, "Hog Riders and Golem", {"Golem": 1, "Hog Rider": 26, "Wizard": 6, "Wall Breaker": 5, "Archer": 6, "Healing Spell": 2,
+                                      "Rage Spell": 1, "Poison Spell": 1}, _hogs(), "King or Queen", CP + "8"),
+    _home(9, "Witches and Golem", {"Golem": 1, "Giant": 2, "Witch": 15, "Healing Spell": 1, "Rage Spell": 1, "Jump Spell": 2,
+                                   "Freeze Spell": 1}, _witches(), "King, Queen", CP + "9"),
+    _home(10, "Witches and Golems", {"Golem": 2, "Wall Breaker": 12, "Witch": 13, "Healing Spell": 2, "Rage Spell": 2, "Jump Spell": 1,
+                                     "Freeze Spell": 1}, _witches(), "King, Queen", CP + "10 (adapted)",
+          "The guide uses Lightning and Earthquake. That needs aiming, so they are swapped for Healing, Rage and Freeze."),
+    _home(11, "Electro Dragon spam", {"Electro Dragon": 7, "Balloon": 8, "Baby Dragon": 1, "Rage Spell": 3, "Freeze Spell": 4,
+                                      "Poison Spell": 1}, _edrag(), "King, Queen, Warden", CP + "11"),
     _home(12, "Clone Dragons", {"Dragon": 13, "Balloon": 2, "Baby Dragon": 1, "Battle Blimp": 1, "Rage Spell": 1,
                                 "Clone Spell": 3},
           _clone_dragons(), _Q, CP + "12", _CLONE_NOTE + " Best with a Super Yeti in the Clan Castle.", key="main"),
@@ -185,7 +283,12 @@ BUILTIN = [
     _home(19, "Electro Dragon + Totem", dict(_18), _18_STEPS, "Queen, Warden, Minion Prince, Dragon Duke",
           CP + "18 (TH19 has the same troop and spell space)",
           "TH19 is new, so there is no proven TH19-only army yet. This is the TH18 one."),
-    *[_goblins(th) for th in range(12, 20)],
+    _little_goblins(3, 4, 3), _little_goblins(4, 5, 4), _little_goblins(5, 8, 5, 5, {"Lightning Spell": 2}),
+    _little_goblins(6, 10, 5, 5, {"Healing Spell": 2}), _little_goblins(7, 12, 6, 8, {"Rage Spell": 2, "Healing Spell": 1}),
+    _little_goblins(8, 12, 6, 8, {"Rage Spell": 2, "Healing Spell": 1, "Lightning Spell": 1}),
+    _little_goblins(9, 12, 6, 8, {"Rage Spell": 2, "Healing Spell": 1, "Jump Spell": 1, "Lightning Spell": 1}),
+    _little_goblins(10, 14, 6, 10, {"Rage Spell": 3, "Healing Spell": 1, "Jump Spell": 1, "Lightning Spell": 1}),
+    *[_goblins(th) for th in range(11, 20)],
 ]
 
 
@@ -208,7 +311,7 @@ EDITABLE = {"army", "sides", "ability_after", "ability_every", "steps", "name"}
 
 def limits(level):
     """The most space there is at a Town Hall."""
-    return {"troops": TROOP_SPACE[level], "spells": SPELL_SPACE,
+    return {"troops": TROOP_SPACE[level], "spells": SPELL_SPACE[level],
             **dict(zip(("cc_troops", "cc_spells", "cc_sieges"), CASTLE[level]))}
 
 
@@ -228,7 +331,7 @@ def fill(space, units, table):
     return out
 
 
-def fit(preset, have, locked=()):
+def fit(preset, have, locked=()):                         # locked: also what this Town Hall cannot have
     """Makes an army small enough. The unit that takes the most space loses one until it fits, then small
     gaps are filled. An army that already fits is left alone."""
     p = copy.deepcopy(preset)
@@ -261,18 +364,20 @@ def castle(have):
 
 # Armies made from what is ticked: one from the air and one on the ground.
 # (id, name, main troop, first Town Hall, its share of the camps, the rest). The first one that is unlocked wins.
-AIR = [("dragon", "Dragons", "Dragon", 12, 0.9, ("Balloon", "Baby Dragon")),
-       ("edrag", "Electro Dragons", "Electro Dragon", 12, 0.85, ("Balloon", "Baby Dragon")),
+AIR = [("dragon", "Dragons", "Dragon", 7, 0.9, ("Balloon", "Baby Dragon")),
+       ("edrag", "Electro Dragons", "Electro Dragon", 11, 0.85, ("Balloon", "Baby Dragon")),
        ("rider", "Dragon Riders", "Dragon Rider", 13, 0.6, ("Dragon", "Balloon")),
-       ("lava", "Lava Hounds and Balloons", "Lava Hound", 12, 0.3, ("Balloon", "Minion")),
-       ("baby", "Baby Dragons", "Baby Dragon", 12, 0.9, ("Balloon", "Minion"))]
+       ("lava", "Lava Hounds and Balloons", "Lava Hound", 9, 0.3, ("Balloon", "Minion")),
+       ("baby", "Baby Dragons", "Baby Dragon", 9, 0.9, ("Balloon", "Minion")),
+       ("loon", "Balloons", "Balloon", 4, 0.95, ("Minion",))]
 # Main troops and tanks of the easy ground armies on clashprogress.com (TH12 Zap Witches, TH16 Root Rider Spam).
 GROUND = [("root", "Root Riders and Valkyries", "Root Rider", 15, 0.7, ("Valkyrie",)),
-          ("witch", "Witches and Golems", "Witch", 12, 0.6, ("Golem", "Giant")),
-          ("valk", "Valkyries and Golems", "Valkyrie", 12, 0.6, ("Golem", "Wizard")),
-          ("bowler", "Bowlers and Golems", "Bowler", 12, 0.6, ("Golem", "Giant")),
-          ("pekka", "P.E.K.K.As and Wizards", "P.E.K.K.A", 12, 0.65, ("Wizard",)),
-          ("hog", "Hog Riders", "Hog Rider", 12, 0.9, ("Giant", "Wizard"))]
+          ("witch", "Witches and Golems", "Witch", 9, 0.6, ("Golem", "Ice Golem", "Giant")),
+          ("valk", "Valkyries and Golems", "Valkyrie", 8, 0.6, ("Golem", "Wizard")),
+          ("bowler", "Bowlers and Golems", "Bowler", 10, 0.6, ("Golem", "Giant")),
+          ("pekka", "P.E.K.K.As and Wizards", "P.E.K.K.A", 8, 0.65, ("Wizard",)),
+          ("hog", "Hog Riders", "Hog Rider", 7, 0.9, ("Giant", "Wizard")),
+          ("giant", "Giants and Wizards", "Giant", 3, 0.5, ("Wizard",))]
 SMALL = {"air": ("Minion", "Archer", "Barbarian"), "ground": ("Archer", "Barbarian", "Goblin")}
 SIEGE_ORDER = {"air": (("Battle Blimp", 12), ("Siege Barracks", 13), ("Stone Slammer", 12), ("Wall Wrecker", 12)),
                "ground": (("Wall Wrecker", 12), ("Siege Barracks", 13), ("Log Launcher", 13))}
@@ -282,10 +387,37 @@ FLIES = {"Balloon", "Dragon", "Minion", "Baby Dragon", "Lava Hound", "Electro Dr
          "Ice Hound", "Super Dragon", "Rocket Balloon", "Super Minion"}
 
 
+# Who goes in first when an army has no step for a troop: tanks take the hits, the fragile ones stay behind them.
+TANKS = ("Golem", "Ice Golem", "Lava Hound", "Ice Hound", "Electro Titan", "Super Giant", "Giant", "P.E.K.K.A",
+         "Root Rider", "Yeti")
+BEHIND = ("Witch", "Super Witch", "Wizard", "Super Wizard", "Bowler", "Super Bowler", "Healer", "Druid", "Thrower",
+          "Archer", "Super Archer", "Headhunter")
+
+
+def role(unit):
+    """0 = tank, 1 = in between or unknown, 2 = behind the others."""
+    return 0 if unit in TANKS else 2 if unit in BEHIND else 1
+
+
+def in_order(steps, army):
+    """The same steps, with every tank that has no step of its own put in front of the first other ground troop."""
+    own = {s.get("unit") for s in steps}
+    first = next((i for i, s in enumerate(steps) if s["do"] in ("heroes", "rest") or s["do"] == "deploy" and
+                  s["unit"] in TROOPS and s["unit"] not in FLIES and role(s["unit"])), None)
+    if first is None or kind_of_army(army) == "air":
+        return steps
+    extra = [D(u) for u in TANKS if u in army and u not in own]
+    return [*steps[:first], *extra, *([W(2.5)] if extra else []), *steps[first:]]
+
+
 def built_units():
     """Every unit a built army can use, for the list of ticks."""
     return {u for c in AIR + GROUND for u in (c[2], *c[5])} | {u for t in SMALL.values() for u in t} | \
         {s for t in SIEGE_ORDER.values() for s, _ in t} | {u for t in BUILT_SPELLS.values() for u in t} | {"Lightning Spell"}
+
+
+_AID = (S("Healing Spell", 1, 0.45), S("Rage Spell", 1, 0.5), W(7), S("Healing Spell", 9, 0.8), S("Rage Spell", 9, 0.8),
+        S("Jump Spell", 1, 0.6), S("Lightning Spell", 9, 0.8), S("Freeze Spell", 9, 0.95))
 
 
 def _tanks_first(tanks, core, siege):
@@ -298,7 +430,7 @@ def _tanks_first(tanks, core, siege):
 
 def build(level, locked=(), every=False):
     """One air and one ground army for a Town Hall from the unlocked units, dragons first. Always fills the camps."""
-    out = []
+    out, locked = [], early(level) | set(locked)
     for kind, cores in (("air", AIR), ("ground", GROUND)):
         for key, name, core, first, share, rest in cores:
             if core in locked or level < first:
@@ -309,16 +441,20 @@ def build(level, locked=(), every=False):
             extra = [u for u in (*rest, *SMALL[kind]) if u not in locked]
             for u, k in fill(top - n * TROOPS[core][0], extra, TROOPS).items():
                 army[u] = army.get(u, 0) + k
-            tanks = [u for u in rest if u in ("Golem", "Giant") and u in army]
+            tanks = [u for u in rest if u in ("Golem", "Ice Golem", "Giant") and u in army]
             siege = next((s for s, th in SIEGE_ORDER[kind] if s not in locked and level >= th), None)
             if siege:
                 army[siege] = 1
             clone = core == "Dragon" and "Clone Spell" not in locked
-            spells = {u: k for u, k in BUILT_SPELLS["clone" if clone else kind].items() if u not in locked}
-            left = SPELL_SPACE - sum(SPELLS[u][0] * k for u, k in spells.items())
+            spells, left = {}, SPELL_SPACE[level]
+            for u, k in BUILT_SPELLS["clone" if clone else kind].items():
+                k = min(k, left // SPELLS[u][0])
+                if u not in locked and k:
+                    spells[u] = k
+                    left -= k * SPELLS[u][0]
             for u, k in fill(left, [u for u in SWAPS["spell"] if u not in locked], SPELLS).items():
                 spells[u] = spells.get(u, 0) + k
-            steps = _clone_dragons() if clone else _tanks_first(tanks, core, siege) if kind == "ground" else \
+            steps = _clone_dragons() if clone else _march(*_AID) if core == "Giant" else _tanks_first(tanks, core, siege) if kind == "ground" else \
                 [D(core, "ends", 2), W(3), D(core), D(siege or "", "middle"), HEROES, D("Balloon"), REST, W(5),
                  S("Rage Spell", 2, 0.35), W(9), S("Rage Spell", 9, 0.7), S("Freeze Spell", 2, 0.9), W(5),
                  S("Freeze Spell", 9, 1.0), S("Lightning Spell", 11, 1.0)]
@@ -347,7 +483,8 @@ def backup(edits, main, wanted="", locked=None, space=None):
             if p["village"] == "home" and p["level"] == main["level"] and p["id"] != main["id"]]
     kind = kind_of_army(main["army"])
     return next((p for p in same if p["id"] == wanted), None) or \
-        next((p for p in same if p["built"] and kind_of_army(p["army"]) != kind), None)
+        next((p for p in same if p["built"] and kind_of_army(p["army"]) != kind), None) or \
+        next((p for p in same if main["level"] < 7 and not p["built"]), None)     # too few troops for an air army there
 
 
 def all_presets(edits, locked=None, space=None):
@@ -359,11 +496,12 @@ def all_presets(edits, locked=None, space=None):
         q.setdefault("built", False)
         q["edited"] = bool(edits.get(p["id"]))
         q.update({k: copy.deepcopy(v) for k, v in edits.get(p["id"], {}).items() if k in EDITABLE})
-        q = without(q, (locked or {}).get(q["village"], ()))
+        mine_not = set((locked or {}).get(q["village"], ())) | (early(q["level"]) if q["village"] == "home" else set())
+        q = without(q, mine_not)
         q.update(resized=False, room=None, link="", castle={})
         if q["village"] == "home":
             q["room"] = room(q["level"], space)
-            q = fit(q, q["room"], (locked or {}).get("home", ()))
+            q = fit(q, q["room"], mine_not)
             q["castle"] = castle(q["room"])
             q["link"] = army_link(q["army"], q["castle"])
         q["housing"] = housing(q["army"])
@@ -425,6 +563,19 @@ def army_link(army, clan=None):
     return f"https://link.clashofclans.com/en?action=CopyArmy&army={code}"
 
 
+def good_edits(edits):
+    """The saved edits without the damaged ones, so that one bad line does not break every army."""
+    out = {}
+    for pid, edit in edits.items():
+        base = original(pid)
+        try:
+            clean_edit(edit, base)
+            out[pid] = edit
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            log.warning("The changes to the army %s are damaged, so the built-in one is used", pid)
+    return out
+
+
 def clean_edit(edit, base):
     """Checks an edit coming from the UI. Raises ValueError with a plain message."""
     out = {}
@@ -440,8 +591,9 @@ def clean_edit(edit, base):
         used, space = housing(army), TROOP_SPACE.get(base["level"])
         if space and used["troops"] > space:
             raise ValueError(f"Troops use {used['troops']} of {space} space")
-        if used["spells"] > SPELL_SPACE:
-            raise ValueError(f"Spells use {used['spells']} of {SPELL_SPACE} space")
+        top = SPELL_SPACE.get(base["level"], 0)
+        if used["spells"] > top:
+            raise ValueError(f"Spells use {used['spells']} of {top} space")
         out["army"] = army
     for key, lo, hi in (("sides", 1, 4), ("ability_after", 0, 120), ("ability_every", 3, 60)):
         if key in edit:

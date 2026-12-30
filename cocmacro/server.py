@@ -2,6 +2,7 @@
 that only the macro's own page knows, so other websites cannot control it."""
 
 import json
+import logging
 import mimetypes
 import os
 import secrets
@@ -31,6 +32,7 @@ def make_server(manager, port=0):
             return {"backup": second["id"] if second else "",
                     "presets": presets.all_presets(m.edits.data, prof.get("locked"), prof.get("space")),
                     "limits": {th: presets.limits(th) for th in presets.TROOP_SPACE},
+                    "first": presets.FIRST,
                     "swaps": sorted({u for t in presets.SWAPS.values() for u in t} | presets.built_units()),
                     "pictures": config.pictures(u for t in units.values() for u in t),
                     "units": {k: {u: v[0] for u, v in t.items()} for k, t in units.items()}}
@@ -49,7 +51,7 @@ def make_server(manager, port=0):
                 os.startfile(folder)
             return {"folder": folder}
         if path == "scan":
-            m.scan(bool(d.get("probe")))
+            m.scan(bool(d.get("probe")), bool(d.get("keep")))
             return m.view()
         if path == "app":
             if "set" in d:
@@ -67,6 +69,12 @@ def make_server(manager, port=0):
         if path in ("start", "pause", "stop"):
             getattr(m.worker(d["id"]), path)()
             return {}
+        if path == "profiles":
+            m.change_profile(d["id"], d["do"], d.get("profile", ""), d.get("name", ""))
+            return m.view()
+        if path == "answer":
+            m.worker(d["id"]).answer(d["question"], d["answer"])
+            return {}
         if path == "shot":
             return m.grab(d["id"])
         if path == "inspect":
@@ -75,13 +83,13 @@ def make_server(manager, port=0):
             m.teach(d["id"], d["name"], d["box"])
             return {}
         if path == "zoom":
-            return {"ok": m.worker(d["id"]).device().zoom_out()}
+            return {"ok": m.worker(d["id"]).connected().zoom_out()}
         if path == "army":
             prof = m.profile(d["id"])
             p = presets.get(m.edits.data, d["preset"], prof["locked"], prof["space"])
             if not p or not p["link"]:
                 raise ValueError("This preset has no army link")
-            m.worker(d["id"]).device().open_link(p["link"])
+            m.worker(d["id"]).connected().open_link(p["link"])
             return {}
         if path == "resolution":
             if m.worker(d["id"]).state != "stopped":
@@ -136,6 +144,9 @@ def make_server(manager, port=0):
             except (ValueError, KeyError, TypeError, adb.DeviceError) as e:
                 msg = str(e) if not isinstance(e, (KeyError, TypeError)) else f"Bad request ({e})"
                 self._send(400, json.dumps({"error": msg}).encode())
+            except Exception as e:                       # a bug: the window shows it instead of a lost connection
+                logging.getLogger("coc").exception("Unexpected error")
+                self._send(500, json.dumps({"error": f"Unexpected error: {e}"}).encode())
 
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True

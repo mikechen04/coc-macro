@@ -1,25 +1,48 @@
+"""Reading text takes nearly all the time of these tests, and the pretend game draws many pictures twice. So every
+picture is read once per run. OCR_CACHE=folder also keeps the results for the next run."""
+
+import hashlib
 import os
-import sys
+import pickle
+import random
+import sqlite3
 
-sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
+import pytest
 
-import hashlib  # noqa: E402
+from cocmacro import vision
 
-import pytest  # noqa: E402
+memory, disk, count = {}, None, [0, 0]
+if os.environ.get("OCR_CACHE"):
+    os.makedirs(os.environ["OCR_CACHE"], exist_ok=True)
+    disk = sqlite3.connect(os.path.join(os.environ["OCR_CACHE"], "ocr.db"), timeout=60, check_same_thread=False, isolation_level=None)
+    disk.execute("pragma journal_mode=wal")
+    disk.execute("create table if not exists t (k text primary key, v blob)")
+real = vision.Reader.read
 
-from cocmacro import vision  # noqa: E402
+
+def read(self, img):
+    k = hashlib.sha1(repr(img.shape).encode() + img.tobytes()).hexdigest()
+    count[0] += 1
+    if k not in memory and disk:
+        row = disk.execute("select v from t where k=?", (k,)).fetchone()
+        if row:
+            memory[k] = row[0]
+    if k not in memory:
+        count[1] += 1
+        memory[k] = pickle.dumps(real(self, img))
+        if disk:
+            disk.execute("insert or replace into t values (?, ?)", (k, memory[k]))
+    return pickle.loads(memory[k])
 
 
-@pytest.fixture(autouse=True, scope="session")
-def remember_ocr():
-    """The pretend game draws identical pictures again and again. Reading each one once saves minutes."""
-    real, seen = vision.Reader.read, {}
+vision.Reader.read = read
 
-    def read(self, img):
-        k = hashlib.blake2b(img.tobytes() + str(img.shape).encode()).digest()
-        if k not in seen:
-            seen[k] = real(self, img)
-        return list(seen[k])
-    vision.Reader.read = read
-    yield
-    vision.Reader.read = real
+
+def pytest_terminal_summary(terminalreporter):
+    terminalreporter.write_line(f"text read from {count[1]} of {count[0]} pictures, the others were known")
+
+
+@pytest.fixture(autouse=True)
+def same_luck():
+    """The small random parts of taps and waits are the same in every run."""
+    random.seed(7)
