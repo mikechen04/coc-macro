@@ -55,9 +55,11 @@ def village_shown(sc: Screen):
 
 def end_button(sc: Screen):
     """Surrender or End Battle, bottom left. The two words are sometimes read as two pieces."""
-    area = sc.space.box(0, 700, 420, 220)
-    end = sc.find("End", box=area)
-    return sc.find("Surrender", "End Battle", box=area) or (end if end and sc.find("Battle", box=area) else None)
+    if not hasattr(sc, "end_seen"):                      # asked several times about the same picture
+        area = sc.space.box(0, 700, 420, 220)
+        end = sc.find("End", box=area)
+        sc.end_seen = sc.find("Surrender", "End Battle", box=area) or (end if end and sc.find("Battle", box=area) else None)
+    return sc.end_seen
 
 
 def blue_button(sc: Screen, spot):

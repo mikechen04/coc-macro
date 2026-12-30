@@ -360,7 +360,11 @@ class Screen:
         return [x for x in sorted(out) if not self._empty_slot(x)]
 
     def _empty_slot(self, cx):
-        """The dashed outlines after the last card: dark, with no picture inside."""
+        """The dashed outlines after the last card: no coloured rim at the bottom, or dark with no picture inside."""
+        s = self.space.s
+        rim = self.patch((int(cx - 40 * s), self.space.y(1064), int(cx + 40 * s), self.space.y(1070)))
+        if rim.size and float(rim.max(axis=2).mean()) < 90 and not self.card_used(cx):       # no card here: the map shows through
+            return True
         x0, y0, x1, y1 = self.card_box(cx)
         dx, dy = (x1 - x0) // 5, (y1 - y0) // 5
         p = self.patch((x0 + dx, y0 + dy, x1 - dx, y1 - dy))
@@ -425,19 +429,19 @@ class Screen:
 
         def take(texts):
             for t in texts:
-                m = re.fullmatch(r"[x×X*]?\s*([0-9OoIlSB]{1,3})", t.raw.strip())
+                m = re.fullmatch(r"[x×X*]?\s*([0-9OoIlSB]{1,3})", t.raw.strip()) or re.fullmatch(r"(\d{1,3})\s*[x×X]", t.raw.strip())
                 n = to_number(m.group(1)) if m else None
                 cx = min(xs, key=lambda c: abs(c - t.cx))
                 if n and abs(cx - t.cx) < 62 * s:
                     out.setdefault(cx, n)
         take(texts)
         if careful:
-            take(t for t in self.texts if self.space.y(900) < t.cy < self.space.y(965) and re.match(r"[x×X*]", t.raw.strip()))
+            take(t for t in self.texts if self.space.y(900) < t.cy < self.space.y(965) and re.search(r"^[x×X*]|\d\s*[x×X]$", t.raw.strip()))
             for x in xs:
                 if x not in out:
                     top = self.region((max(0, int(x - 58 * s)), self.space.y(908), int(x + 62 * s), self.space.y(966)),
                                       max(2.5, 2700 / self.h))
-                    take(t for t in top if re.match(r"[x×X*]", t.raw.strip()))
+                    take(t for t in top if re.search(r"^[x×X*]|\d\s*[x×X]$", t.raw.strip()))
             if self.h < 700:                             # so small that a card's edge can look like a 1
                 out = {x: n for x, n in out.items() if n > 1 or self.count_of(x) == 1}
         return out
@@ -448,7 +452,7 @@ class Screen:
         top = self.region((max(0, int(x - 58 * s)), self.space.y(908), int(x + 62 * s), self.space.y(966)),
                           max(2.5, 2700 / self.h))
         for t in top:
-            m = re.fullmatch(r"[x×X*]\s*([0-9OoIlSB]{1,3})", t.raw.strip())
+            m = re.fullmatch(r"[x×X*]\s*([0-9OoIlSB]{1,3})", t.raw.strip()) or re.fullmatch(r"(\d{1,3})\s*[x×X]", t.raw.strip())
             if m:
                 return to_number(m.group(1))
         return None
