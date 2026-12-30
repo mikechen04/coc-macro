@@ -91,7 +91,7 @@ def test_presets_fit_the_camps():
             assert not p["resized"] and not p["swapped"], p["id"]
             assert not set(p["army"]) & presets.early(p["level"]), p["id"]       # nothing that this Town Hall cannot have
             used = {s["unit"] for s in p["steps"] if "unit" in s}
-            assert set(p["army"]) - used <= set(presets.TANKS) | {"Archer", "Minion", "Headhunter", "Goblin", "Super Wall Breaker", "Barbarian"}, p["id"]
+            assert {u for u in p["army"] if presets.kind_of(u) != "troop"} <= used, p["id"]      # every spell gets cast
     levels = {(p["village"], p["level"]) for p in everything}
     assert {("home", t) for t in range(3, 20)} | {("builder", b) for b in range(4, 11)} == levels
     assert "u13x8" in presets.get({}, "th12-main")["link"]
@@ -1343,3 +1343,18 @@ def test_low_town_hall_setup_and_travel(tmp_path, monkeypatch, level):
     assert b.travel("home") and game.place == "home"
     assert b.travel("builder") and game.place == "builder"
     safe(game)
+
+
+def test_looking_for_emulators_by_itself_removes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("COCMACRO_DATA", str(tmp_path))
+    found = [{"id": "a", "name": "A", "kind": "LDPlayer", "serial": "x", "online": True, "running": True}]
+    m = Manager(lambda *a: None, lambda *a: [dict(e) for e in found])
+    m.scan()
+    saved, worker = [], m.workers["a"]
+    monkeypatch.setattr(m.settings, "save", lambda: saved.append(1))
+    m.scan(keep=True)
+    found.clear()
+    m.scan(keep=True)
+    assert m.workers["a"] is worker and not worker.emu["online"] and not worker.emu["running"] and saved == []
+    m.scan()
+    assert m.workers == {} and saved

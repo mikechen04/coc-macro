@@ -175,10 +175,14 @@ class Manager:
             self.workers[emu["id"]] = Worker({**emu, "online": False, "running": False}, self)
 
     # --- emulators
-    def scan(self, probe=False):
+    def scan(self, probe=False, keep=False):
+        """keep: the window looks by itself every few seconds, and one bad look must not remove anything."""
+        def known():
+            return [(w.emu["id"], w.emu["name"], w.emu.get("size")) for w in self.workers.values()]
         s = self.settings.data["app"]
         found = self.discover(s.get("adb", ""), s.get("ld_dir", ""), probe)
         with self.lock:
+            before = known()
             for emu in found:
                 if emu["id"] in self.workers:
                     self.workers[emu["id"]].emu.update(emu)
@@ -187,11 +191,12 @@ class Manager:
             ids = {e["id"] for e in found}
             for i, w in list(self.workers.items()):
                 if i not in ids:
-                    w.emu["online"] = False
-                    if w.state == "stopped":
+                    w.emu["online"] = w.emu["running"] = False
+                    if w.state == "stopped" and not keep:
                         del self.workers[i]
             self.settings.data["last"] = [w.emu for w in self.workers.values()]
-            self.settings.save()
+            if known() != before or not keep:
+                self.settings.save()
         return found
 
     def worker(self, wid):

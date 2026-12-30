@@ -123,7 +123,7 @@ def play(where="home", hours=8, seed=1, trouble=1.0, log=None, **settings):
     cfg = config.merge(config.DEFAULTS, {"mode": where, "stop_after": 480, **settings})
     log = log or logging.getLogger("long")
     stops, end, folder = [], clock.time() + hours * 3600, tempfile.mkdtemp()
-    total, slowest = collections.Counter(), 0
+    total = collections.Counter()
     while clock.time() < end:
         taught = vision.Taught(folder)
         bot = Bot(game, cfg, lambda w: presets.get({}, cfg["preset"][w]), taught, log, None, clock)
