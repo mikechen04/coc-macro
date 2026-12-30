@@ -15,8 +15,8 @@ from .screens import RISKY_WORDS, SAFE_BUTTONS, classify, village
 from .vision import Screen
 
 BUILD_BUTTON = (1815, 975)
-SAFE_SPOT = {"home": (1830, 420), "builder": (1640, 470), None: (1830, 420)}   # empty forest: deselects things
-BOAT_SPOT = {"home": (420, 945), "builder": (1620, 120)}                       # usual place when zoomed out
+SAFE_SPOT = {"home": (1850, 650), "builder": (1640, 470), None: (1850, 650)}   # empty forest: deselects things
+BOAT_SPOT = {"home": (420, 945), "builder": (1530, 130)}                       # usual place when zoomed out
 
 
 class Stopped(Exception):
@@ -45,7 +45,7 @@ class Bot:
         self.action = "Starting"
         self.screen = None
         self.failures = 0
-        self.zoomed, self.told, self.no_walls, self.wall_fails = False, 0, {}, {}
+        self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
         self.next_collect, self.collected = {}, lambda: None      # when to collect next, kept between runs
         self.notes = set()
         self.stats = {"started": clock.time(), "attacks": 0, "searches": 0, "walls": 0,
@@ -123,15 +123,24 @@ class Bot:
 
     def shot(self):
         self.check()
-        self.screen = Screen(self.dev.screenshot())
+        self.screen = Screen(self.dev.screenshot(), ui=self.ui)
         return self.screen
+
+    def measure(self, sc):
+        """Learns how big this emulator draws the game's buttons. Returns the village screen to go on with."""
+        ui = sc.ui_size()
+        if ui is None or abs(ui - self.ui) < 0.03:
+            return sc
+        self.ui = ui
+        self.log.info("The game's buttons are %.2f times the usual size here, so positions are adjusted", ui)
+        return self.shot()
 
     def tap(self, pt, closing=False):
         """Every single tap goes through here. The resource list at the top right is off limits
         because its + buttons open the gem shop."""
         self.check()
         sp = self.screen.space
-        if not closing and pt[0] > sp.x(1575) and pt[1] < 330 * sp.s:       # gems, and the shield's + below
+        if not closing and sp.in_list(*pt):
             self.log.debug("Blocked a tap on the resource list")
             return False
         self.dev.tap(*self.near(pt))
@@ -238,7 +247,7 @@ class Bot:
         if sc.says(*RISKY_WORDS):
             self.close_window(sc)
             return
-        t = sc.find(*SAFE_BUTTONS, box=sc.space.box(330, 380, 1260, 660, "c"))
+        t = sc.find(*SAFE_BUTTONS, box=sc.space.box(330, 380, 1260, 660, "cc"))
         self.tap_text(t) if t else self.close_window(sc)
         self.sleep(1.0)
 
@@ -268,7 +277,7 @@ class Bot:
             state = classify(sc)
             if state == "village":
                 self.mine = False
-                return village(sc)
+                return village(self.measure(sc))
             self.zoomed = False
             if state in ("unknown", "loading"):
                 self.waiting("your village", sc, state)
@@ -354,10 +363,13 @@ class Bot:
         return prev or {}
 
     def free_builders(self, sc):
-        for t in sc.region(sc.space.box(1725, 840, 100, 60, "r"), max(1.5, 1620 / sc.h)):
-            m = re.search(r"(\d)\s*[/|l1I]\s*(\d)", t.raw)
-            if m:
-                return int(m.group(1))
+        """The first of the counters above the Build button (the second one is for the laboratory helpers)."""
+        area = sc.space.box(1715, 825, 195, 85, "r")
+        for grow in (1.5, 2.0, 1.0):
+            for t in sorted(sc.region(area, max(grow, grow * 1080 / sc.h)), key=lambda t: t.x):
+                m = re.search(r"([\dOo])\s*[/|l1I]\s*(\d)", t.raw)
+                if m and t.x < sc.space.x(1800):
+                    return int(m.group(1).replace("O", "0").replace("o", "0"))
         return None
 
     def collect(self, where):
@@ -401,16 +413,26 @@ class Bot:
         self.sleep(1.0)
 
     def travel(self, to):
-        """Sails to the other village. True when there."""
+        """Sails to the other village. True when there. Only when two looks in a row are sure that this is the
+        wrong one: if it is not clear, the mode you picked is trusted."""
         here = self.go_village()
         self.village_zoom()
-        if here == to:
+        for _ in range(2):
+            if here not in (to, None):
+                self.sleep(1)
+                here = self.go_village()
+        if here is None:
+            self.once("which-village", "Could not tell which village this is, so it goes by the mode you picked")
+            self.save_shot("which-village")
+        if here in (to, None):
             return True
-        here = here or ("home" if to == "builder" else "builder")
+        self.log.info("The game is in the %s", "home village" if here == "home" else "Builder Base")
         self.do("Sailing to the Builder Base" if to == "builder" else "Sailing home")
         name = "boat_" + here
         pans = [None, ((1250, 300), (650, 750)), ((650, 750), (1250, 300)), ((650, 750), (1250, 300)),
                 ((650, 300), (1250, 750)), ((1250, 750), (650, 300))]
+        if name not in self.taught.have():
+            pans = pans[:1]                              # nothing to look for, so do not drag the village around
         for pan in pans:
             sc = self.shot()
             if classify(sc) != "village":
@@ -425,7 +447,7 @@ class Bot:
                 spot = sc.space.pt(*BOAT_SPOT[here])
             if spot is None:
                 continue
-            self.tap(spot, closing=here == "builder")     # the way home is near the top right
+            self.tap(spot)
             end = self.clock.time() + 14
             while self.clock.time() < end:
                 self.sleep(2)

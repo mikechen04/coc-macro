@@ -84,10 +84,10 @@ class Screen:
 
     OCR_HEIGHT = 810
 
-    def __init__(self, img, texts=None):
+    def __init__(self, img, texts=None, ui=1.0):
         self.img = img
         self.h, self.w = img.shape[:2]
-        self.space = Space(self.w, self.h)
+        self.space = Space(self.w, self.h, ui)
         self._texts = texts
 
     @property
@@ -138,7 +138,8 @@ class Screen:
                 for t in reader.read(crop)]
 
     def numbers(self, box):
-        """Numbers inside a box, top to bottom: [(y, value)]. Pieces on one line are joined."""
+        """Numbers inside a box, top to bottom: [(y, value)]. Pieces on one line are joined, starting at the
+        right. A piece far to the left is something else, like the level sign of a building behind the counter."""
         scale = max(1.0, 1080 / self.h)
         lines = []
         for t in sorted(self.region(box, scale), key=lambda t: t.cy):
@@ -148,7 +149,14 @@ class Screen:
                 lines.append([t])
         out = []
         for ln in lines:
-            v = to_number("".join(t.raw for t in sorted(ln, key=lambda t: t.x)))
+            ln.sort(key=lambda t: -t.x)
+            keep = ln[:1]
+            for t in ln[1:]:
+                if keep[-1].x - (t.x + t.w) > 45 * self.space.s:
+                    break
+                keep.append(t)
+            ln = keep
+            v = to_number("".join(t.raw for t in reversed(ln)))
             if v is not None:
                 out.append((sum(t.cy for t in ln) // len(ln), v))
         return out
@@ -181,6 +189,51 @@ class Screen:
                 best = (x - y, (int(x + w // 2), int(y + h // 2)))
         return best[1] if best else None
 
+    def list_rows(self):
+        """Middle heights of the rows in the resource list, and the distance between two rows, or None."""
+        rows = [y for y, _ in self.numbers(self.space.box(1590, 20, 260, 240, "r"))]
+        for y in self.plus_buttons():
+            if all(abs(y - r) > 25 * self.space.map for r in rows):
+                rows.append(y)
+        rows.sort()
+        gaps = [b - a for a, b in zip(rows, rows[1:]) if 47 * self.space.map < b - a < 92 * self.space.map]
+        return rows, sum(gaps) / len(gaps) if gaps else None
+
+    def ui_size(self):
+        """How big the game draws its buttons, compared to the screen height, or None. Measured in the village
+        from the resource list, whose rows are 62.4 apart on the reference screen."""
+        gap = self.list_rows()[1]
+        if gap:
+            ui = gap / (62.4 * self.space.map)
+        else:                                            # or from how far Battle and Build are from their corners
+            left = self.find("Battle", "Attack!", box=(0, int(self.h * 0.75), int(self.w * 0.2), self.h))
+            right = self.find("Build", box=(int(self.w * 0.8), int(self.h * 0.75), self.w, self.h))
+            if not left or not right:
+                return None
+            sides = [left.cx / (105 * self.space.map), (self.w - right.cx) / (105 * self.space.map)]
+            if abs(sides[0] - sides[1]) > 0.1 or not 0.7 < sum(sides) / 2 < 1.6:
+                return None
+            ui = sum(sides) / 2
+        return 1.0 if abs(ui - 1) < 0.05 else round(ui, 3)
+
+    def plus_buttons(self):
+        """Heights of the green + buttons in the resource list: next to the gems, and the shield below them."""
+        s, y0 = self.space.s, int(140 * self.space.s)
+        x0 = self.space.x(1480)
+        hsv = cv2.cvtColor(self.img[y0:int(400 * s), x0:self.space.x(1720)], cv2.COLOR_BGR2HSV)
+        h, sat, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+        def share(mask, size):
+            k = max(3, int(size * s))
+            return cv2.boxFilter(mask.astype(np.float32), -1, (k, k), borderType=cv2.BORDER_CONSTANT)
+        green = share((h >= 38) & (h <= 80) & (sat > 120) & (v > 110), 40)
+        white = share((sat < 70) & (v > 190), 18)                    # the + itself
+        score, out, r = np.where((green > 0.5) & (white > 0.35), green + white, 0), [], int(30 * s)
+        while score.max() > 0:
+            y, x = np.unravel_index(score.argmax(), score.shape)
+            out.append(int(y + y0))
+            score[max(0, y - r):y + r, max(0, x - r):x + r] = 0
+        return sorted(out)
+
     def price_colour(self, box, kinds=("gold", "elixir", "gems")):
         """One of kinds or None, from the coin/drop/gem drawn next to a price. Grass looks like a gem."""
         p = self.patch(box)
@@ -209,7 +262,7 @@ class Screen:
         """How full a storage bar is (0 to 1), or None. row 0 = gold, 1 = elixir, 2 = dark elixir.
         The bar fills from the right, where its icon is."""
         sp, s = self.space, self.space.s
-        left, right = sp.x(1666 if row == 2 else 1585), sp.x(1898)
+        left, right = sp.x(1650 if row == 2 else 1568), sp.x(1903)
         y0 = int((20 + 62 * row) * s)
         hsv = cv2.cvtColor(self.img[y0:y0 + int(60 * s), left:sp.x(1830)], cv2.COLOR_BGR2HSV).astype(int)
         h, sat, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
@@ -228,7 +281,7 @@ class Screen:
     def cards(self):
         """Middle x of each troop card. Cards have strong vertical edges and are about 108 px wide."""
         s = self.space.s
-        y0, y1 = int(945 * s), int(1060 * s)
+        y0, y1 = self.space.y(945), self.space.y(1060)
         gray = cv2.cvtColor(self.img[y0:y1], cv2.COLOR_BGR2GRAY).astype(np.float32)
         edge = (np.abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)) > 60).mean(axis=0)
         strong = edge > 0.6
@@ -266,7 +319,7 @@ class Screen:
 
     def card_box(self, cx):
         s = self.space.s
-        return int(cx - 46 * s), int(955 * s), int(cx + 46 * s), int(1050 * s)
+        return int(cx - 46 * s), self.space.y(955), int(cx + 46 * s), self.space.y(1050)
 
     def card_used(self, cx):
         """Cards with nothing left turn grey."""
@@ -278,8 +331,8 @@ class Screen:
         dropped, while the bar is still full, so its exact place does not have to be known. None if not seen."""
         s = self.space.s
         x0, x1 = max(0, int(cx - 70 * s)), min(self.w, int(cx + 70 * s))
-        y0 = int(908 * s)                                # the card's top edge: real bars sit right at the top
-        hsv = cv2.cvtColor(self.img[y0:int(1078 * s), x0:x1], cv2.COLOR_BGR2HSV)
+        y0 = self.space.y(908)                           # the card's top edge: real bars sit right at the top
+        hsv = cv2.cvtColor(self.img[y0:self.space.y(1078), x0:x1], cv2.COLOR_BGR2HSV)
         green = (hsv[..., 0] >= 38) & (hsv[..., 0] <= 85) & (hsv[..., 1] > 120) & (hsv[..., 2] > 110)
         rows = []
         for i, line in enumerate(green):
@@ -318,8 +371,8 @@ class Screen:
         out = {}
         if not xs:
             return out
-        texts = self.region((max(0, int(xs[0] - 70 * s)), int(900 * s), min(self.w, int(xs[-1] + 70 * s)),
-                             int(972 * s)), max(1.5, 1620 / self.h))
+        texts = self.region((max(0, int(xs[0] - 70 * s)), self.space.y(900), min(self.w, int(xs[-1] + 70 * s)),
+                             self.space.y(972)), max(1.5, 1620 / self.h))
 
         def take(texts):
             for t in texts:
@@ -330,10 +383,10 @@ class Screen:
                     out.setdefault(cx, n)
         take(texts)
         if careful:
-            take(t for t in self.texts if 900 * s < t.cy < 965 * s and re.match(r"[x×X*]", t.raw.strip()))
+            take(t for t in self.texts if self.space.y(900) < t.cy < self.space.y(965) and re.match(r"[x×X*]", t.raw.strip()))
             for x in xs:
                 if x not in out:
-                    top = self.region((max(0, int(x - 58 * s)), int(908 * s), int(x + 62 * s), int(966 * s)),
+                    top = self.region((max(0, int(x - 58 * s)), self.space.y(908), int(x + 62 * s), self.space.y(966)),
                                       max(2.5, 2700 / self.h))
                     take(t for t in top if re.match(r"[x×X*]", t.raw.strip()))
         return out
@@ -343,7 +396,7 @@ class Screen:
         """Full collectors show a small pale bubble with a coin or drop in it.
         Returns {'gold': (x, y), 'elixir': ..., 'dark': ...}, at most one of each: one tap collects
         every collector of that kind."""
-        s = self.space.s
+        s = self.space.map
         hsv = cv2.cvtColor(self.img, cv2.COLOR_BGR2HSV)
         h, sat, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
         pale, ink = (sat < 105) & (v > 160) & (h >= 15) & (h <= 45), v < 95       # the bubble, its black outlines
@@ -359,7 +412,7 @@ class Screen:
                 if not (15 * s <= w <= 42 * s and 17 * s <= hh <= 44 * s) or area < 0.4 * w * hh:
                     continue
                 low = 1010 if self.space.x(520) < mx < self.space.x(1500) else 880     # buttons in both corners
-                if not (x_lo < mx < x_hi and 90 * s < my < low * s):
+                if not (x_lo < mx < x_hi and 90 * s < my < self.space.y(low)) or self.space.in_list(mx, my):
                     continue
                 m = max(3, int(7 * s))
                 x0, y0, x1, y1 = max(0, x - m), max(0, y - m), x + w + m, y + hh + m
@@ -379,11 +432,11 @@ class Screen:
         """Hull of the thin red no-deploy line drawn around a base, or None."""
         b, g, r = (self.img[..., i].astype(np.int16) for i in range(3))
         m = ((r > 95) & (r - g > 38) & (r - b > 42) & (g < 120)).astype(np.uint8)
-        s = self.space.s
-        m[:int(110 * s)] = 0
-        m[int(760 * s):, :int(480 * s)] = 0
-        m[int(900 * s):] = 0
-        m[int(640 * s):, self.space.x(1640):] = 0
+        s = self.space.map
+        m[:self.space.y(110)] = 0
+        m[self.space.y(760):, :self.space.x(480)] = 0
+        m[self.space.y(900):] = 0
+        m[self.space.y(640):, self.space.x(1640):] = 0
         n, lab, st, _ = cv2.connectedComponentsWithStats(m, 8)
         keep = np.zeros_like(m)
         for i in range(1, n):

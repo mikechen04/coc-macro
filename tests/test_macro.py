@@ -5,6 +5,7 @@ import subprocess
 import urllib.error
 import urllib.request
 
+import numpy as np
 import pytest
 
 from cocmacro import adb, battle, config, presets, walls
@@ -18,7 +19,7 @@ from cocmacro.walls import parse_question
 from fakegame import Clock, FakeGame
 
 REAL_FOLDERS = list(adb.LD_FOLDERS)
-SIZES = [(1600, 900), (1280, 720), (1920, 1080), (2160, 1080)]
+SIZES = [(1600, 900), (1280, 720), (1920, 1080), (2160, 1080), (1594, 900, 1.18)]     # the last one draws bigger buttons, like a real LDPlayer 14
 
 
 def make(tmp_path, game_args=None, stop=None, **settings):
@@ -27,6 +28,8 @@ def make(tmp_path, game_args=None, stop=None, **settings):
     cfg = config.merge(config.DEFAULTS, settings)
     bot = Bot(game, cfg, lambda w: presets.get({}, cfg["preset"][w]), Taught(str(tmp_path / "t")),
               logging.getLogger("test"), None, clock)
+    if game.state != "village":                          # it is measured in the village
+        bot.ui = game.sp.ui
     if stop:
         real = game.screenshot
 
@@ -217,14 +220,17 @@ def test_settings_reject_nonsense():
 @pytest.mark.parametrize("size", SIZES)
 def test_reads_screens_at_any_size(size):
     game = FakeGame(Clock(), size=size)
-    sc = Screen(game.draw())
+    ui = Screen(game.draw()).ui_size()
+    assert abs(ui - game.sp.ui) < 0.03
+    sc = Screen(game.draw(), ui=ui)
     assert classify(sc) == "village" and village(sc) == "home"
+    assert village(Screen(game.draw())) == "home", "also before the size is known"
     assert set(sc.bubbles()) == {"gold", "elixir"}
     game.place = "builder"
-    assert village(Screen(game.draw())) == "builder"
+    assert village(Screen(game.draw())) == "builder" == village(Screen(game.draw(), ui=ui))
     game.place, game.base_i = "home", 1
     game.start_base()
-    sc = Screen(game.draw())
+    sc = Screen(game.draw(), ui=ui)
     assert classify(sc) == "scouting"
     assert battle.read_loot(sc) == {"gold": 1_400_000, "elixir": 1_250_000, "dark": 12_000}
     xs = sc.cards()
@@ -320,7 +326,7 @@ def test_waits_for_dark_elixir(tmp_path, dark, attacks):
 @pytest.mark.parametrize("size", SIZES)
 def test_reads_storage_bars(size):
     for gold, want in ((8_000_000, 0.4), (19_000_000, 0.95), (20_000_000, 1.0)):
-        sc = Screen(FakeGame(Clock(), size=size, gold=gold, bars=True).draw())
+        sc = Screen(FakeGame(Clock(), size=size, gold=gold, bars=True).draw(), ui=(*size, 1)[2])
         assert abs(sc.storage_share(0) - want) < 0.03
     assert Screen(FakeGame(Clock(), size=size).draw()).storage_share(0) is None
 
@@ -355,6 +361,7 @@ def test_stops_after_bad_attacks(tmp_path):
 def test_loads_the_backup_army(tmp_path, size, saved):
     """Only the army screen: opens the list, picks the name, confirms."""
     game, bot = make(tmp_path, {"size": size})
+    bot.ui = game.sp.ui
     if saved:
         game.saved["Backup"] = [(14, "t")]
     game.go("army")
@@ -394,6 +401,7 @@ def test_bad_attacks_switch_then_stop(tmp_path):
 @pytest.mark.parametrize("size", SIZES)
 def test_says_when_the_army_is_not_full(tmp_path, size):
     game, bot = make(tmp_path, {"size": size})
+    bot.ui = game.sp.ui
     said = []
     bot.alert = said.append
     game.go("army")
@@ -504,6 +512,7 @@ def test_fuller_storage_pays_for_walls(tmp_path):
 def test_hero_abilities_when_low(tmp_path, monkeypatch, size):
     """Only the battle, with the text reading replaced, so it is quick."""
     game, bot = make(tmp_path, {"size": size}, loot={"leave_early": False})
+    bot.ui = game.sp.ui
     game.start_base()
     monkeypatch.setattr(battle, "classify", lambda sc: "battle" if game.state in ("scout", "battle") else game.state)
     monkeypatch.setattr(battle, "read_loot", lambda sc: dict(game.loot))
@@ -559,6 +568,7 @@ def test_builder_base_full_attack(tmp_path, size):
 def test_builder_army_swap(tmp_path, size, army, locked):
     """Baby Dragons in every camp, and the hero that was picked stays."""
     game, bot = make(tmp_path, {"size": size, "place": "builder"})
+    bot.ui = game.sp.ui
     game.bb_army, game.bb_locked, said = list(army), locked, []
     bot.alert = said.append
     game.go("builder_menu")
@@ -573,6 +583,7 @@ def test_builder_army_swap(tmp_path, size, army, locked):
 @pytest.mark.parametrize("menu", ["normal", "swapped", "ranked_only"])
 def test_never_starts_ranked(tmp_path, size, menu):
     game, bot = make(tmp_path, {"size": size})
+    bot.ui = game.sp.ui
     game.menu = menu
     if menu != "normal":                                 # any doubt means no battle at all
         with pytest.raises(Fatal, match="Ranked is never started"):
@@ -631,6 +642,7 @@ def test_builder_shapes(tmp_path, size):
     """4 camps make a square, 4 camps and a hero a pentagon, and so on up to 8."""
     for camps in ("tttt", "htttt", "httttt", "htttttt", "httttttt"):
         game, bot = make(tmp_path, {"size": size, "place": "builder"})
+        bot.ui = game.sp.ui
         game.camps = camps
         game.start_base()
         battle.drop_builder(bot, 1)
@@ -640,8 +652,8 @@ def test_builder_shapes(tmp_path, size):
         turn = sorted(math.atan2((y / s - battle.BB_MID_Y) / battle.BB_HALF[1], (x - size[0] / 2) / s / battle.BB_HALF[0]) for x, y in game.deployed)
         gaps = [math.degrees((b - a) % (2 * math.pi)) for a, b in zip(turn, turn[1:] + turn[:1])]
         print(size, n, [round(g) for g in gaps])
-        # Evenly spread, except that the troop bar hides the platform's bottom corner (about 90 degrees).
-        assert min(gaps) > 0.6 * 360 / n and max(gaps) < 115, (n, gaps)
+        # Evenly spread, except that the troop bar hides the platform's bottom corner (about 90 degrees, more with a bigger bar).
+        assert min(gaps) > (0.5 if len(size) > 2 else 0.6) * 360 / n and max(gaps) < (145 if len(size) > 2 else 115), (n, gaps)
         assert sorted(gaps)[-2] < 1.35 * 360 / n, (n, gaps)
 
 
@@ -903,3 +915,45 @@ def test_own_troop_pictures(tmp_path, monkeypatch):
     assert config.pictures([*presets.TROOPS, *presets.SPELLS]) == {
         "Dragon": "Avatar_Dragon.png", "P.E.K.K.A": "P.E.K.K.A.png", "Baby Dragon": "baby-dragon.JPG",
         "Rage Spell": "rage.png", "Freeze Spell": "Freeze_Spell_info.webp"}
+
+
+# ------------------------------------------------------------------ taking the home village for the Builder Base
+def dragged(game):
+    """Everything the macro does with its fingers, to check that it leaves the village alone."""
+    seen, swipe, tap = [], game.swipe, game.tap
+    game.swipe = lambda a, b, ms=500: (seen.append("drag"), swipe(a, b, ms))
+    game.tap = lambda x, y: (seen.append("counter") if game.sp.in_list(x, y) and game.state == "village" else None, tap(x, y))
+    return seen
+
+
+@pytest.mark.parametrize("hidden", ["gems", "everything"])
+def test_unclear_village_goes_by_the_picked_mode(tmp_path, monkeypatch, hidden):
+    """The gem count could not be read, so the home village was taken for the Builder Base: the macro dragged the
+    village around looking for a boat and tapped the elixir counter."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
+    seen, numbers = dragged(game), Screen.numbers
+    if hidden == "gems":
+        monkeypatch.setattr(Screen, "numbers", lambda self, box: numbers(self, box)[:3])
+    else:
+        monkeypatch.setattr(Screen, "list_rows", lambda self: ([], None))
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    assert game.attacks == 1 and not seen
+
+
+def test_wrong_village_without_a_taught_boat_is_not_dragged(tmp_path):
+    game, bot = make(tmp_path, {"place": "builder"})
+    game.go = lambda s: None                             # the boat is somewhere else
+    seen = dragged(game)
+    with pytest.raises(Fatal, match="Could not switch villages"):
+        bot.run()
+    assert not seen
+
+
+def test_number_behind_the_counter_is_ignored():
+    from cocmacro.vision import Text
+    sc = Screen(np.zeros((900, 1594, 3), np.uint8))
+    sc.region = lambda box, scale=1: [Text("65", 1265, 108, 18, 14, 1.0), Text("11", 1390, 100, 25, 20, 1.0),
+                                      Text("774 881", 1425, 100, 92, 20, 1.0)]
+    assert [v for _, v in sc.numbers((0, 0, 1, 1))] == [11774881]

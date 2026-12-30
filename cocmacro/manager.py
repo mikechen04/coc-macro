@@ -132,7 +132,7 @@ class Manager:
         self.totals = config.Store("stats.json", {})
         self.taught = Taught(os.path.join(config.data_dir(), "taught"))
         self.workers, self.lock = {}, threading.RLock()
-        self.shots = {}
+        self.shots, self.ui = {}, {}
         self.current = None                           # the tab that is open: hotkeys act on it
         self.hotkeys = Hotkeys(self.press)
         for emu in self.settings.data.get("last", []):
@@ -235,8 +235,11 @@ class Manager:
     def inspect(self, wid):
         """What the macro sees right now, for finding problems."""
         out = self.grab(wid)
-        sc = Screen(self.shots[wid])
+        sc = Screen(self.shots[wid], ui=self.ui.get(wid, 1.0))
         state = classify(sc)
+        if state == "village" and sc.ui_size():
+            self.ui[wid] = sc.ui_size()
+            sc = Screen(self.shots[wid], ui=self.ui[wid])
         out["state"] = state
         out["village"] = village(sc) if state == "village" else None
         out["texts"] = [{"t": t.raw, "x": t.x, "y": t.y, "w": t.w, "h": t.h} for t in sc.texts]
@@ -244,7 +247,7 @@ class Manager:
         if state in ("scouting", "prepare", "battle"):
             xs = sc.cards()
             counts = sc.card_counts(xs)
-            out["marks"] += [{"t": f"card x{counts.get(x, '-')}", "x": x, "y": int(1000 * sc.space.s)} for x in xs]
+            out["marks"] += [{"t": f"card x{counts.get(x, '-')}", "x": x, "y": sc.space.y(1000)} for x in xs]
         return out
 
     def teach(self, wid, name, box):
