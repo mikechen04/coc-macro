@@ -88,8 +88,9 @@ class Chaos(FakeGame):
         if self.clock.time() >= self.frozen:
             super().back()
 
-    def other_app(self):
-        return False
+    def stop_game(self):
+        self.frozen = 0
+        super().stop_game()
 
 
 def know_the_words(game):

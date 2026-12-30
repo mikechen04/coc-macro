@@ -391,7 +391,7 @@ def start_search(bot):
                 request_troops(bot, sc)
                 continue
             if army_taps > 4:
-                raise Fatal("The game would not start a battle. Check that your army is full, then press Start.")
+                raise Stuck("The game would not start a battle. Is your army full?")
             bot.mine = True
             bot.tap_text(sc.find("Attack!", box=sc.space.box(1350, 780, 570, 260)))
             bot.do("Searching for a base")
@@ -531,7 +531,7 @@ def search(bot, preset=None):
             continue
         if not next_btn or "gold" not in loot:
             state = classify(sc)
-            if state == "prepare" and loot and bot.clock.time() - blank > 12:
+            if state == "prepare" and loot and bot.clock.time() - blank > 18:
                 bot.save_shot("no-next")
                 raise Fatal("Stopped: this battle has no Next button, so it may not be a normal one. Nothing was dropped.")
             if state in ("unknown", "loading", "scouting", "prepare"):

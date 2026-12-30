@@ -59,6 +59,7 @@ class Bot:
         self.failures = 0
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
         self.switch_failed = False                       # a saved army could not be loaded at the first try
+        self.lost = 0                                    # connection problems since the last attack
         self.low = False                                 # a home village without dark elixir, so below Town Hall 7
         self.next_collect, self.collected = {}, lambda: None      # when to collect next, kept between runs
         self.notes = set()
@@ -371,7 +372,7 @@ class Bot:
         self.sleep(15)
 
     def recovered(self):
-        self.failures = 0
+        self.failures = self.lost = 0
 
     # ------------------------------------------------------------------ village chores
     def zoom_out(self, quick=False):
@@ -721,8 +722,8 @@ class Bot:
             except Stuck as e:                           # handled above, where a second problem is caught too
                 problem, arrived = e, False
             except DeviceError as e:
-                self.failures += 1
-                if self.failures > self.cfg["safety"]["max_failures"]:
+                self.lost += 1
+                if self.lost > 15:                       # five minutes without a connection
                     raise Fatal(str(e)) from e
                 self.log.warning("Emulator problem: %s Trying again in 20 s.", e)
                 problem = e
