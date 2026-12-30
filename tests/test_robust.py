@@ -207,6 +207,7 @@ def test_game_that_closes_in_a_battle(tmp_path, monkeypatch, where):
     from cocmacro import battle
     game, bot = make(tmp_path, {"place": where})
     bot.shot()
+    bot.mine = True
     monkeypatch.setattr(battle, "classify", lambda sc: "unknown")
     game.stop_game()
     start = bot.clock.time()
@@ -235,6 +236,23 @@ def test_wall_that_was_paid_behind_a_popup(tmp_path, monkeypatch):
     monkeypatch.setattr(walls, "one_batch", batch)
     walls.upgrade(bot, "home", {"gold": gold[0]})
     assert asked == [1_600_000, 100_000]
+
+
+@pytest.mark.parametrize("where", ["home", "builder"])
+@pytest.mark.parametrize("popup", ["talk", "device"])
+def test_popups_before_the_search(tmp_path, where, popup):
+    """A talking character was taken for the clouds of the search, and 5 minutes of waiting for the other device
+    used up the time for it. Both ended in a restart."""
+    from cocmacro import battle
+    game, bot = make(tmp_path, {"place": where, "popups": [popup]})
+    game.go("village")
+    bot.bb_ready = bot.zoomed = True
+    if where == "home":
+        assert battle.start_search(bot)
+    else:
+        battle.builder_attack(bot, bot.preset_of("builder"))
+        assert game.attacks == 1
+    assert not bot.failures                              # "Reload" can be unreadable, then it starts the game again
 
 
 def test_problems_hours_apart_are_not_in_a_row(tmp_path):
