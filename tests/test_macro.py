@@ -678,6 +678,18 @@ def test_builder_shapes(tmp_path, size):
         assert sorted(gaps)[-2] < 1.35 * 360 / n, (n, gaps)
 
 
+@pytest.mark.parametrize("floor", [(568, 690), (610, 795), (568, 640)])
+def test_builder_drops_whatever_is_on_the_bar(tmp_path, floor):
+    """Barbarians for two camps and three dragons, on platforms of any size. Every troop gets its own spot."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18), "place": "builder"})
+    bot.ui, game.camps, game.floor = 1.18, "ottt", floor
+    game.start_base()
+    assert battle.drop_builder(bot, 1) is None, "the odd card is no hero"
+    assert all(c[0] == 0 for c in game.cards) and len(game.deployed) == 5 and not game.abilities
+    spots = {game.order[i][0]: p for i, p in enumerate(game.deployed)}
+    assert min(math.dist(a, b) for i, a in spots.items() for j, b in spots.items() if i < j) > 250
+
+
 def test_never_switches_village_mid_session(tmp_path):
     game, bot = make(tmp_path, {}, lambda g, b: b.stats["attacks"] >= 2, walls={"home": False})
     seen = set()

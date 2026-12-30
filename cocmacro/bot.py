@@ -67,6 +67,7 @@ class Bot:
         self.army_short = False
         self.bar, self.loaded_for, self.reloaded = None, None, False     # the troop bar, checked against which army
         self.saved_as = set()                        # names that this run gave to a new saved army
+        self.new_slot = False                       # an army link just saved an army in an empty place
         self.listed, self.imported = False, False    # looked through the saved armies; opened the army's link
         self.question, self.questions = None, 0          # waits for an answer in the window
         self.accounts = None                         # which accounts are known, set by the manager

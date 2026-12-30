@@ -192,7 +192,7 @@ class FakeGame:
             self.cards = [[n or 1, k, n] for n, k in self.army]
             self.landed, self.ability_health = {}, []
         else:
-            self.stage, self.cards = 1, [[1, k, None if k == "h" else 0] for k in self.camps]
+            self.stage, self.cards = 1, [[2 if k == "o" else 1, k, None if k == "h" else 0] for k in self.camps]
 
     def finish(self):
         self.attacks += 1
@@ -788,6 +788,11 @@ class FakeGame:
                 if hp > 0:
                     self.d.rectangle((x - 46 * s, sp.y(1040), x - 46 * s + 92 * s * hp, sp.y(1050)),
                                      fill=(80, 210, 40) if hp > .5 else (240, 200, 40) if hp > .25 else (225, 40, 30))
+            if k == "o":                                 # one card for two camps
+                y, t = sp.y(938), f"{n}x"
+                self.d.text((x + 18 * s, y), t, font=ImageFont.load_default(max(9, round(30 * s))), fill=WHITE, anchor="mm",
+                            stroke_width=max(1, round(3 * s)), stroke_fill=(20, 20, 20))
+                self.words.append((t, int(x), int(y - 12 * s), int(x + 36 * s), int(y + 12 * s), 1.0))
             if shown and n > 0:
                 f = ImageFont.load_default(max(9, round(30 * s)))
                 self.d.text((x + 18 * s, sp.y(938)), f"x{n}", font=f, fill=WHITE, anchor="mm",

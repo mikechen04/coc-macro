@@ -14,7 +14,7 @@ from .vision import key, reader
 YES = ("Okay", "Confirm", "Continue", "Yes")
 USE = ("Save and Use", "Save & Use", "Use Army Recipe", "Use Recipe", "Use Army", "Use", "Apply", "Load Army", "Load", "Copy Army", "Copy")
 FITS = 0.7                                               # how much of the army must be right
-SAVE_SCREEN = "Save army as new recipe"
+SAVE_SCREEN = "Save army as new"                         # "... recipe", which can be read in two pieces
 
 
 def _letters(light, level):
@@ -228,6 +228,7 @@ def import_army(bot, preset):
             if not t:
                 bot.log.info("There is no empty place for another saved army in the game")
                 break
+            bot.new_slot = True
         else:
             single = [t for t in sc.texts if t.key in ("save", "saverecipe", "savearmyrecipe")]
             listed = sc.find("Cookbook")                 # there, each Use belongs to another saved army
@@ -279,7 +280,9 @@ def keep(bot, name, army):
         bot.tap_text(tab)
         bot.sleep(1.5)
         card = find(bot, name, army)
-        if card and key(card.name) == key(name):         # it is there already
+        if card:                                         # it is there already, so no second copy
+            if bot.new_slot and key(card.name) != key(name):
+                rename(bot, name, army)
             return bot.go_village()
         tab = bot.screen.find("My Army")
     if tab:
