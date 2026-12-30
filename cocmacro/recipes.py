@@ -13,7 +13,7 @@ from .vision import key, reader
 # What the game writes on its buttons after an army link is not known for sure, so every likely one is listed.
 YES = ("Okay", "Confirm", "Continue", "Yes")
 USE = ("Save and Use", "Save & Use", "Use Army Recipe", "Use Recipe", "Use Army", "Use", "Apply", "Load Army", "Load", "Copy Army", "Copy")
-FITS = 0.7                                               # how much of the army must be right
+FITS = 0.65                                              # how much of the army must be right
 SAVE_SCREEN = "Save army as new"                         # "... recipe", which can be read in two pieces
 
 
@@ -61,23 +61,30 @@ def numbers(sc, spots, s=None):
 
 def fit(seen, army):
     """How much of the plan is there, 0 to 1. None if the numbers could not be read. Big parts of the army count more, a
-    small difference is fine, and the siege machine does not count."""
-    plan = sorted(((n * (TROOPS[u][0] if kind_of(u) == "troop" else 1), n) for u, n in army.items() if kind_of(u) != "siege"), reverse=True)
-    if len(seen) > len(plan) and seen[-1] == 1:
-        seen = seen[:-1]
-    if not seen or not plan:
-        return None
-    left, hits = list(seen), []
-    for size, n in plan:
-        near = min((k for k in left if abs(k - n) <= n // 5), key=lambda k: abs(k - n), default=None)
-        if near is not None:
-            left.remove(near)
-            hits.append((size, 1 - abs(near - n) / n))
-    return 0.6 * sum(s * h for s, h in hits) / sum(s for s, _ in plan) + 0.4 * sum(h for _, h in hits) / max(len(plan), len(seen))
+    small difference is fine, and the siege machine does not count. seen = the numbers in their order, or
+    (troops, spells) if it is known which is which."""
+    if isinstance(seen, tuple):
+        return _fit(*seen, army) if any(seen) else None
+    return max(_fit(seen[:i], seen[i:], army) for i in range(len(seen) + 1)) if seen else None       # troops come first
+
+
+def _fit(troops, spells, army):
+    space = in_space = count = parts = extra = 0
+    for kind, left in (("troop", list(troops)), ("spell", list(spells))):
+        plan = sorted(((n * (TROOPS[u][0] if kind == "troop" else 1), n) for u, n in army.items() if kind_of(u) == kind), reverse=True)
+        for size, n in plan:
+            near = min((k for k in left if abs(k - n) <= n // 5), key=lambda k: abs(k - n), default=None)
+            space, parts = space + size, parts + 1
+            if near is not None:
+                left.remove(near)
+                good = 1 - abs(near - n) / n
+                in_space, count = in_space + size * good, count + good
+        extra += len([k for k in left if k > 1])         # a single 1 can be the siege machine
+    return 0.6 * in_space / max(1, space) + 0.4 * count / max(1, parts, count + extra)
 
 
 def loaded(sc):
-    """The numbers of the army on the My Army tab, without the siege machine and the Clan Castle."""
+    """(troops, spells): the numbers on the My Army tab, without the siege machine and the Clan Castle."""
     first, last = sc.find("My Army"), sc.find("Cookbook")       # the size of the buttons, exactly, from the tabs
     s = (last.cx - first.cx) / 943 if first and last else 0
     if not 0.9 < s / sc.space.s < 1.1:
@@ -85,7 +92,7 @@ def loaded(sc):
 
     def row(y, n):
         return numbers(sc, [(sc.w / 2 + (858 + 130.5 * i - 960) * s, sc.h / 2 + (y - 540) * s) for i in range(n)], s)
-    return row(332, 7) + row(560, 4)
+    return row(332, 7), row(560, 4)
 
 
 def heroes(sc):
@@ -168,8 +175,7 @@ def use_saved(bot, sc, name, army):
         return False
     bot.do(f"Loading your saved army {card.name}")
     if not bot.tap((card.use.cx, card.use.cy), closing=True):
-        return False
-      # the list lies over the place of the resources, so this is no + button
+        return False                                     # closing: the list lies over the resources, so this is no + button
     for _ in range(6):
         bot.sleep(1.0)
         sc = bot.shot()
