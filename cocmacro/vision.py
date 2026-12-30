@@ -558,8 +558,35 @@ TEACHABLE = {
 }
 
 
+KNOWN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "known")      # pictures that come with the macro
+
+
+def find_known(name, screen, threshold=0.70):
+    """Looks for a picture that comes with the macro, or None. Its see-through part (grass, water) does not count,
+    so it is also found on other scenery, and at any zoom. Wrong places score up to 0.61 on real screenshots."""
+    path = os.path.join(KNOWN, name + ".png")
+    if not os.path.isfile(path):
+        return None
+    tpl = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_UNCHANGED)
+    small = cv2.resize(screen.img, None, fx=540 / screen.h, fy=540 / screen.h, interpolation=cv2.INTER_AREA)
+    best = (0.0, None)
+    for zoom in np.geomspace(0.6, 1.5, 13):
+        t = cv2.resize(tpl, None, fx=zoom / 2, fy=zoom / 2, interpolation=cv2.INTER_AREA)
+        if t.shape[0] >= small.shape[0] or t.shape[1] >= small.shape[1]:
+            continue
+        mask = np.dstack([(t[..., 3] > 127).astype(np.float32)] * 3)
+        score = cv2.matchTemplate(small, t[..., :3], cv2.TM_CCOEFF_NORMED, mask=mask)
+        score[~np.isfinite(score) | (score > 1.01)] = 0  # an even area has no score
+        _, top, _, (x, y) = cv2.minMaxLoc(score)
+        if top > best[0]:
+            my, mx = np.nonzero(mask[..., 0])
+            best = (top, (round((x + mx.mean()) * screen.h / 540), round((y + my.mean()) * screen.h / 540)))
+    return best[1] if best[0] >= threshold else None
+
+
 class Taught:
-    """Small pictures cut out on the Teach page. They are resized to the current screen."""
+    """Small pictures cut out on the Teach page. They are resized to the current screen. They go before the ones
+    that come with the macro."""
 
     def __init__(self, folder):
         self.folder = folder
@@ -586,7 +613,7 @@ class Taught:
 
     def find(self, name, screen, threshold=0.72):
         if not os.path.isfile(self.path(name)):
-            return None
+            return find_known(name, screen)
         tpl = cv2.imdecode(np.fromfile(self.path(name), np.uint8), cv2.IMREAD_COLOR)
         best = (0.0, None)
         for zoom in (0.8, 0.9, 1.0, 1.1, 1.25):
@@ -597,4 +624,4 @@ class Taught:
             _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(screen.img, t, cv2.TM_CCOEFF_NORMED))
             if score > best[0]:
                 best = (score, (x + t.shape[1] // 2, y + t.shape[0] // 2))
-        return best[1] if best[0] >= threshold else None
+        return best[1] if best[0] >= threshold else find_known(name, screen)

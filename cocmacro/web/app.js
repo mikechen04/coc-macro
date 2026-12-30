@@ -513,13 +513,13 @@ function teach() {
     view.onpointerup = () => from = null;
   }
   const grab = path => act(async () => { toast("Reading the screen"); box = null; shot = await api(path, {id: cur}); draw(); });
-  return [head("Teach"), card("", el("p", {}, "Optional. Take a screenshot, drag a box around one of these, then save it."),
+  return [head("Teach"), card("", el("p", {}, "The macro knows these already. If it misses one, take a screenshot, drag a box around it, then save it."),
     el("div", {class: "row", style: "margin:14px 0"}, el("button", {class: "main", on: {click: grab("shot")}}, "Take screenshot"),
       el("button", {on: {click: grab("inspect")}}, "Show what the macro sees"),
       el("button", {on: {click: act(async () => { const r = await api("zoom", {id: cur}); toast(r.ok ? "Zoom gesture sent" : "This emulator blocks the zoom gesture. Zoom out by hand once."); })}}, "Test zoom out")),
     shot?.state ? el("p", {style: "margin-bottom:10px"}, "Screen: ", el("b", {class: "tag"}, shot.state.replace("_", " ") + (shot.village ? ` (${shot.village})` : ""))) : null,
     view), card("", Object.entries(state.teachable).map(([k, d]) => field(d, "",
-      el("div", {class: "row"}, state.taught.includes(k) ? el("span", {class: "tag"}, "Saved") : null, el("button", {"aria-label": "Save box as: " + d, on: {click: act(async () => { if (!box) throw new Error("Drag a box on the screenshot first"); await api("teach", {id: cur, name: k, box}); state = await api("state"); draw(); toast("Saved"); })}}, "Save box")))))];
+      el("div", {class: "row"}, state.taught.includes(k) ? el("span", {class: "tag"}, "Yours") : el("span", {class: "tag"}, "Built in"), el("button", {"aria-label": "Save box as: " + d, on: {click: act(async () => { if (!box) throw new Error("Drag a box on the screenshot first"); await api("teach", {id: cur, name: k, box}); state = await api("state"); draw(); toast("Saved"); })}}, "Save box")))))];
 }
 
 /* ---------- shell ---------- */

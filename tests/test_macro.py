@@ -6,10 +6,11 @@ import subprocess
 import urllib.error
 import urllib.request
 
+import cv2
 import numpy as np
 import pytest
 
-from cocmacro import account, adb, battle, config, presets, walls
+from cocmacro import account, adb, battle, config, presets, vision, walls
 from cocmacro.bot import Bot, Fatal, Stopped
 from cocmacro.manager import Accounts, Manager, Worker
 from cocmacro.screens import classify, costs, village
@@ -1415,3 +1416,24 @@ def test_looking_for_emulators_by_itself_removes_nothing(tmp_path, monkeypatch):
     assert m.workers["a"] is worker and not worker.emu["online"] and not worker.emu["running"] and saved == []
     m.scan()
     assert m.workers == {} and saved
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1594, 900), (1280, 720)])
+@pytest.mark.parametrize("name", sorted(vision.TEACHABLE))
+def test_built_in_pictures(tmp_path, size, name):
+    """Every picture that comes with the macro is found on other ground and at another zoom, and nowhere else."""
+    w, h = size
+    img = np.random.default_rng(3).integers(60, 160, (h // 20, w // 20, 3), np.uint8)
+    img = cv2.resize(img, (w, h), interpolation=cv2.INTER_CUBIC)
+    taught = Taught(str(tmp_path / "t"))
+    assert taught.find(name, Screen(img)) is None and taught.have() == []
+    pic = cv2.imread(f"{vision.KNOWN}/{name}.png", cv2.IMREAD_UNCHANGED)
+    pic = cv2.resize(pic, None, fx=0.87 * h / 1080, fy=0.87 * h / 1080, interpolation=cv2.INTER_AREA)
+    x, y, on = w // 3, h // 3, pic[..., 3] > 127
+    img[y:y + pic.shape[0], x:x + pic.shape[1]][on] = pic[..., :3][on]
+    spot = taught.find(name, Screen(img))
+    assert spot and abs(spot[0] - x - pic.shape[1] / 2) < 20 and abs(spot[1] - y - pic.shape[0] / 2) < 25
+    mine = np.random.default_rng(4).integers(0, 255, (60, 60, 3), np.uint8)      # taught by hand: goes first
+    img[20:80, 500:560] = mine
+    taught.save(name, img, (500, 20, 560, 80))
+    assert abs(taught.find(name, Screen(img))[0] - 530) < 5

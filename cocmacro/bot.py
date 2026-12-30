@@ -513,7 +513,7 @@ class Bot:
         self.go_village()
 
     def use_extra(self, name, button):
-        """Taps something taught on the Teach page, then its free button. Never a button with gems on it."""
+        """Taps something the macro knows by its picture, then its free button. Never a button with gems on it."""
         spot = self.taught.find(name, self.shot())
         if not spot:
             return
