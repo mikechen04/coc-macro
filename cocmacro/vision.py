@@ -526,6 +526,7 @@ class Known:
 
     def __init__(self):
         self.size, self.looks = None, {}
+        self.last = None                                 # what the screen before this one was
 
     def learn(self, name, sc, t):
         if self.size != (sc.w, sc.h):

@@ -654,3 +654,15 @@ def test_known_buttons_are_not_read_again():
 def test_button_size_is_exact(size, ui):
     """A few percent off, and the spots far from the middle of the screen are already missed."""
     assert abs(Screen(FakeGame(Clock(), size=(*size, ui)).draw()).ui_size() - ui) < 0.015
+
+
+def test_the_clock_tells_a_battle_without_its_red_button():
+    game, known = FakeGame(Clock(), place="builder"), Known()
+    game.button = lambda *a, **k: None                   # no Surrender, like the start of a Builder Base battle
+    game.stage = 1
+    game.state = "battle"
+    assert classify(Screen(game.draw(), known=known)) == "battle"
+    again = Screen(game.draw(), known=known)
+    assert classify(again) == "battle" and again._texts is None, "only the clock was read the second time"
+    dark = Screen(game.draw() // 3, known=known)
+    assert classify(dark) != "battle", "a window on top is still seen"

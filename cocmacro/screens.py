@@ -114,6 +114,14 @@ def panel_open(sc: Screen):
     return bool(x and x[0] > sc.space.x(1840) and x[1] < sc.h * 0.08)
 
 
+def timer(sc: Screen):
+    """'prepare' or 'battle' from the words over the clock, top middle. None if they are not there or a window is on top."""
+    t = sc.find("Battle starts in:", "Battle ends in:", box=sc.space.box(560, 0, 800, 120, "c"))
+    if not t or sc.dimmed(t):
+        return None
+    return "prepare" if sc.same(t, "Battle starts in:") else "battle"
+
+
 def recognize(sc: Screen):
     """The village or a battle, from buttons seen before. None = not one of them, or not sure."""
     if sc.known.sees("Battle", sc) and sc.known.sees("Build", sc):
@@ -122,6 +130,8 @@ def recognize(sc: Screen):
         if sc.find("Next", box=sc.space.box(1450, 700, 470, 230)):
             return "scouting"
         return "prepare" if sc.find("Battle starts in:", box=sc.space.box(560, 0, 800, 120, "c")) else "battle"
+    if sc.known.last in ("prepare", "battle"):           # the Builder Base has moments without that button
+        return timer(sc)
     return None
 
 
@@ -139,6 +149,7 @@ def classify(sc: Screen) -> str:
             t = end_button(sc)
             if t and not sc.dimmed(t):
                 sc.known.learn("End", sc, t)
+    sc.known.last = state
     return state
 
 
@@ -174,7 +185,7 @@ def read_screen(sc: Screen) -> str:
         return "scouting"
     if find("Battle starts in:", box=box(560, 0, 800, 120, "c")):
         return "prepare"                             # the Builder Base's first stage has no End Battle button
-    if end_button(sc):
+    if end_button(sc) or timer(sc) == "battle":
         return "battle"
     if find("Find Now!"):
         return "builder_menu"

@@ -765,6 +765,7 @@ class FakeGame:
             if self.place == "home" or self.stage == 2:
                 self.button("End Battle", 115, 848, 175, 50, RED, size=28)
         else:
+            self.text("Battle ends in:", 960, 32, 28)
             late = self.age() > 25
             self.button("End Battle" if late else "Surrender", 115, 848, 175, 50, RED, size=28)
         self.d.rectangle((0, sp.y(905), w, h), fill=(40, 40, 45))
