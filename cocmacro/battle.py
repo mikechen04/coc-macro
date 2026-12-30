@@ -245,79 +245,21 @@ def read_bar(bot, preset, again=False):
 
 
 def mismatch(cards, army):
-    """Why these cards are not this army, or "". Compares the numbers on the cards with the plan's."""
-    for kind, share in (("troop", 0.75), ("spell", 0.5)):
-        plan = {u: n for u, n in army.items() if kind_of(u) == kind}
-        seen = [c["count"] for c in cards if c["kind"] == kind]
-        left, right = list(seen), 0
-        size = {u: n * (TROOPS[u][0] if kind == "troop" else 1) for u, n in plan.items()}
-        for u in sorted(plan, key=lambda u: -size[u]):
-            hit = next((n for n in left if abs(n - plan[u]) <= plan[u] // 10), None)
-            if hit is not None:
-                left.remove(hit)
-                right += size[u]
-        if plan and (right < share * sum(size.values()) or len(left) > 3):      # the clan's troops add a card or so
-            return f"the {kind}s on the bar are {', '.join(map(str, seen)) or 'missing'}, " \
-                   f"but it needs {', '.join(f'{n} {u}' for u, n in plan.items())}"
-    siege = next((u for u in army if kind_of(u) == "siege"), None)
-    if siege and not any(c["kind"] == "siege" for c in cards):
-        return f"there is no siege machine on the bar, but it needs a {siege}"
-    return ""
-
-
-def check_siege(bot, sc, cards, army):
-    """Makes sure that the siege machine is the planned one. Its card has no words, so its picture is confirmed
-    once by you and compared from then on."""
-    want = next((u for u in army if kind_of(u) == "siege"), None)
-    card = next((c for c in cards if c["kind"] == "siege"), None)
-    if not want or not card:
-        return
-    x, away = card["x"], card["x"] + 54 * sc.space.s > sc.w
-    if away:
-        slide(bot, sc, True)
-        sc, x = bot.shot(), x - bot.bar["move"]
-    try:
-        siege_right(bot, sc, x, want)
-    finally:
-        if away:
-            slide(bot, sc, False)
-
-
-def siege_right(bot, sc, x, want):
-    from .bot import WrongArmy
-    picture = sc.siege_picture(x)
-    got = bot.taught.which_siege(picture, want)
-    if got == want:
-        return
-    button = sc.swap_button(x)                           # yours or the clan's: pick the right one, which is free
-    if button and swap_siege(bot, button, want, x):
-        bot.log.info("Switched the siege machine to %s", want)
-        bot.bar = None
-        return
-    if got:
-        raise WrongArmy(f"the siege machine is {'another one' if got == 'other' else 'a ' + got}, but it needs a {want}")
-    raise WrongArmy(f"it is not sure that the siege machine is a {want}", picture)
-
-
-def swap_siege(bot, button, want, x):
-    """Opens the choice on the siege card and picks the wanted one by its confirmed picture."""
-    known = [p for n, p in bot.taught.sieges() if n == want]
-    if not known:
-        return False
-    bot.tap(button)
-    bot.sleep(0.6)
-    sc = bot.shot()
-    x0, y0, x1, y1 = sc.space.box(0, 560, 1920, 335)
-    area, best = sc.img[y0:y1, x0:x1], (0.7, None)
-    for p in known:
-        for zoom in (0.7, 0.8, 0.9, 1.0, 1.15, 1.3):
-            t = cv2.resize(p[7:-7, 7:-7], None, fx=zoom * sc.space.s, fy=zoom * sc.space.s)
-            _, score, _, (px, py) = cv2.minMaxLoc(cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED))
-            if score > best[0]:
-                best = (score, (x0 + px + t.shape[1] // 2, y0 + py + t.shape[0] // 2))
-    bot.tap(best[1] or button)                           # not there: the same button closes the choice again
-    bot.sleep(0.6)
-    return bool(best[1]) and bot.taught.which_siege(bot.shot().siege_picture(x), want) == want
+    """Why these cards are clearly another army, or "". Only your own troops count. Spells, the siege machine and the Clan
+    Castle never stop an attack, and neither does a small difference."""
+    plan = {u: n for u, n in army.items() if kind_of(u) == "troop"}
+    seen = [c["count"] for c in cards if c["kind"] == "troop"]
+    left, right = list(seen), 0
+    size = {u: n * TROOPS[u][0] for u, n in plan.items()}
+    for u in sorted(plan, key=lambda u: -size[u]):
+        hit = min((n for n in left if abs(n - plan[u]) <= max(1, plan[u] // 5)), key=lambda n: abs(n - plan[u]), default=None)
+        if hit is not None:
+            left.remove(hit)
+            right += size[u]
+    if right >= 0.5 * sum(size.values()):
+        return ""
+    return f"the troops on the bar are {', '.join(map(str, seen)) or 'missing'}, but it needs " \
+           f"{', '.join(f'{n} {u}' for u, n in plan.items())}"
 
 
 def check_army(bot, preset):
@@ -336,7 +278,6 @@ def check_army(bot, preset):
         raise Stuck("The troop bar could not be read")
     if why:
         raise WrongArmy(why)
-    check_siege(bot, sc, cards, preset["army"])
     return cards
 
 
@@ -347,12 +288,6 @@ def fix_army(bot, preset, problem):
     bot.log.info("Not attacking with %s: %s", preset["name"], problem)
     bot.go_village()
     bot.bar = None
-    siege = next((u for u in preset["army"] if kind_of(u) == "siege"), "")
-    if problem.picture is not None:
-        yes = bot.confirm(f"Is this your {siege}? The macro checks it before every attack.", problem.picture)
-        bot.taught.add_siege(siege if yes else "other", problem.picture)
-        if yes:
-            return
     if not bot.reloaded:
         bot.reloaded, bot.want = True, "backup" if bot.on_backup else "main"
         return

@@ -33,12 +33,7 @@ class Stuck(Exception):
 
 
 class WrongArmy(Exception):
-    """The army on the troop bar is not the chosen one. Nothing was dropped yet. `picture` = a siege machine card
-    that nobody has confirmed so far."""
-
-    def __init__(self, why, picture=None):
-        super().__init__(why)
-        self.picture = picture
+    """The troops on the bar are clearly not the chosen army. Nothing was dropped yet."""
 
 
 class Fatal(Exception):
@@ -73,6 +68,7 @@ class Bot:
         self.question, self.questions = None, 0          # waits for an answer in the window
         self.accounts = None                         # which accounts are known, set by the manager
         self.zoom_works = False
+        self.sizes = {}                              # the button sizes measured in this window size
         self.bb_ready, self.bb_icons = False, None   # Builder Base: army checked, pictures of its cards
         self.alert = self.log.warning                # the manager also shows a Windows notification
 
@@ -150,11 +146,18 @@ class Bot:
 
     def measure(self, sc):
         """Learns how big this emulator draws the game's buttons. Returns the village screen to go on with."""
-        ui = sc.ui_size()
-        if ui is None or abs(ui - self.ui) < 0.03:
+        if self.sizes.get("window") != (sc.w, sc.h):
+            self.sizes = {"window": (sc.w, sc.h), "seen": []}
+        seen = self.sizes["seen"]
+        ui = sc.ui_size() if len(seen) < 5 else None     # the buttons keep their size, only the measuring is a bit off
+        if ui is None:
+            return sc
+        seen.append(ui)
+        ui = sorted(seen)[len(seen) // 2]
+        if abs(ui - self.ui) < 0.03:
             return sc
         self.ui = ui
-        self.log.info("The game's buttons are %.2f times the usual size here, so positions are adjusted", ui)
+        self.log.debug("Button size: %.2f", ui)
         return self.shot()
 
     def tap(self, pt, closing=False):

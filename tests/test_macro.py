@@ -1010,39 +1010,49 @@ WITCHES = [(14, "t"), (6, "t"), (3, "t"), (None, "s"), (None, "h"), (2, "p"), (4
 
 @pytest.mark.parametrize("size", [(1920, 1080), (1594, 900, 1.18)])
 def test_loads_its_own_army_before_the_first_attack(tmp_path, size, caplog):
-    """The game still has another army loaded. The chosen one is loaded first, and its siege machine asked once."""
+    """The game still has another army loaded. The chosen one is loaded first, and nothing is asked."""
     caplog.set_level(logging.INFO)
     game, bot = make(tmp_path, {"size": size}, stop=lambda g, b: g.attacks >= 3, walls={"home": False})
     game.army, game.loaded = WITCHES, "?"
     with pytest.raises(Stopped):
         bot.run()
-    assert game.loaded == "Main" and len(bot.asked) == 1 and "Battle Blimp" in bot.asked[0]
+    assert game.loaded == "Main" and bot.asked == []
     assert "Lined up in" in caplog.text
     safe(game)
 
 
-@pytest.mark.parametrize("army,siege,why", [
-    (WITCHES, "Battle Blimp", "spells on the bar are 2, 4"), (None, "Wall Wrecker", "siege machine"),
-    ([(13, "t"), (2, "t"), (1, "t"), (None, "h"), (1, "p"), (3, "p")], None, "no siege machine")])
-def test_never_attacks_with_the_wrong_army(tmp_path, army, siege, why):
+def test_never_attacks_with_the_wrong_army(tmp_path):
     game, bot = make(tmp_path, walls={"home": False})
-    game.army, game.saved = army or game.army, {}
-    game.siege = siege or game.siege
-    bot.confirm = lambda text, picture: False            # "Is this your Battle Blimp?" No
-    with pytest.raises(Fatal, match=why):
+    game.army, game.saved = [(40, "t"), (3, "t"), (None, "h"), (2, "p")], {}
+    with pytest.raises(Fatal, match="troops on the bar are 40, 3"):
         bot.run()
     assert game.deployed == game.spells == [] and "CopyArmy" in game.links[-1]
     safe(game)
 
 
-def test_picks_the_right_siege_machine_of_two(tmp_path):
-    """Yours and the clan's are on one card. The green arrows change it, for free."""
+@pytest.mark.parametrize("army", [
+    [(13, "t"), (2, "t"), (1, "t"), (None, "s"), (None, "h"), (1, "p"), (3, "p")],      # another siege machine
+    [(13, "t"), (2, "t"), (1, "t"), (None, "h"), (1, "p"), (3, "p")],                   # none at all
+    [(12, "t"), (1, "t"), (1, "t"), (None, "s"), (None, "h"), (5, "p")]])               # a bit off, other spells
+def test_small_differences_do_not_stop_the_attack(tmp_path, army):
+    game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    game.army, game.siege, game.saved = army, "Wall Wrecker", {}
+    with pytest.raises(Stopped):
+        bot.run()
+    assert bot.asked == []
+    safe(game)
+
+
+def test_button_size_settles(tmp_path, monkeypatch):
+    """1.17 before zooming out and 1.21 after it is the same size."""
     game, bot = make(tmp_path)
-    game.start_base()
-    know_siege(game, bot, "Battle Blimp")
-    game.siege, game.other_siege = "Log Launcher", "Battle Blimp"
-    battle.check_army(bot, bot.preset_of("home"))
-    assert game.siege == "Battle Blimp" and game.deployed == [] and bot.asked == []
+    bot.ui, left = 1.0, iter([1.17, 1.21, 1.18, 1.21, 1.17, 1.4, 1.4])
+    monkeypatch.setattr(Screen, "ui_size", lambda self: next(left))
+    seen = []
+    for _ in range(9):
+        bot.measure(bot.shot())
+        seen.append(bot.ui)
+    assert set(seen) == {1.17}
 
 
 def test_tanks_go_first_whatever_the_bar_order_is(tmp_path):
