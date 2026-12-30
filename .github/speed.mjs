@@ -2,10 +2,10 @@ import {spawn, execSync} from "node:child_process"; import fs from "node:fs";
 const dir = process.argv[2], data = process.cwd() + "/data-" + dir, port = dir === "old" ? 9331 : 9332, wait = ms => new Promise(r => setTimeout(r, ms));
 fs.mkdirSync(data, {recursive: true});
 fs.writeFileSync(data + "/settings.json", JSON.stringify({app: {adb: "", ld_dir: ""}, profiles: {}, last: [{id: "a", name: "Main", kind: "LDPlayer", serial: "emulator-5554"}]}));
-const app = spawn("python", ["run.py"], {cwd: dir, env: {...process.env, COCMACRO_DATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port}, stdio: "inherit"});
+const app = spawn("python", ["-c", `import webview,runpy,sys; print("pywebview port setting:", "REMOTE_DEBUGGING_PORT" in webview.settings, flush=True); webview.settings["REMOTE_DEBUGGING_PORT"]=${port}; sys.path.insert(0,"."); runpy.run_path("run.py", run_name="__main__")`], {cwd: dir, env: {...process.env, COCMACRO_DATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port}, stdio: "inherit"});
 let page;
 for (let i = 0; i < 40 && !page; i++) { await wait(1000); try { page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === "page" && t.url.includes("127.0.0.1")); } catch {} }
-if (!page) { console.log(dir, "no window found"); execSync(`taskkill /F /T /PID ${app.pid}`); process.exit(1); }
+if (!page) { console.log(dir, "no window found"); try { execSync(`taskkill /F /T /PID ${app.pid}`); } catch {} process.exit(1); }
 const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
 let n = 0; const open = {}; ws.onmessage = m => { m = JSON.parse(m.data); if (m.id) open[m.id](m.result); };
 const send = (method, params = {}) => new Promise(r => { open[++n] = r; ws.send(JSON.stringify({id: n, method, params})); });
