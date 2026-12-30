@@ -238,7 +238,7 @@ class Bot:
             self.tap_text(t)
         else:
             self.back()
-        self.sleep(0.9)
+        self.sleep(0.6)
 
     def back(self):
         self.backed = self.clock.time()
@@ -310,7 +310,7 @@ class Bot:
         elif state in ("scouting", "prepare", "battle"):
             battle.leave(self, sc)
         elif state == "loading":
-            self.sleep(2)
+            self.sleep(1)
         elif state == "dialog":
             self.press_safe(sc)
         else:
@@ -394,7 +394,14 @@ class Bot:
         self.dev.stop_game()
         self.sleep(2)
         self.dev.start_game()
-        self.sleep(15)
+        self.started()
+
+    def started(self):
+        """Waits until the game shows something that can be read, 20 seconds at most."""
+        end = self.clock.time() + 20
+        self.sleep(4)
+        while self.clock.time() < end and classify(self.shot()) == "unknown":
+            self.sleep(1)
 
     def recovered(self):
         self.failures = self.lost = 0
@@ -404,7 +411,7 @@ class Bot:
         """All the way out: pinches until the picture stops changing. quick = two pinches without looking, once
         it is proven that the game reacts to them. Each pinch covers the whole zoom range."""
         def small():
-            self.sleep(0.4)
+            self.sleep(0.3)
             return cv2.resize(self.shot().img, (96, 54), interpolation=cv2.INTER_AREA).astype(np.int16)
 
         def moved(a, b):
@@ -722,7 +729,7 @@ class Bot:
                     if not self.dev.game_in_front():
                         self.do("Opening the game")
                         self.dev.start_game()
-                        self.sleep(15)
+                        self.started()
                     opened = True
                 if not arrived:
                     if not self.travel(where):

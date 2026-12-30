@@ -102,13 +102,23 @@ def read_profile(bot, where):
     return tag, level
 
 
+def counters(sc):
+    """[(240, 280), ...]: the "240/280" kind of numbers on the army screen, your own troops and spells first. They
+    are small, so that part is read up close."""
+    found = [re.search(r"(\d{1,3})\s*/\s*(\d{1,3})(?!\d)", t.raw)
+             for t in sc.region(sc.space.box(830, 260, 900, 300, "cc"), max(1.0, 1080 / sc.h)) + sc.texts]
+    return list(dict.fromkeys((int(m.group(1)), int(m.group(2))) for m in found if m))
+
+
 def camps(sc, level=None):
     """{'troops': 280, 'spells': 11}: the most that fits, from the army screen."""
-    tops = [int(m.group(1)) for t in sc.texts if (m := re.search(r"\d{1,3}\s*/\s*(\d{1,3})(?!\d)", t.raw))]
+    tops = [top for _, top in counters(sc)]
     out = {}
     if tops and max(TROOP_SPACE.get(level, 0) / 2, 20) <= max(tops) <= 400:      # not the Clan Castle, which holds less
         out["troops"] = max(tops)
-    out.update({"spells": n for n in tops if n in (2, 4, 6, 7, 8, 9, 10, 11)})
+    spells = next((n for n in tops if n in (2, 4, 6, 7, 8, 9, 10, 11)), None)      # the first: heroes say 0/4 too
+    if spells:
+        out["spells"] = spells
     return out
 
 
