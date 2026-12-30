@@ -3,6 +3,7 @@
 import base64
 import collections
 import logging
+import logging.handlers
 import os
 import subprocess
 import sys
@@ -46,8 +47,11 @@ class Worker:
         self.lines = collections.deque(maxlen=400)
         self.log = logging.getLogger(f"coc.{emu['id']}")
         self.log.setLevel(logging.DEBUG)
+        for old in self.log.handlers:                 # Windows cannot rename a file that is still open
+            old.close()
         self.log.handlers = [ListHandler(self.lines)]
-        fh = logging.FileHandler(os.path.join(config.data_dir(), f"log-{emu['id']}.txt"), encoding="utf-8")
+        fh = logging.handlers.RotatingFileHandler(os.path.join(config.data_dir(), f"log-{emu['id']}.txt"),
+                                                  maxBytes=2_000_000, backupCount=1, encoding="utf-8")
         fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         self.log.addHandler(fh)
         self.log.propagate = False
@@ -57,6 +61,12 @@ class Worker:
     def device(self):
         s = self.m.settings.data["app"]
         return self.m.make_device(self.emu["serial"], s.get("adb", ""), s.get("ld_dir", ""), self.emu.get("ld_index"))
+
+    def connected(self):
+        """For the buttons in the window: says that LDPlayer is closed instead of what ADB says about it."""
+        dev = self.device()
+        dev.connect()
+        return dev
 
     def start(self):
         if self.thread and self.thread.is_alive():
@@ -226,7 +236,7 @@ class Manager:
 
     # --- looking at the screen
     def grab(self, wid):
-        img = self.worker(wid).device().screenshot()
+        img = self.worker(wid).connected().screenshot()
         self.shots[wid] = img
         ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 82])
         return {"image": "data:image/jpeg;base64," + base64.b64encode(jpg).decode(), "w": img.shape[1],

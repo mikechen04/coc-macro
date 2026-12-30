@@ -966,3 +966,18 @@ def test_number_behind_the_counter_is_ignored():
     sc.region = lambda box, scale=1: [Text("65", 1265, 108, 18, 14, 1.0), Text("11", 1390, 100, 25, 20, 1.0),
                                       Text("774 881", 1425, 100, 92, 20, 1.0)]
     assert [v for _, v in sc.numbers((0, 0, 1, 1))] == [11774881]
+
+
+def test_a_closed_ldplayer_is_called_closed(tmp_path, monkeypatch):
+    (tmp_path / "ldconsole.exe").write_bytes(b"")
+    (tmp_path / "adb.exe").write_bytes(b"")
+    copies = [{"index": 0, "name": "A", "running": False, "w": 1600, "h": 900, "dpi": 240}]
+    monkeypatch.setattr(adb, "ld_list", lambda folder: copies)
+    monkeypatch.setattr(adb, "adb_devices", lambda *a, **k: [])
+    monkeypatch.setattr(adb, "_run", lambda *a, **k: None)
+    dev = adb.Device("emulator-5554", str(tmp_path / "adb.exe"), str(tmp_path), 0)
+    with pytest.raises(adb.DeviceError, match="LDPlayer is closed"):
+        dev.connect()
+    copies[0]["running"] = True
+    with pytest.raises(adb.DeviceError, match="does not answer"):
+        dev.connect()

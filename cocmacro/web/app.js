@@ -150,14 +150,16 @@ function live() {
     ...(!total && s.heroes != null ? [row("Heroes last attack", s.heroes)] : []));
   logs(w);
 }
+const line = l => el("li", {class: l.level},
+  el("time", {}, new Date(l.t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})), l.text);
 function logs(w) {
-  const key = cur + w.log.length + (w.log.at(-1)?.t || "");
-  if (key !== lastLog || !$("#log").children.length) {
-    lastLog = key;
-    $("#log").replaceChildren(...w.log.slice().reverse().map(l => el("li", {class: l.level},
-      el("time", {}, new Date(l.t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})), l.text)));
-    if (!w.log.length) $("#log").append(el("li", {class: "none dim"}, "Nothing yet."));
-  }
+  const list = $("#log"), key = l => cur + l.t + l.text, last = w.log.at(-1), now = last ? key(last) : cur;
+  if (now === lastLog && list.children.length) return;
+  const seen = list.children.length ? w.log.findLastIndex(l => key(l) === lastLog) : -1;
+  lastLog = now;
+  if (seen < 0) return list.replaceChildren(...(last ? w.log.map(line).reverse() : [el("li", {class: "none dim"}, "Nothing yet.")]));
+  list.prepend(...w.log.slice(seen + 1).map(line).reverse());      // only the new lines, so reading older ones is not interrupted
+  while (list.children.length > w.log.length) list.lastChild.remove();
 }
 
 /* ---------- attacks ---------- */
@@ -493,7 +495,9 @@ const PAGES = {dash, attacks, settings, profiles, emus, teach};
 function draw() {
   for (const b of document.querySelectorAll("nav button")) b.toggleAttribute("aria-current", b.dataset.page === page);
   const need = page !== "emus" && (!me() || !prof);
+  const same = e => e.tagName + (e.id || e.getAttribute("aria-label") || e.textContent), at = $("#page").contains(document.activeElement) && same(document.activeElement);
   $("#page").replaceChildren(...(need ? [card("Connect your emulator first", el("button", {class: "main gap", on: {click: () => go("emus")}}, "Go to Emulators"))] : PAGES[page]()));
+  if (at) [...$("#page").querySelectorAll("button,input,select,summary")].find(e => same(e) === at)?.focus({preventScroll: true});   // for the keyboard
   live();
 }
 function go(p) { page = p; editing = naming = null; draw(); $("main").scrollTop = 0; }
