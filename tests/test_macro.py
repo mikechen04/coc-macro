@@ -640,7 +640,9 @@ def test_builder_shapes(tmp_path, size):
         turn = sorted(math.atan2((y / s - battle.BB_MID_Y) / battle.BB_HALF[1], (x - size[0] / 2) / s / battle.BB_HALF[0]) for x, y in game.deployed)
         gaps = [math.degrees((b - a) % (2 * math.pi)) for a, b in zip(turn, turn[1:] + turn[:1])]
         print(size, n, [round(g) for g in gaps])
-        assert all(abs(g - 360 / n) < 0.3 * 360 / n for g in gaps), (n, gaps)
+        # Evenly spread, except that the troop bar hides the platform's bottom corner (about 90 degrees).
+        assert min(gaps) > 0.6 * 360 / n and max(gaps) < 115, (n, gaps)
+        assert sorted(gaps)[-2] < 1.35 * 360 / n, (n, gaps)
 
 
 def test_never_switches_village_mid_session(tmp_path):

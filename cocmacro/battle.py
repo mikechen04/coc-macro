@@ -118,7 +118,8 @@ def ring(sc):
     dist = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(loop, axis=0), axis=1))])
     pts = [(int(np.interp(d, dist, loop[:, 0])), int(np.interp(d, dist, loop[:, 1])))
            for d in np.linspace(0, dist[-1], STEPS, endpoint=False)]
-    return [p if 12 < p[0] < sp.w - 12 and 12 < p[1] < sp.h and not covered(*p, sp.s, sp.w) else None for p in pts]
+    return [p if 12 < p[0] < sp.w - 12 and 65 * sp.s < p[1] < 868 * sp.s and not covered(*p, sp.s, sp.w) else None
+            for p in pts]
 
 
 def shape(points, n):
@@ -132,7 +133,11 @@ def shape(points, n):
     def off(a, b):
         return min((a - b) % size, (b - a) % size)
     best = None
-    for turn in np.arange(0, size / n, 0.5):
+    hole, after = max(((b - a) % size or size, b) for a, b in zip(free, free[1:] + free[:1]))
+    if n > 1 and hole > size / n:                        # the troop bar hides a corner: spread over what is left
+        ends = np.linspace(0, size - hole, n)
+        best = (0, [min(free, key=lambda i: off(i, (after + w) % size)) for w in ends])
+    for turn in np.arange(0, size / n, 0.5) if best is None else ():
         want = [(turn + k * size / n) % size for k in range(n)]
         got = [min(free, key=lambda i: off(i, w)) for w in want]
         cost = max(off(g, w) for g, w in zip(got, want))
