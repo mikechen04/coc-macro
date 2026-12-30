@@ -288,9 +288,8 @@ class Device:
             _run([self.adb, "start-server"], timeout=20)
         time.sleep(1)
         if not ready():
-            raise DeviceError("LDPlayer is open but ADB says it is offline. Inside LDPlayer, open Android's Settings > "
-                              "System > Developer options and turn on USB debugging. No Developer options? Tap About > "
-                              "Build number 7 times first. LDPlayer 14 can forget this when it restarts.")
+            raise DeviceError("LDPlayer is open but does not accept commands. Turn on USB debugging in LDPlayer's Settings > "
+                              "System > Developer options, then press Start.")
 
     def _usb_debugging(self):
         """Turns on USB debugging inside Android with LDPlayer's own ld.exe, which works without ADB."""

@@ -122,16 +122,20 @@ function live() {
   $("#pause").disabled = !w || w.state !== "running";
   $("#stop").disabled = !w || !["running", "paused"].includes(w.state);
   $("#error").hidden = !w || !w.error;
-  put($("#error"), w ? w.error : "");
-  const sig = JSON.stringify(state.workers.map(x => [x.id, x.name, x.state, x.id === cur]));
+  if (w && $("#error").dataset.text !== w.error) {
+    $("#error").dataset.text = w.error;
+    $("#error").replaceChildren(w.error, /on ADB|USB debugging/.test(w.error) && w.kind === "LDPlayer"
+      ? el("button", {class: "link", on: {click: () => { unfolded.add("usb"); go("emus"); $("#usb")?.scrollIntoView({block: "center"}); }}}, "Show me how") : "");
+  }
+  const sig = JSON.stringify(state.workers.map(x => [x.id, x.name, x.state, x.online, x.running, x.id === cur]));
   if ($("#picker").dataset.sig !== sig) {
     $("#picker").dataset.sig = sig;
     $("#picker").replaceChildren(...state.workers.map(x => el("button", {role: "tab", "aria-selected": String(x.id === cur),
       on: {click: () => pickWorker(x.id)}}, el("span", {class: "dot " + x.state}), x.name)));
-    if (page === "profiles" && !naming && $("#page").children.length) draw();      // its buttons depend on what is running
+    if ((page === "profiles" && !naming || page === "emus") && $("#page").children.length && !$("#page").contains(document.activeElement)) draw();
   }
   put($("#now"), !w ? "No emulator yet" : w.state === "paused" ? "Paused" : w.state === "stopping" ? "Stopping" : w.action || (w.state === "running" ? "Working" : w.online ? "Ready to start"
-    : w.kind === "LDPlayer" ? "LDPlayer is closed. Start opens it." : "Not connected. Open the emulator first."));
+    : w.kind === "LDPlayer" ? (w.running ? "LDPlayer is open. Press Start." : "LDPlayer is closed. Start opens it.") : "Not connected. Open the emulator first."));
   if ($("#now").title !== $("#now").textContent) $("#now").title = $("#now").textContent;
   $("#picker").hidden = state.workers.length < 2;
   if (page !== "dash" || !w || !$("#loot")) return;
@@ -152,7 +156,7 @@ function logs(w) {
     lastLog = key;
     $("#log").replaceChildren(...w.log.slice().reverse().map(l => el("li", {class: l.level},
       el("time", {}, new Date(l.t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})), l.text)));
-    if (!w.log.length) $("#log").append(el("li", {class: "dim"}, "", "Nothing yet."));
+    if (!w.log.length) $("#log").append(el("li", {class: "none dim"}, "Nothing yet."));
   }
 }
 
@@ -404,13 +408,27 @@ function profiles() {
 }
 
 /* ---------- emulators ---------- */
+async function rescan(probe) {
+  state = await api("scan", {probe});
+  if (!me()) await pickWorker(state.workers[0]?.id);
+  draw();
+}
+const USB = ["In LDPlayer, open the Settings app. It can be inside System Apps.", "Open About phone or About tablet, and click Build number 7 times.",
+  "Go back, then open System, then Developer options.", "Turn on USB debugging and press OK.", "Press Start here. If LDPlayer asks to allow USB debugging, tick Always allow."];
 function emus() {
-  const refresh = probe => act(async () => { toast("Looking for emulators"); state = await api("scan", {probe}); if (!me()) await pickWorker(state.workers[0]?.id); draw(); });
+  const refresh = probe => act(async () => {
+    toast("Looking for emulators");
+    await rescan(probe);
+    toast(state.workers.length ? `Found ${state.workers.length}` : "None found");
+  });
   const kids = [head("Emulators", el("div", {class: "row"}, el("button", {class: "main", on: {click: refresh(false)}}, "Refresh"),
       el("button", {on: {click: refresh(true)}}, "Look for other brands"))),
     card("", state.workers.length ? state.workers.map(w => field(w.name, `${w.kind}, ${w.serial}${w.size ? `, ${w.size[0]} x ${w.size[1]}` : ""}`,
-      el("span", {class: w.online ? "tag" : "dim"}, w.online ? "Connected" : "Not connected")))
-      : el("p", {}, "None found. Open your emulator, turn on ADB debugging in its settings, then press Refresh."))];
+      el("span", {class: w.online || w.state !== "stopped" ? "tag" : "dim"}, w.state !== "stopped" ? "In use" : w.online ? "Connected" : w.kind === "LDPlayer" && !w.running ? "Closed" : "Not connected")))
+      : app?.found_ld ? el("p", {}, "LDPlayer is installed but has no copies yet. Open it once, and it shows up here.")
+      : [el("p", {}, "Install LDPlayer and open it once. It shows up here by itself."),
+        el("p", {class: "dim gap"}, "Already installed? Paste its folder below. Another emulator? Open it, turn on ADB in its settings, then look for other brands.")])];
+  if (!state.workers.length && !app?.found_ld) unfolded.add("ld");
   if (me()) {
     const w = me(), [a, b, c] = w.size || [1600, 900, 240];
     const inp = (id, v, l) => el("input", {type: "number", id, value: v, "aria-label": l, style: "width:100px"});
@@ -420,13 +438,21 @@ function emus() {
   const found = el("span", {class: "dim"}), where = el("p", {class: "dim", style: "overflow-wrap:anywhere;margin-bottom:10px"});
   const ld = el("input", {type: "text", id: "ld", placeholder: "C:\\LDPlayer\\LDPlayer14", "aria-label": "LDPlayer folder"});
   const paths = fold("ld", "LDPlayer folder", "", where, el("div", {class: "row", style: "flex-wrap:nowrap"}, ld,
-    el("button", {on: {click: act(async () => { await api("app", {set: {ld_dir: ld.value}}); draw(); toast("Saved"); })}}, "Save")));
+    el("button", {on: {click: act(async () => { 
+      app = await api("app", {set: {ld_dir: ld.value}});
+      await rescan();
+      toast(!ld.value.trim() || app.found_ld ? "Saved" : "ldconsole.exe is not in that folder");
+    })}}, "Save")));
   paths.firstChild.append(found);
   api("app").then(a => {
     ld.value = a.ld_dir;
     found.textContent = a.found_adb ? "Found" : "Not found";
     where.textContent = a.found_adb || "Paste the folder that has ldconsole.exe in it.";
   }).catch(e => toast(e.message));
+  const usb = fold("usb", "LDPlayer won't connect", "", el("ol", {}, USB.map(t => el("li", {}, t))),
+    el("p", {class: "dim gap"}, "LDPlayer 14 can forget this when it restarts."));
+  usb.id = "usb";
+  if (state.workers.some(w => w.kind === "LDPlayer")) kids.push(usb);
   kids.push(paths, fold("accounts", "Add another account", "", el("p", {}, "Add a copy in LDMultiPlayer, install the game there and sign in. Then press Refresh.")));
   return kids;
 }
@@ -467,8 +493,7 @@ const PAGES = {dash, attacks, settings, profiles, emus, teach};
 function draw() {
   for (const b of document.querySelectorAll("nav button")) b.toggleAttribute("aria-current", b.dataset.page === page);
   const need = page !== "emus" && (!me() || !prof);
-  $("#page").replaceChildren(...(need ? [card("No emulator yet", el("p", {style: "margin-bottom:14px"}, "Find yours on the Emulators page, then press Start."),
-    el("button", {class: "main", on: {click: () => go("emus")}}, "Go to Emulators"))] : PAGES[page]()));
+  $("#page").replaceChildren(...(need ? [card("Connect your emulator first", el("button", {class: "main gap", on: {click: () => go("emus")}}, "Go to Emulators"))] : PAGES[page]()));
   live();
 }
 function go(p) { page = p; editing = naming = null; draw(); $("main").scrollTop = 0; }
@@ -493,8 +518,11 @@ $("#theme").onclick = act(async () => {
 });
 paint();
 for (const k of ["start", "pause", "stop"]) $("#" + k).onclick = act(async () => { await api(k, {id: cur}); await poll(); });
+let polls = 0, lost = 0;
 async function poll() {
   state = await api("state");
+  const w = me(), waiting = !w || w.kind === "LDPlayer" && w.state === "stopped" && !w.online;
+  if (waiting && ++polls % 7 === 0 && !document.hidden) state = await api("scan", {probe: false});      // LDPlayer was just installed or opened
   if (!me() && state.workers.length) await pickWorker(state.workers[0].id);
   else if (me() && me().profile !== using) await pickWorker(cur);                 // the macro recognized another account
   else live();
@@ -504,5 +532,11 @@ async function poll() {
   app = await api("app");
   await act(poll)();
   draw();
-  setInterval(() => poll().catch(() => { $("#error").hidden = false; $("#error").textContent = "The macro was closed. Start it again."; }), 1200);
+  const again = () => setTimeout(async () => {
+    try { await poll(); lost = 0; } catch (e) {
+      if (++lost > 1) { $("#error").hidden = false; $("#error").dataset.text = ""; $("#error").textContent = "Sakura Macro was closed. Open it again."; }
+    }
+    again();
+  }, 1200);
+  again();
 })();
