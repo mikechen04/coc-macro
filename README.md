@@ -31,8 +31,8 @@ memory or network traffic.
    **Updating:** unzip the new version next to the old folder. If there is exactly one old folder there, it copies
    your settings by itself. Otherwise, copy the old `data` folder next to the new `ClashMacro.exe`.
    To run from source instead, install Python 3.10 or newer and double-click `start.bat`.
-4. **Attacks page:** pick your Town Hall, set the sliders to your camp, spell and Clan Castle space, untick what you have not unlocked, choose an army, press
-   **Send army to game**, and save it in the game with the name `Main`.
+4. **Attacks page:** pick your Town Hall, untick what you have not unlocked, set your camps under **Army space** and press
+   **Use** on an army. Open its **Details**, press **Send army to game**, and save it in the game with the name `Main`.
    Do the same for the backup army with the name `Backup`. The macro loads it when the main one does badly.
    To see pictures of the troops, press **Open pictures folder** and save them there with the troop's name, like
    `dragon.png` or `rage.png`. The macro comes without pictures, because the game's art belongs to Supercell.
@@ -53,7 +53,7 @@ You can use other windows while it runs. Do not minimize LDPlayer if it pauses w
 | F8 | Pause or resume |
 | F7 | Stop right away, also in the middle of an attack |
 
-Change the keys under Settings. Closing the window hides it next to the clock. Right-click that icon
+Change the keys under Settings > Hotkeys. Closing the window hides it next to the clock. Right-click that icon
 to quit.
 
 ## Two accounts at once
