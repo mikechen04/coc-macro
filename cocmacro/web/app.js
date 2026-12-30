@@ -343,7 +343,7 @@ function editCard(p) {
 }
 
 /* ---------- settings ---------- */
-const TABS = {loot: "Loot", attack: "Attacks", walls: "Walls", stop: "Stopping", app: "Hotkeys"};
+const TABS = {loot: "Loot", attack: "Attacks", walls: "Walls", stop: "Session", app: "Hotkeys"};
 function settings() {
   const v = prof.mode, home = v === "home", names = Object.keys(TABS).filter(k => home || k !== "loot");
   if (!names.includes(tab)) tab = "attack";
