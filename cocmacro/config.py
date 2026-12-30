@@ -11,7 +11,7 @@ DEFAULTS = {
     "mode": "home",                                  # "home" or "builder": one village per session
     "preset": {"home": "th12-main", "builder": "bh9-babies"},
     "attack": {"home": True, "builder": True},
-    "collect_every": 20,                             # minutes
+    "collect_hours": 6,                              # collects 6 to 8 hours after the last time, also between runs
     "loot": {
         "gold": [1_000_000, 0], "elixir": [1_000_000, 0], "dark": [10_000, 0],     # [min, max], max 0 = no limit
         "match": "all",                              # all / few (two of them) / one
@@ -37,7 +37,7 @@ DEFAULTS = {
 }
 LIMITS = {
     "troops": (-1, 400), "spells": (-1, 20), "cc_troops": (-1, 100), "cc_spells": (-1, 10), "cc_sieges": (-1, 5),
-    "stop_after": (30, 480), "collect_every": (1, 600), "relax_after": (0, 500), "end_percent": (1, 50), "stall_seconds": (0, 180),
+    "stop_after": (30, 480), "collect_hours": (1, 24), "relax_after": (0, 500), "end_percent": (1, 50), "stall_seconds": (0, 180),
     "max_batch": (1, 100), "start_at": (5, 100), "max_bad": (0, 50), "bad_share": (1, 90), "hero_low": (5, 90), "max_failures": (1, 20), "other_device_wait": (1, 240),
 }
 CHOICES = {"mode": ("home", "builder"), "match": ("all", "few", "one"),

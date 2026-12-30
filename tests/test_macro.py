@@ -207,9 +207,9 @@ def test_connects_when_adb_is_offline(tmp_path, monkeypatch, cure):
 
 
 def test_settings_reject_nonsense():
-    c = config.merge(config.DEFAULTS, {"mode": "both", "collect_every": -5, "loot": {"gold": "x", "end_percent": 999},
+    c = config.merge(config.DEFAULTS, {"mode": "both", "collect_hours": -5, "loot": {"gold": "x", "end_percent": 999},
                                        "spend_gems": True})
-    assert c["mode"] == "home" and c["collect_every"] == 1 and c["loot"]["end_percent"] == 50
+    assert c["mode"] == "home" and c["collect_hours"] == 1 and c["loot"]["end_percent"] == 50
     assert c["loot"]["gold"] == [1_000_000, 0] and "spend_gems" not in c
 
 
@@ -810,3 +810,43 @@ def test_new_version_takes_over_the_settings(tmp_path):
     assert (new / "settings.json").read_text() == "main" and (new / "taught").is_dir() and old.is_dir()
     third = version("ClashMacro-windows (2)")            # two old folders can be two accounts: never guess
     assert config.carry_over(str(third)) is None and not third.exists()
+
+
+def test_collects_every_6_to_8_hours_across_runs(tmp_path):
+    kept, seen = {}, []
+    for start, due in ((1000, True), (1000 + 3 * 3600, False), (1000 + 9 * 3600, True)):
+        game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1)
+        game.clock.now = bot.stats["started"] = start
+        bot.next_collect = kept
+        with pytest.raises(Stopped):
+            bot.run()
+        seen.append(game.collected > 0)
+        assert seen[-1] is due
+        if due:
+            assert 6 * 3600 <= kept["home"] - start <= 8.2 * 3600
+
+
+def test_spell_numbers_are_read_and_spells_are_not_heroes(tmp_path):
+    game, bot = make(tmp_path)
+    game.army = [(113, "t"), (1, "t"), (None, "s"), (None, "h"), (None, "h"), (None, "h"), (None, "h"), (2, "p"), (7, "p")]
+    game.start_base()
+    sc = Screen(game.screenshot())
+    xs = sc.cards()
+    assert len(xs) == 9                                  # and none of the empty slots
+    kinds = [(c["kind"], c["count"]) for c in battle.name_cards(xs, sc.card_counts(xs, True), {"dragon": 14})]
+    assert kinds == [("troop", 113), ("troop", 1)] + [("hero", 1)] * 5 + [("spell", 2), ("spell", 7)]
+
+
+def test_opens_the_multiplayer_tab_when_another_one_is_open(tmp_path):
+    game, bot = make(tmp_path)
+    game.go("attack_menu")
+    menu, tap, pressed = game.menu_y, game.tap, []
+    game.menu_y = lambda: menu() if pressed else (None, None)
+
+    def press(x, y):
+        if not pressed and game.state == "attack_menu" and game.near(x, y, 273, 480, 200, 40):
+            return pressed.append(1)
+        tap(x, y)
+    game.tap = press
+    assert battle.start_search(bot) and pressed
+    safe(game)

@@ -278,7 +278,7 @@ class Screen:
         dropped, while the bar is still full, so its exact place does not have to be known. None if not seen."""
         s = self.space.s
         x0, x1 = max(0, int(cx - 70 * s)), min(self.w, int(cx + 70 * s))
-        y0 = int(885 * s)
+        y0 = int(908 * s)                                # the card's top edge: real bars sit right at the top
         hsv = cv2.cvtColor(self.img[y0:int(1078 * s), x0:x1], cv2.COLOR_BGR2HSV)
         green = (hsv[..., 0] >= 38) & (hsv[..., 0] <= 85) & (hsv[..., 1] > 120) & (hsv[..., 2] > 110)
         rows = []
@@ -311,22 +311,31 @@ class Screen:
         off = np.flatnonzero(~on)
         return float((off[0] if len(off) else len(on)) / len(on))
 
-    def card_counts(self, xs):
-        """{card x: number} for the cards that show 'x12'."""
+    def card_counts(self, xs, careful=False):
+        """{card x: number} for the cards that show 'x12'. careful = also reads the whole screen, then the cards
+        without a number one by one, because small numbers are easily missed in a long strip."""
         s = self.space.s
         out = {}
         if not xs:
             return out
         texts = self.region((max(0, int(xs[0] - 70 * s)), int(900 * s), min(self.w, int(xs[-1] + 70 * s)),
                              int(972 * s)), max(1.5, 1620 / self.h))
-        for t in texts:
-            m = re.fullmatch(r"[x×X*]?\s*([0-9OoIlSB]{1,3})", t.raw.strip())
-            if not m:
-                continue
-            n = to_number(m.group(1))
-            cx = min(xs, key=lambda c: abs(c - t.cx))
-            if n and abs(cx - t.cx) < 62 * s:
-                out[cx] = n
+
+        def take(texts):
+            for t in texts:
+                m = re.fullmatch(r"[x×X*]?\s*([0-9OoIlSB]{1,3})", t.raw.strip())
+                n = to_number(m.group(1)) if m else None
+                cx = min(xs, key=lambda c: abs(c - t.cx))
+                if n and abs(cx - t.cx) < 62 * s:
+                    out.setdefault(cx, n)
+        take(texts)
+        if careful:
+            take(t for t in self.texts if 900 * s < t.cy < 965 * s and re.match(r"[x×X*]", t.raw.strip()))
+            for x in xs:
+                if x not in out:
+                    top = self.region((max(0, int(x - 58 * s)), int(908 * s), int(x + 62 * s), int(966 * s)),
+                                      max(2.5, 2700 / self.h))
+                    take(t for t in top if re.match(r"[x×X*]", t.raw.strip()))
         return out
 
     # --- collectors
@@ -337,7 +346,7 @@ class Screen:
         s = self.space.s
         hsv = cv2.cvtColor(self.img, cv2.COLOR_BGR2HSV)
         h, sat, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-        pale = ((sat < 75) & (v > 165) & (h >= 15) & (h <= 45))
+        pale, ink = (sat < 105) & (v > 160) & (h >= 15) & (h <= 45), v < 95       # the bubble, its black outlines
         kinds = {"gold": (h >= 20) & (h <= 32) & (sat > 170) & (v > 190),
                  "elixir": (h >= 128) & (h <= 168) & (sat > 140) & (v > 110),
                  "dark": (v < 85) & (sat < 150)}
@@ -349,16 +358,18 @@ class Screen:
             for (x, y, w, hh, area), (mx, my) in zip(st[1:n], mid[1:n]):
                 if not (15 * s <= w <= 42 * s and 17 * s <= hh <= 44 * s) or area < 0.4 * w * hh:
                     continue
-                if not (x_lo < mx < x_hi and 90 * s < my < 880 * s):
+                low = 1010 if self.space.x(520) < mx < self.space.x(1500) else 880     # buttons in both corners
+                if not (x_lo < mx < x_hi and 90 * s < my < low * s):
                     continue
                 m = max(3, int(7 * s))
                 x0, y0, x1, y1 = max(0, x - m), max(0, y - m), x + w + m, y + hh + m
                 ring = np.ones((y1 - y0, x1 - x0), bool)
                 ring[y - y0:y - y0 + hh, x - x0:x - x0 + w] = False
-                area_pale = pale[y0:y1, x0:x1]
+                area_pale, area_ink = pale[y0:y1, x0:x1], ink[y0:y1, x0:x1]
                 ring = ring[:area_pale.shape[0], :area_pale.shape[1]]
-                share = float(area_pale[ring].mean())
-                if share > 0.5 and (best is None or share > best[0]):
+                paper = ring & ~area_ink
+                share = float(area_pale[paper].mean()) if paper.sum() > 0.35 * ring.sum() else 0.0
+                if share > 0.7 and (best is None or share > best[0]):
                     best = (share, (int(mx), int(my)))
             if best:
                 out[name] = best[1]

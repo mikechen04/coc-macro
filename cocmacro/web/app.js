@@ -298,7 +298,7 @@ function settings() {
         slider("walls.start_at", "Start when a storage is this full", "", 5, 100, 5, n => n + "%"),
         number("walls.min_spend_" + v, "Or, if the bar cannot be read, at", "Gold or elixir you can spend", 50000)),
       card("Collecting and stopping", slider("stop_after", "Stop by itself after", "8 hours is the most", 30, 480, 30, n => n / 60 + " h"),
-        slider("collect_every", "Collect every", "", 1, 120, 1, n => n + " min"),
+        slider("collect_hours", "Collect every", "Remembered between runs", 1, 12, 1, n => `${n} to ${n + 2} h`),
         number(`full.${v}.gold`, "Gold counts as full at", "0 = the macro notices by itself", 100000),
         number(`full.${v}.elixir`, "Elixir counts as full at", "0 = the macro notices by itself", 100000),
         home ? number("full.home.dark", "Dark elixir counts as full at", "0 = the macro notices by itself", 10000) : null,

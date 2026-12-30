@@ -439,6 +439,7 @@ class FakeGame:
             if s == "attack_menu":
                 self.rect(273, 700, 460, 700, (90, 70, 50))
                 self.text("Multiplayer", 273, 480)
+                self.text("Practice", 273, 420, 30)
                 for y, name, fill in zip(self.menu_y(), ("Battle", "Ranked Battle"), ((240, 160, 30), (60, 140, 230))):
                     if y:
                         self.text(name, 273, y - 110, 36)

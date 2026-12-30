@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from .presets import SPELL_SPACE, kind_of
-from .screens import attack_button, classify, normal_match
+from .screens import attack_button, classify, end_button, normal_match
 from .vision import key
 
 LOOT = ("gold", "elixir", "dark")
@@ -229,6 +229,8 @@ def start_search(bot):
                 bot.sleep(1.5)
                 continue
             unsure += 1
+            if unsure < 3 and not sc.find("Find a Match") and sc.find("Multiplayer"):
+                bot.tap_text(sc.find("Multiplayer"))     # the menu can open on another tab
             if unsure > 3:
                 bot.save_shot("attack-menu")
                 raise Fatal("Stopped: could not tell the normal Find a Match button from Ranked. Ranked is never started.")
@@ -410,7 +412,7 @@ class Drop:
         sc = bot.shot()
         self.space = sc.space
         xs = sc.cards()
-        counts = sc.card_counts(xs)
+        counts = sc.card_counts(xs, careful=True)
         self.cards = name_cards(xs, counts, preset["army"])
         self.done = set()
         self.sides = SIDE_ORDER[:preset["sides"]]
@@ -607,7 +609,7 @@ def watch(bot, first, start, preset):
                 last_change = now
             left.update(seen)
         share = worth(left) / max(1, worth(first))
-        bot.do(f"Fighting: {share:.0%} of the loot is left")
+        bot.do(f"Fighting: {share:.0%} of the loot is left", quiet=True)
         if state == "battle":
             d = bot.drop
             d.check_heroes(sc)
@@ -647,7 +649,7 @@ def watch(bot, first, start, preset):
 
 def leave(bot, sc):
     """Surrender or End Battle, then its Okay. This Okay is only pressed right after that button."""
-    t = sc.find("End Battle", "Surrender", box=sc.space.box(0, 700, 420, 220))
+    t = end_button(sc)
     if not t:
         bot.sleep(1)
         return

@@ -90,7 +90,7 @@ def classify(sc: Screen) -> str:
         return "chest"
     if find("Claim Reward") or find("Return Home") or (find("Return") and find("Home")):
         return "results"
-    if find("Find a Match") and not says(*GEM_WORDS):
+    if (find("Find a Match") or find("Multiplayer") and find("Single Player", "Practice")) and not says(*GEM_WORDS):
         return "attack_menu"
     if village_shown(sc):
         x = sc.close_button()

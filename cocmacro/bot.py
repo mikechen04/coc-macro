@@ -46,7 +46,7 @@ class Bot:
         self.screen = None
         self.failures = 0
         self.zoomed, self.told, self.no_walls, self.wall_fails = False, 0, {}, {}
-        self.last_collect = {}
+        self.next_collect, self.collected = {}, lambda: None      # when to collect next, kept between runs
         self.notes = set()
         self.stats = {"started": clock.time(), "attacks": 0, "searches": 0, "walls": 0,
                       "gold": 0, "elixir": 0, "dark": 0, "restarts": 0, "gem_offers_closed": 0, "heroes": None}
@@ -103,10 +103,10 @@ class Bot:
         self.most_heroes = max(self.most_heroes, n)
         self.stats["heroes"] = n
 
-    def do(self, text):
+    def do(self, text, quiet=False):
         if text != self.action:
             self.action, self.told = text, self.clock.time()
-            self.log.info("%s", text)
+            self.log.log(logging.DEBUG if quiet else logging.INFO, "%s", text)
 
     def waiting(self, what, sc, state):
         """Never quiet for long: every 15 seconds, says what it waits for and what is on the screen."""
@@ -131,7 +131,7 @@ class Bot:
         because its + buttons open the gem shop."""
         self.check()
         sp = self.screen.space
-        if not closing and pt[0] > sp.x(1575) and pt[1] < 275 * sp.s:
+        if not closing and pt[0] > sp.x(1575) and pt[1] < 330 * sp.s:       # gems, and the shield's + below
             self.log.debug("Blocked a tap on the resource list")
             return False
         self.dev.tap(*self.near(pt))
@@ -373,7 +373,10 @@ class Bot:
         for name, button in extras:
             self.use_extra(name, button)
         self.tap_ref(*SAFE_SPOT[where])
-        self.last_collect[where] = self.clock.time()
+        hours = random.uniform(0, 2) + self.cfg["collect_hours"]
+        self.next_collect[where] = self.clock.time() + hours * 3600
+        self.collected()
+        self.log.info("Collectors checked. Next time in %.1f hours.", hours)
         if spots:
             self.log.info("Collected %s", ", ".join(k if k != "dark" else "dark elixir" for k in spots))
         self.go_village()
@@ -467,7 +470,8 @@ class Bot:
         cfg = self.cfg
         if self.go_village() == where:
             self.village_zoom()
-        if self.clock.time() - self.last_collect.get(where, -1e9) > cfg["collect_every"] * 60:
+        due = self.next_collect.get(where, 0)
+        if self.clock.time() >= due or due - self.clock.time() > (cfg["collect_hours"] + 2) * 3600:
             self.collect(where)
         if self.go_village() not in (where, None) and not self.travel(where):
             raise Fatal("The game is in the other village and the boat was not found.")
