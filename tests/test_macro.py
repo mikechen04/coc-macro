@@ -37,7 +37,7 @@ def make(tmp_path, game_args=None, stop=None, **settings):
 
 
 def safe(game):
-    assert game.gems_spent == 0 and game.obstacles_removed == 0 and game.quits == 0
+    assert game.gems_spent == 0 and game.obstacles_removed == 0 and game.quits == 0 and game.ranked_started == 0
 
 
 # ------------------------------------------------------------------ small pieces
@@ -412,11 +412,84 @@ def test_builder_base_full_attack(tmp_path, size):
         bot.run()
     safe(game)
     assert game.place == "builder" and game.stage == 2 and game.deployed_bad == 0
-    assert len(game.deployed) == 9, "7 cards in stage 1 and 2 in stage 2"
+    assert len(game.deployed) == 12, "7 cards in stage 1, then the hero, 2 survivors and 2 reinforcements"
     first = game.deployed[:7]
     gaps = [((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** .5 for i, a in enumerate(first) for b in first[:i]]
     assert min(gaps) > 100 * size[1] / 1080
-    assert game.abilities > 0
+    assert game.used_kinds == {"h"}, "only the hero's ability"
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("army,locked", [([(0, 1), (1, 0), (2, 1), (3, 1)], False), ([(1, 1)] * 6, False),
+                                         ([(0, 1), (1, 0)], True), ([(0, 1)] + [(3, 1)] * 6, False)])
+def test_builder_army_swap(tmp_path, size, army, locked):
+    """Baby Dragons in every camp, and the hero that was picked stays."""
+    game, bot = make(tmp_path, {"size": size, "place": "builder"})
+    game.bb_army, game.bb_locked, said = list(army), locked, []
+    bot.alert = said.append
+    game.go("builder_menu")
+    bot.shot()
+    battle.fill_builder_army(bot)
+    assert game.state == "builder_menu" and bool(said) == locked
+    hero = [army[0]] if army[0][0] == 0 else [(0, 0)]
+    assert game.bb_army == (army if locked else hero + [(3, 1)] * 6)
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("menu", ["normal", "swapped", "ranked_only"])
+def test_never_starts_ranked(tmp_path, size, menu):
+    game, bot = make(tmp_path, {"size": size})
+    game.menu = menu
+    if menu != "normal":                                 # any doubt means no battle at all
+        with pytest.raises(Fatal, match="Ranked is never started"):
+            battle.start_search(bot)
+        assert game.state == "attack_menu"
+    else:
+        assert battle.start_search(bot) and game.state == "scout"
+    safe(game)
+
+
+def test_leaves_your_own_battles_alone(tmp_path):
+    """A battle (it could be Ranked) or an army screen that was already open is not touched."""
+    game, bot = make(tmp_path)
+    game.start_base()
+    game.go("battle")
+    assert bot.go_village() == "home" and game.clock.time() - 1000 > 150, "it waited for the end"
+    assert not game.deployed
+    game.go("army")
+    clicks, go = [], game.go
+    game.go = lambda s: (clicks.append(s), go(s))
+    assert battle.start_search(bot)
+    assert clicks[:3] == ["village", "attack_menu", "army"]
+
+
+def test_stops_by_itself(tmp_path):
+    for hours, setting in ((0.5, 30), (8, 9999)):
+        game, bot = make(tmp_path, mode="home", attack={"home": False}, walls={"home": True, "builder": False})
+        bot.cfg["stop_after"] = setting
+        bot.run()
+        assert "auto-stop" in bot.action
+        assert hours * 3600 - 400 <= game.clock.time() - 1000 <= hours * 3600 + 60
+
+
+def test_waits_ten_minutes_for_maintenance(tmp_path):
+    game, bot = make(tmp_path)
+    before = game.clock.time()
+    bot.handle("maintenance", bot.shot())
+    assert 600 <= game.clock.time() - before < 640 and game.starts == 1
+
+
+def test_drops_top_right_and_aims_spells(tmp_path):
+    game, bot = make(tmp_path, {"army": [(15, "t"), (2, "t"), (None, "s"), (None, "h"), (3, "p"), (2, "p"), (3, "p")]},
+                     preset={"home": "th16-dragons"})
+    game.start_base()
+    spot = (800, 400)
+    bot.taught.find = lambda name, sc: spot if name == "air_defense" else None
+    battle.drop_army(bot, presets.get({}, "th16-dragons"))
+    assert game.deployed_bad == 0 and all(x > 800 and y < 460 for x, y in game.deployed)
+    xs = [x for x, _ in game.deployed]
+    assert max(xs) - min(xs) > 400, "spread along the whole side"
+    assert len(game.spells) == 8 and all(abs(x - 800) < 6 and abs(y - 400) < 6 for x, y in game.spells[:3])
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -426,7 +499,7 @@ def test_builder_shapes(tmp_path, size):
         game, bot = make(tmp_path, {"size": size, "place": "builder"})
         game.camps = camps
         game.start_base()
-        battle.drop_builder(bot, None, 1)
+        battle.drop_builder(bot, 1)
         n = len(camps)
         assert len(game.deployed) == n and game.deployed_bad == 0
         s = size[1] / 1080

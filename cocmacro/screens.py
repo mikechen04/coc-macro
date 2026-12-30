@@ -1,5 +1,7 @@
 """Decides which screen the game is on. The order matters: windows on top come first."""
 
+import cv2
+
 from .vision import Screen
 
 # Words that only appear when the game wants gems or real money.
@@ -17,6 +19,26 @@ def attack_button(sc: Screen):
     """The village's own Attack! button, bottom left, only if nothing dims it."""
     t = sc.find("Attack!", "Attack", box=sc.space.box(0, 860, 270, 220, "l"))
     return t if t and not sc.dimmed(t) else None
+
+
+def normal_match(sc: Screen):
+    """The Find a Match button of the normal Battle card, or None if there is any doubt. Ranked has its own
+    card in the same menu: its title says Ranked and its button is blue, the normal one is yellow."""
+    s, sure = sc.space.s, []
+    ranked = [t for t in sc.texts if "ranked" in t.key or "legendleague" in t.key]
+    for t in sc.texts:
+        if not sc.same(t, "Find a Match"):
+            continue
+        if any(0 <= t.cy - r.cy < 420 * s and abs(t.cx - r.cx) < 300 * s for r in ranked):
+            continue
+        hsv = cv2.cvtColor(sc.patch((t.x - t.h // 2, t.y - t.h // 3, t.x + t.w + t.h // 2, t.y + t.h * 4 // 3)),
+                           cv2.COLOR_BGR2HSV)
+        strong = (hsv[..., 1] > 90) & (hsv[..., 2] > 110)
+        yellow = float((strong & (hsv[..., 0] > 8) & (hsv[..., 0] < 36)).mean())
+        blue = float((strong & (hsv[..., 0] > 85) & (hsv[..., 0] < 130)).mean())
+        if yellow > 0.2 and yellow > 2 * blue:
+            sure.append(t)
+    return sure[0] if len(sure) == 1 else None
 
 
 def village(sc: Screen):

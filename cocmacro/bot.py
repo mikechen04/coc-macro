@@ -2,6 +2,7 @@
 
 import logging
 import os
+import random
 import re
 import time
 
@@ -21,6 +22,10 @@ class Stopped(Exception):
     """The user pressed Stop."""
 
 
+class TimeUp(Exception):
+    """The auto-stop time is over."""
+
+
 class Stuck(Exception):
     """Could not get to the wanted screen. The run tries again after a restart."""
 
@@ -32,6 +37,7 @@ class Fatal(Exception):
 class Bot:
     def __init__(self, device, cfg, preset_of, taught, log=None, shots_dir=None, clock=time):
         self.dev, self.cfg, self.preset_of, self.taught = device, cfg, preset_of, taught
+        self.mine = False                                # the battle on screen was started by the macro
         self.log = log or logging.getLogger("coc")
         self.shots_dir, self.clock = shots_dir, clock
         self.stop_flag = self.pause_flag = False
@@ -47,6 +53,7 @@ class Bot:
         self.backup_of = None                        # gives the second army, set by the manager
         self.on_backup, self.want = False, None      # which army is loaded, and which one to load next
         self.army_short = False
+        self.bb_ready, self.bb_icons = False, None   # Builder Base: army checked, pictures of its cards
         self.alert = self.log.warning                # the manager also shows a Windows notification
 
     def army(self, where):
@@ -59,9 +66,26 @@ class Bot:
             self.clock.sleep(0.3)
         if self.stop_flag:
             raise Stopped
+        if self.time_left() <= 0:
+            raise TimeUp
+
+    def time_left(self):
+        """Seconds until the auto-stop. Never more than 8 hours after the start, whatever the settings say."""
+        return min(self.cfg["stop_after"], 480) * 60 - (self.clock.time() - self.stats["started"])
+
+    def near(self, pt, spread=3):
+        """A point a few pixels away, so taps are not all on the same spot."""
+        s = self.screen.space.s if self.screen else 1
+        w, h = (self.screen.space.w, self.screen.space.h) if self.screen else (99999, 99999)
+        x, y = (int(round(v + random.uniform(-spread, spread) * s)) for v in pt)
+        return max(0, min(w - 1, x)), max(0, min(h - 1, y))
+
+    def taps(self, pts, gap=0.0):
+        self.check()
+        self.dev.taps([self.near(p) for p in pts], gap=gap)
 
     def sleep(self, seconds):
-        end = self.clock.time() + seconds
+        end = self.clock.time() + seconds * (random.uniform(0.95, 1.15) if seconds < 10 else 1)
         while True:
             self.check()
             left = end - self.clock.time()
@@ -101,7 +125,7 @@ class Bot:
         if not closing and pt[0] > sp.x(1575) and pt[1] < 275 * sp.s:
             self.log.debug("Blocked a tap on the resource list")
             return False
-        self.dev.tap(*pt)
+        self.dev.tap(*self.near(pt))
         return True
 
     def tap_ref(self, x, y, anchor=None):
@@ -150,8 +174,8 @@ class Bot:
             raise Fatal("The game needs an update. Update it in the Play Store, then press Start.")
         elif state == "maintenance":
             self.do("Waiting: the game is down for maintenance")
-            self.log.info("Maintenance break. Checking again in 5 minutes.")
-            self.sleep(300)
+            self.log.info("Maintenance break. Checking again in 10 minutes.")
+            self.sleep(600)
             self.restart_game("maintenance", count=False)
         elif state == "break":
             self.do("Waiting: the game asks for a break")
@@ -187,6 +211,10 @@ class Bot:
             else:
                 self.tap_ref(960, 912)
             self.sleep(1.5)
+        elif state in ("prepare", "battle") and not self.mine:
+            self.do("Waiting: a battle is running that the macro did not start")
+            self.once("not-mine", "A battle is running that the macro did not start, so it is left alone until it ends")
+            self.sleep(10)
         elif state in ("scouting", "prepare", "battle"):
             battle.leave(self, sc)
         elif state == "loading":
@@ -228,8 +256,10 @@ class Bot:
             sc = self.shot()
             state = classify(sc)
             if state == "village":
+                self.mine = False
                 return village(sc)
-            if state in ("maintenance", "break", "other_device", "under_attack"):
+            if state in ("maintenance", "break", "other_device", "under_attack") or \
+                    state in ("prepare", "battle") and not self.mine:
                 self.handle(state, sc)
                 start = self.clock.time()            # waiting is not being stuck
                 continue
@@ -408,6 +438,8 @@ class Bot:
             return True
         if not cfg["attack"][where]:
             return False
+        if self.time_left() < 300:
+            raise TimeUp                             # no time left for a whole attack
         attack = battle.home_attack if where == "home" else battle.builder_attack
         gained = attack(self, self.army(where))
         self.go_village()
@@ -484,6 +516,11 @@ class Bot:
                 if full or not self.cfg["attack"][where]:
                     self.do("Waiting 5 minutes: " + ("storages are full" if full else "attacks are off"))
                     self.sleep(300)
+            except TimeUp:
+                hours = f"{self.cfg['stop_after'] / 60:g}"
+                self.do(f"Finished: the auto-stop of {hours} hours was reached")
+                self.log.info("The auto-stop of %s hours was reached, so the macro stops here. The game stays open.", hours)
+                return
             except Stuck as e:
                 self.restart_game(str(e))
                 arrived = False

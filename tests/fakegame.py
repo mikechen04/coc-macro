@@ -45,12 +45,14 @@ class FakeGame:
         self.gems_spent = self.obstacles_removed = self.quits = self.starts = self.zooms = 0
         self.deployed_bad, self.deployed, self.spells = 0, [], []
         self.walls_done, self.wall_spent, self.collected = 0, 0, 0
-        self.abilities, self.shots, self.links = 0, 0, []
+        self.abilities, self.shots, self.links, self.used_kinds = 0, 0, [], set()
         self.health_bars = True
         self.camps = "htttttt"                          # Builder Base: hero and six camps
         self.saved, self.loaded, self.camp = {"Main": self.army}, "Main", ("280/280", "11/11")
         self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
         self.open = True
+        self.menu, self.ranked_started = "normal", 0    # attack menu: normal, swapped (Ranked on top) or ranked_only
+        self.bb_army, self.bb_locked, self.second = None, False, "xxtt" + "tt"     # stage 2: x = dead in stage 1
 
     # ---------------------------------------------------------------- device interface
     def connect(self):
@@ -79,6 +81,8 @@ class FakeGame:
             self.popups.insert(0, "exit") if not self.popups else self.popups.pop(0)
         elif self.state in ("build", "attack_menu", "army", "wall_sel", "wall_multi", "builder_menu"):
             self.go("village")
+        elif self.state == "bb_army":
+            self.go("builder_menu")
 
     def taps(self, pts, gap=0):
         for p in pts:
@@ -113,7 +117,9 @@ class FakeGame:
         if self.state == "battle" and self.place == "builder" and self.age() > 40:
             if self.stage == 1:
                 self.stage = 2
-                self.cards = [[1, "t", 0], [1, "t", 0]]
+                self.cards = [[0 if k == "x" else 1, k, None if k == "h" else 0]
+                              for k in ("h" if "h" in self.camps else "") + self.second]
+                self.landed_1, self.sel = len(self.deployed), None
                 self.go("scout")
             else:
                 self.finish()
@@ -163,7 +169,10 @@ class FakeGame:
             elif self.near(x, y, *((420, 945) if self.place == "home" else (1620, 120)), 70, 60):
                 self.go("sailing")
         elif s == "attack_menu":
-            self.go("army") if self.near(x, y, 273, 735, 170, 40) else self.go("village")
+            normal, ranked = self.menu_y()
+            if ranked and self.near(x, y, 273, ranked, 170, 40):
+                self.ranked_started += 1
+            self.go("army" if normal and self.near(x, y, 273, normal, 170, 40) else "village")
         elif s == "recipes":
             for i, name in enumerate(self.saved):
                 if self.near(x, y, 1050, 260 + 80 * i, 200, 30, "c"):
@@ -195,6 +204,10 @@ class FakeGame:
                 self.go("clouds")
             elif self.near(x, y, 1632, 198, 40, 40):
                 self.go("village")
+            elif self.near(x, y, 633, 852, 120, 40, "c"):
+                self.go("bb_army")
+        elif s == "bb_army":
+            self.tap_bb_army(x, y)
         elif s in ("scout", "battle"):
             self.tap_battle(x, y)
         elif s == "end_q":
@@ -228,6 +241,41 @@ class FakeGame:
             elif self.near(x, y, 785, 668, 140, 50):
                 self.go("village")
 
+    def menu_y(self):
+        """Heights of the two Find a Match buttons: normal and Ranked."""
+        return {"normal": (735, 960), "swapped": (960, 735), "ranked_only": (None, 735)}[self.menu]
+
+    BB_ROOM = 6
+
+    def bb_slots(self):
+        if self.bb_army is None:
+            self.bb_army = [(0, 0)] * ("h" in self.camps) + [(3, 1)] * self.camps.count("t")
+        return self.bb_army
+
+    def tap_bb_army(self, x, y):
+        army = self.bb_slots()
+        if self.near(x, y, 1600, 220, 40, 40):
+            self.go("builder_menu")
+        elif self.near(x, y, 1493, 575, 30, 30, "c"):
+            army.clear()
+        for c in range(7):
+            for r in (0, 1):
+                if self.near(x, y, 389 + 126.5 * c, (697, 825)[r], 50, 50, "c") and not ((c, r) == (3, 1) and self.bb_locked):
+                    if c == 0:
+                        army[:] = [(c, r)] + [u for u in army if u[0]]
+                    elif sum(u[0] > 0 for u in army) < self.BB_ROOM:
+                        army.append((c, r))
+        self.camps = "h" * any(u[0] == 0 for u in army) + "".join("t" if u == (3, 1) else "o" for u in army if u[0])
+
+    def art(self, x, y, unit, locked=False):
+        """A little picture that is different for every unit."""
+        rnd = np.random.default_rng(unit[0] * 10 + unit[1] + 1)
+        self.rect(x, y, 104, 104, (120, 120, 120) if locked else tuple(int(v) for v in rnd.integers(40, 230, 3)), "c")
+        for _ in range(9):
+            dx, dy, w = rnd.integers(-32, 32), rnd.integers(-32, 32), rnd.integers(10, 26)
+            fill = tuple(int(v) for v in rnd.integers(0, 255, 3))
+            self.rect(x + dx, y + dy, w, w, (90, 90, 90) if locked else fill, "c", 5)
+
     def hero_health(self, i):
         """Each hero loses health at its own speed."""
         return max(0.0, 1 - (self.clock.time() - self.landed[i]) / (30 + 6 * i))
@@ -252,6 +300,7 @@ class FakeGame:
                     self.sel = i
                     if self.cards[i][0] == 0:
                         self.abilities += 1
+                        self.used_kinds.add(self.cards[i][1])
                         if self.place == "home" and self.cards[i][1] == "h":
                             self.ability_health.append(self.hero_health(i))
             return
@@ -383,7 +432,10 @@ class FakeGame:
             if s == "attack_menu":
                 self.rect(273, 700, 460, 700, (90, 70, 50))
                 self.text("Multiplayer", 273, 480)
-                self.button("Find a Match", 273, 735, 335, 60, (240, 160, 30))
+                for y, name, fill in zip(self.menu_y(), ("Battle", "Ranked Battle"), ((240, 160, 30), (60, 140, 230))):
+                    if y:
+                        self.text(name, 273, y - 110, 36)
+                        self.button("Find a Match", 273, y, 335, 60, fill)
             elif s == "build":
                 self.rect(1665, 540, 510, 1080, (60, 55, 50), "r")
                 self.close(1888, 34, size=48)
@@ -434,6 +486,17 @@ class FakeGame:
             self.text("Start Attack", 985, 205, 46)
             self.close(1632, 198)
             self.button("Find Now!", 1427, 707, 280, 80)
+            self.button("Edit Army", 633, 852, 230, 70, anchor="c")
+        elif s == "bb_army":
+            self.rect(960, 540, 1420, 760, (120, 110, 100))
+            self.text("Choose Army", 960, 220, 46)
+            self.close(1600, 220)
+            self.rect(1493, 575, 60, 60, (210, 120, 40), "c")
+            for i, u in enumerate(self.bb_slots()):
+                self.art(389 + 140 * i, 425, u)
+            for c in range(7):
+                for r in (0, 1):
+                    self.art(389 + 126.5 * c, (697, 825)[r], (c, r), (c, r) == (3, 1) and self.bb_locked)
         elif s in ("scout", "battle"):
             self.draw_battle(im)
         elif s == "end_q":
@@ -489,12 +552,13 @@ class FakeGame:
             late = self.age() > 25
             self.button("End Battle" if late else "Surrender", 115, 848, 175, 50, RED, size=28)
         self.d.rectangle((0, int(905 * sp.s), w, h), fill=(40, 40, 45))
-        colours = {"t": (200, 60, 60), "s": (190, 120, 40), "h": (60, 90, 220), "p": (150, 60, 210)}
+        colours = {"t": (200, 60, 60), "s": (190, 120, 40), "h": (60, 90, 220), "p": (150, 60, 210), "o": (60, 160, 90),
+                   "x": (120, 120, 120)}
         for i, (n, k, shown) in enumerate(self.cards):
             x, s = self.card_x(i), sp.s
             box = (x - 54 * s, 918 * s, x + 54 * s, 1068 * s)
             fill = colours[k] if n > 0 else (120, 120, 120)
-            if n <= 0 and (self.place == "builder" or k == "h"):           # stays coloured: its ability can be used
+            if n <= 0 and k != "x" and (self.place == "builder" or k == "h"):           # stays coloured: its ability can be used
                 fill = tuple(c // 2 for c in colours[k])
             self.d.rectangle(box, fill=fill, outline=(245, 245, 245), width=max(2, round(3 * s)))
             if k == "h" and i in getattr(self, "landed", {}) and self.place == "home" and self.health_bars:

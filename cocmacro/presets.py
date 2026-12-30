@@ -52,9 +52,13 @@ def W(seconds):
     return {"do": "wait", "s": seconds}
 
 
-def S(unit, count, depth, spread=0.5):
-    """depth 0 = where the troops go in, 1 = middle of the base. spread = how wide apart."""
-    return {"do": "spell", "unit": unit, "count": count, "depth": depth, "spread": spread}
+AIMS = ("air_defense", "big_defense")
+
+
+def S(unit, count, depth, spread=0.5, aim=None):
+    """depth 0 = where the troops go in, 1 = middle of the base. spread = how wide apart. aim = a defence
+    taught on the Teach page: if it is on the screen, the spell lands there instead."""
+    return {"do": "spell", "unit": unit, "count": count, "depth": depth, "spread": spread, **({"aim": aim} if aim else {})}
 
 
 HEROES, REST = {"do": "heroes"}, {"do": "rest"}
@@ -74,7 +78,7 @@ GOB_STEPS = [D("Super Wall Breaker"), W(2), D("Sneaky Goblin"), W(4), S("Jump Sp
 def _goblins(th):
     space = TROOP_SPACE[th]
     breakers = 3 if (space - 24) % 3 == 0 else 2 if (space - 16) % 3 == 0 else 4
-    return {"id": f"th{th}-goblins", "village": "home", "level": th, "name": "Sneaky Goblin rush", "sides": 4,
+    return {"id": f"th{th}-goblins", "village": "home", "level": th, "name": "Sneaky Goblin rush", "sides": 1,
             "army": {"Sneaky Goblin": (space - breakers * 8) // 3, "Super Wall Breaker": breakers,
                      "Jump Spell": 2, "Rage Spell": 3, "Freeze Spell": 1},
             "heroes": "Any", "steps": GOB_STEPS, "ability_after": 6,
@@ -89,12 +93,20 @@ def _home(th, name, army, steps, heroes, source, note="", sides=1, key="simple")
 
 
 def _clone_dragons(extra=()):
-    """Dragons clear both ends first, the main group goes up the middle, Clones land on it as it
+    """Dragons clear both ends first, the main group follows along the whole side, Clones land on it as it
     reaches the first buildings and Rage carries the copies into the core."""
-    return [D("Dragon", "ends", 4), D("Baby Dragon", "ends"), W(4), D("Dragon", "middle"), D("Battle Blimp", "middle"),
+    return [D("Dragon", "ends", 4), D("Baby Dragon", "ends"), W(4), D("Dragon"), D("Battle Blimp", "middle"),
             D("Siege Barracks", "middle"), D("Stone Slammer", "middle"), HEROES, *extra, D("Balloon", "middle"), REST,
-            W(6), S("Clone Spell", 2, 0.30, 0.15), W(2), S("Rage Spell", 1, 0.42, 0.1), W(6),
+            W(6), S("Clone Spell", 2, 0.30, 0.8), W(2), S("Rage Spell", 1, 0.42, 0.1), W(6),
             S("Clone Spell", 1, 0.62, 0.1)]
+
+
+def _farm_dragons():
+    """Lightning first, dragons along the whole side, Rage as they reach the first buildings, Freeze further in."""
+    return [S("Lightning Spell", 3, 0.45, 0.1, "air_defense"), W(1), D("Dragon", "ends", 4), D("Baby Dragon", "ends"),
+            W(4), D("Dragon"), D("Siege Barracks", "middle"), HEROES, REST, W(6), S("Rage Spell", 1, 0.3), W(4),
+            S("Rage Spell", 1, 0.5), W(6), S("Rage Spell", 1, 0.75), S("Freeze Spell", 1, 0.95, 0.5, "big_defense"),
+            W(5), S("Freeze Spell", 1, 1.0, 0.5, "big_defense")]
 
 
 def _hydra():
@@ -130,10 +142,11 @@ BUILTIN = [
           _clone_dragons(), _Q + ", Royal Champion", CP + "15 (adapted)",
           "The guide walks the Royal Champion with 9 Invisibility Spells. That needs aiming, so it uses Clones instead.",
           key="main"),
-    _home(16, "Clone Dragons", {"Dragon": 15, "Baby Dragon": 2, "Siege Barracks": 1, "Rage Spell": 1,
-                                "Clone Spell": 3},
-          _clone_dragons(), _Q + ", Royal Champion", CP + "15 (same space at TH16)",
-          "The TH15 dragon army, which fits TH16 exactly. Pick Hydra below for the stronger TH16 army.", key="dragons"),
+    _home(16, "Dragons with Rage, Freeze, Lightning", {"Dragon": 15, "Baby Dragon": 2, "Siege Barracks": 1,
+                                                       "Rage Spell": 3, "Freeze Spell": 2, "Lightning Spell": 3},
+          _farm_dragons(), "Any", "Your own army, filled to the TH16 camps",
+          "Teach the macro an Air Defense and an Inferno Tower on the Teach page and Lightning and Freeze aim at those. "
+          "Without that they land on fixed spots.", key="dragons"),
     _home(16, "Hydra", {"Dragon": 7, "Dragon Rider": 5, "Ice Hound": 1, "Baby Dragon": 1, "Minion": 2, "Archer": 1,
                         "Rage Spell": 1, "Freeze Spell": 1, "Overgrowth Spell": 1, "Revive Spell": 1,
                         "Totem Spell": 4},
@@ -444,7 +457,7 @@ def clean_edit(edit, base):
                                int(s["count"]) if s.get("count") else None))
             elif do == "spell":
                 steps.append(S(str(s["unit"]), max(1, int(s.get("count", 1))), max(0.0, min(1.4, float(s["depth"]))),
-                               max(0.0, min(1.0, float(s.get("spread", 0.5))))))
+                               max(0.0, min(1.0, float(s.get("spread", 0.5)))), s.get("aim") if s.get("aim") in AIMS else None))
             elif do in ("heroes", "rest"):
                 steps.append({"do": do})
         out["steps"] = steps

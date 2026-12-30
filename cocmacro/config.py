@@ -18,7 +18,7 @@ DEFAULTS = {
         "leave_early": True, "end_percent": 10, "stall_seconds": 45, "need_star": False,
     },
     "hero_low": 40,                                  # percent health at which a hero uses its ability
-    "builder_mode": "full",                          # "full" or "quick"
+    "stop_after": 240,                               # minutes. 8 hours is the hard maximum
     "walls": {"home": True, "builder": True, "pay": "both", "keep_gold": 0, "keep_elixir": 0, "max_batch": 20,
               "start_at": 90,                      # percent full before walls are bought
               "min_spend_home": 1_000_000, "min_spend_builder": 200_000},
@@ -36,10 +36,10 @@ DEFAULTS = {
 }
 LIMITS = {
     "troops": (-1, 400), "spells": (-1, 20), "cc_troops": (-1, 100), "cc_spells": (-1, 10), "cc_sieges": (-1, 5),
-    "collect_every": (1, 600), "relax_after": (0, 500), "end_percent": (1, 50), "stall_seconds": (0, 180),
+    "stop_after": (30, 480), "collect_every": (1, 600), "relax_after": (0, 500), "end_percent": (1, 50), "stall_seconds": (0, 180),
     "max_batch": (1, 100), "start_at": (5, 100), "max_bad": (0, 50), "bad_share": (1, 90), "hero_low": (5, 90), "max_failures": (1, 20), "other_device_wait": (1, 240),
 }
-CHOICES = {"mode": ("home", "builder"), "match": ("all", "few", "one"), "builder_mode": ("full", "quick"),
+CHOICES = {"mode": ("home", "builder"), "match": ("all", "few", "one"),
            "pay": ("gold", "elixir", "both")}
 
 

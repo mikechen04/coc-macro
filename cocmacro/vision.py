@@ -107,15 +107,18 @@ class Screen:
     def find(self, *labels, box=None):
         """First text matching any label. Short labels must match exactly, long ones may be a bit off."""
         for label in labels:
-            want = key(label)
             for t in self.texts:
                 if box and not (box[0] <= t.cx <= box[2] and box[1] <= t.cy <= box[3]):
                     continue
-                k = t.key
-                if k == want or (len(want) >= 5 and k and abs(len(k) - len(want)) <= 2
-                                 and difflib.SequenceMatcher(None, k, want).ratio() >= 0.82):
+                if self.same(t, label):
                     return t
         return None
+
+    @staticmethod
+    def same(t, label):
+        k, want = t.key, key(label)
+        return k == want or bool(len(want) >= 5 and k and abs(len(k) - len(want)) <= 2
+                                 and difflib.SequenceMatcher(None, k, want).ratio() >= 0.82)
 
     def says(self, *phrases):
         """True if any phrase appears anywhere, also when it is split over two lines."""
@@ -376,6 +379,8 @@ TEACHABLE = {
     "elixir_cart": "The Elixir Cart in your Builder Base",
     "clock_tower": "The Clock Tower in your Builder Base",
     "loot_cart": "The Loot Cart in your home village",
+    "air_defense": "An enemy Air Defense, for Lightning (optional)",
+    "big_defense": "An enemy defence to freeze, like an Inferno Tower (optional)",
 }
 
 
