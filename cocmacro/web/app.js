@@ -556,7 +556,7 @@ let polls = 0, lost = 0;
 async function poll() {
   state = await api("state");
   const w = me(), waiting = !w || w.kind === "LDPlayer" && w.state === "stopped" && !w.online;
-  if (waiting && ++polls % 7 === 0 && !document.hidden) state = await api("scan", {probe: false});      // LDPlayer was just installed or opened
+  if (waiting && ++polls % 7 === 0 && !document.hidden) state = await api("scan", {keep: true});      // LDPlayer was just installed or opened
   if (!me() && state.workers.length) await pickWorker(state.workers[0].id);
   else if (me() && me().profile !== using) await pickWorker(cur);                 // the macro recognized another account
   else live();

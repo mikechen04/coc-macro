@@ -49,7 +49,7 @@ def make_server(manager, port=0):
                 os.startfile(folder)
             return {"folder": folder}
         if path == "scan":
-            m.scan(bool(d.get("probe")))
+            m.scan(bool(d.get("probe")), bool(d.get("keep")))
             return m.view()
         if path == "app":
             if "set" in d:

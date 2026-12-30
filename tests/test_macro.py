@@ -1289,3 +1289,18 @@ def test_profiles_page_and_old_settings(tmp_path, monkeypatch):
 def test_close_names_do_not_share_a_profile(tmp_path):
     assert account.similar("aheriez", "aheriezi") and not account.similar("mike1", "mike2") and not account.similar("", "")
     assert account.read_tag([Text("#2PYLQGBR", 0, 0, 1, 1, 1.0)]) == "#2PYLQG8R" and account.read_tag([Text("#1 Clan", 0, 0, 1, 1, 1.0)]) == ""
+
+
+def test_looking_for_emulators_by_itself_removes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("COCMACRO_DATA", str(tmp_path))
+    found = [{"id": "a", "name": "A", "kind": "LDPlayer", "serial": "x", "online": True, "running": True}]
+    m = Manager(lambda *a: None, lambda *a: [dict(e) for e in found])
+    m.scan()
+    saved, worker = [], m.workers["a"]
+    monkeypatch.setattr(m.settings, "save", lambda: saved.append(1))
+    m.scan(keep=True)
+    found.clear()
+    m.scan(keep=True)
+    assert m.workers["a"] is worker and not worker.emu["online"] and not worker.emu["running"] and saved == []
+    m.scan()
+    assert m.workers == {} and saved
