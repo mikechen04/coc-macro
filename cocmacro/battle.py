@@ -1,6 +1,5 @@
 """Finding a base, dropping the army, and leaving once the loot is gone."""
 
-import re
 
 import cv2
 import numpy as np
