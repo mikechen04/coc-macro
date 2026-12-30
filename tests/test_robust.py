@@ -177,6 +177,20 @@ def test_connection_lost_while_restarting(tmp_path):
     assert not todo
 
 
+def test_connection_lost_for_minutes(tmp_path):
+    """Four failed tries, only 80 seconds, ended the night. They also counted as failed restarts."""
+    lost = [adb.DeviceError("offline")] * 12
+    game, bot, todo = scripted(tmp_path, *lost, Stuck("x"), Stuck("x"), False)
+    with pytest.raises(Stopped):
+        bot.run()
+    assert not todo
+    game, bot, todo = scripted(tmp_path, *lost * 5)
+    start = bot.clock.time()
+    with pytest.raises(Fatal, match="offline"):          # but not for ever
+        bot.run()
+    assert 600 < bot.clock.time() - start < 800
+
+
 @pytest.mark.parametrize("why", [Stuck("x"), adb.DeviceError("x")])
 def test_time_up_while_recovering(tmp_path, why):
     """The 8 hours end during a restart: a normal finish, not an "Unexpected error"."""

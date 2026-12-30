@@ -142,6 +142,8 @@ class FakeGame:
         if self.state == "sailing" and self.age() > 4:
             self.place = "builder" if self.place == "home" else "home"
             self.go("village")
+        if self.state == "scout" and self.place == "builder" and self.age() > 60:
+            self.go("battle")                           # the countdown is over, with or without troops
         if self.state == "battle" and self.place == "home":
             share = max(0.0, 1 - self.age() / 60)
             self.loot = {k: int(v * share) for k, v in self.first.items()}
