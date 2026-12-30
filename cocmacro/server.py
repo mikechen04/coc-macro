@@ -65,6 +65,9 @@ def make_server(manager, port=0):
         if path in ("start", "pause", "stop"):
             getattr(m.worker(d["id"]), path)()
             return {}
+        if path == "answer":
+            m.worker(d["id"]).answer(d["yes"])
+            return {}
         if path == "shot":
             return m.grab(d["id"])
         if path == "inspect":

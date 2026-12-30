@@ -11,10 +11,10 @@ import pytest
 from cocmacro import adb, battle, config, presets, walls
 from cocmacro.bot import Bot, Fatal, Stopped
 from cocmacro.manager import Manager
-from cocmacro.screens import classify, village
+from cocmacro.screens import classify, costs, village
 from cocmacro.server import make_server
 from cocmacro.shell import clean_hotkeys, parse_hotkey
-from cocmacro.vision import Screen, Taught, to_number
+from cocmacro.vision import Screen, Taught, Text, to_number
 from cocmacro.walls import parse_question
 from fakegame import Clock, FakeGame
 
@@ -30,6 +30,8 @@ def make(tmp_path, game_args=None, stop=None, **settings):
               logging.getLogger("test"), None, clock)
     if game.state != "village":                          # it is measured in the village
         bot.ui = game.sp.ui
+    bot.asked = []
+    bot.confirm = lambda text, picture: bot.asked.append(text) or True      # "Is this your Battle Blimp?" Yes
     if stop:
         real = game.screenshot
 
@@ -39,6 +41,13 @@ def make(tmp_path, game_args=None, stop=None, **settings):
             return real()
         game.screenshot = shot
     return game, bot
+
+
+def know_siege(game, bot, name):
+    """The siege machine on the bar is `name`, and it was confirmed before."""
+    game.siege, game.level = name, 0
+    sc = Screen(game.draw(), ui=game.sp.ui)
+    bot.taught.add_siege(name, sc.siege_picture(next(x for x in sc.cards() if sc.is_siege(x))))
 
 
 def safe(game):
@@ -243,7 +252,8 @@ def test_reads_screens_at_any_size(size):
 
 @pytest.mark.parametrize("popup,state", [
     ("raided", "dialog"), ("daily", "dialog"), ("offer", "window"), ("news", "window"), ("gems", "gem_offer"),
-    ("reload", "reload"), ("device", "other_device"), ("exit", "exit")])
+    ("reload", "reload"), ("device", "other_device"), ("exit", "exit"),
+    ("star", "dialog"), ("pack", "chest"), ("tree_q", "dialog")])
 def test_names_popups(popup, state):
     game = FakeGame(Clock(), popups=[popup])
     assert classify(Screen(game.draw())) == state
@@ -380,8 +390,10 @@ def test_loads_the_backup_army(tmp_path, size, saved):
 
 def test_bad_attacks_switch_then_stop(tmp_path):
     game, bot = make(tmp_path, walls={"home": False}, safety={"max_bad": 1}, loot={"stall_seconds": 5})
-    game.saved["Backup"] = [(14, "t"), (3, "t"), (4, "t"), (2, "t"), (None, "s"), (None, "h"), (1, "p"), (2, "p")]
     second = presets.get({}, "th12-built-witch")
+    game.saved["Backup"] = [(n, "t") for u, n in second["army"].items() if u in presets.TROOPS] + [(None, "s"), (None, "h")] + \
+        [(n, "p") for u, n in second["army"].items() if u in presets.SPELLS]
+    game.saved_siege = {"Main": "Battle Blimp", "Backup": "Wall Wrecker"}
     bot.backup_of = lambda: second
     said = []
     bot.alert = said.append
@@ -518,6 +530,7 @@ def test_hero_abilities_when_low(tmp_path, monkeypatch, size):
     monkeypatch.setattr(battle, "read_loot", lambda sc: dict(game.loot))
     monkeypatch.setattr(Screen, "find", lambda *a, **k: None)
     preset, start = presets.get({}, "th12-main"), bot.clock.time()
+    know_siege(game, bot, "Battle Blimp")
     battle.drop_army(bot, preset)
     battle.watch(bot, dict(game.first), start, preset)
     assert len(game.ability_health) == bot.stats["heroes"] == 3
@@ -630,6 +643,7 @@ def test_drops_top_right_and_aims_spells(tmp_path):
     game.start_base()
     spot = (800, 400)
     bot.taught.find = lambda name, sc: spot if name == "air_defense" else None
+    know_siege(game, bot, "Siege Barracks")
     battle.drop_army(bot, presets.get({}, "th16-dragons"))
     assert game.deployed_bad == 0 and all(x > 800 and y < 460 for x, y in game.deployed)
     xs = [x for x, _ in game.deployed]
@@ -957,3 +971,151 @@ def test_number_behind_the_counter_is_ignored():
     sc.region = lambda box, scale=1: [Text("65", 1265, 108, 18, 14, 1.0), Text("11", 1390, 100, 25, 20, 1.0),
                                       Text("774 881", 1425, 100, 92, 20, 1.0)]
     assert [v for _, v in sc.numbers((0, 0, 1, 1))] == [11774881]
+
+
+# ------------------------------------------------------------------ the right army, in the right order
+WITCHES = [(14, "t"), (6, "t"), (3, "t"), (None, "s"), (None, "h"), (2, "p"), (4, "p")]
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1594, 900, 1.18)])
+def test_loads_its_own_army_before_the_first_attack(tmp_path, size, caplog):
+    """The game still has another army loaded. The chosen one is loaded first, and its siege machine asked once."""
+    caplog.set_level(logging.INFO)
+    game, bot = make(tmp_path, {"size": size}, stop=lambda g, b: g.attacks >= 3, walls={"home": False})
+    game.army, game.loaded = WITCHES, "?"
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.loaded == "Main" and len(bot.asked) == 1 and "Battle Blimp" in bot.asked[0]
+    assert "Lined up in" in caplog.text
+    safe(game)
+
+
+@pytest.mark.parametrize("army,siege,why", [
+    (WITCHES, "Battle Blimp", "spells on the bar are 2, 4"), (None, "Wall Wrecker", "siege machine"),
+    ([(13, "t"), (2, "t"), (1, "t"), (None, "h"), (1, "p"), (3, "p")], None, "no siege machine")])
+def test_never_attacks_with_the_wrong_army(tmp_path, army, siege, why):
+    game, bot = make(tmp_path, walls={"home": False})
+    game.army, game.saved = army or game.army, {}
+    game.siege = siege or game.siege
+    bot.confirm = lambda text, picture: False            # "Is this your Battle Blimp?" No
+    with pytest.raises(Fatal, match=why):
+        bot.run()
+    assert game.deployed == game.spells == [] and "CopyArmy" in game.links[-1]
+    safe(game)
+
+
+def test_picks_the_right_siege_machine_of_two(tmp_path):
+    """Yours and the clan's are on one card. The green arrows change it, for free."""
+    game, bot = make(tmp_path)
+    game.start_base()
+    know_siege(game, bot, "Battle Blimp")
+    game.siege, game.other_siege = "Log Launcher", "Battle Blimp"
+    battle.check_army(bot, bot.preset_of("home"))
+    assert game.siege == "Battle Blimp" and game.deployed == [] and bot.asked == []
+
+
+def test_tanks_go_first_whatever_the_bar_order_is(tmp_path):
+    game, bot = make(tmp_path)
+    army = {"Witch": 13, "Bowler": 7, "Ice Golem": 5, "Golem": 1, "Rage Spell": 4}
+    game.army = [(13, "t"), (7, "t"), (5, "t"), (1, "t"), (None, "h"), (4, "p")]
+    game.start_base()
+    for steps in ([presets.D("Witch"), presets.HEROES, presets.REST], [presets.REST], []):
+        game.start_base()
+        game.level = 0
+        battle.drop_army(bot, {**presets.get({}, "th12-main"), "army": army, "steps": steps})
+        first = {}
+        for card, when, _ in game.order:
+            first.setdefault(card, when)
+        assert max(first[2], first[3]) < min(first[0], first[1])
+
+
+def test_every_ground_army_starts_with_its_tanks():
+    for p in presets.all_presets({}) + [p for th in range(12, 20) for p in presets.build(th, every=True)]:
+        if p["village"] != "home" or presets.kind_of_army(p["army"]) == "air":
+            continue
+        order = [s["unit"] for s in presets.in_order(p["steps"], p["army"]) if s["do"] == "deploy" and s["unit"] in presets.TROOPS]
+        tanks = [u for u in p["army"] if u in presets.TANKS]
+        behind = [i for i, u in enumerate(order) if presets.role(u) == 2]
+        assert all(u in order and order.index(u) < min(behind, default=99) for u in tanks), p["name"]
+
+
+def test_drops_fully_zoomed_out_and_fast(tmp_path, monkeypatch):
+    game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    game.base_level, picked = 2, []
+    real = battle.drop_army
+
+    def drop(b, p):
+        picked.append(game.clock.time())
+        real(b, p)
+        picked.extend(game.order)
+    monkeypatch.setattr(battle, "drop_army", drop)
+    with pytest.raises(Stopped):
+        bot.run()
+    start, *order = picked
+    assert {level for _, _, level in order} == {0} and game.deployed_bad == 0
+    assert order[0][1] - start < 1.5                     # seconds from the choice of a base to the first troop
+
+
+def test_says_when_the_game_ignores_the_zoom(tmp_path, caplog):
+    game, bot = make(tmp_path)
+    game.reacts = False
+    assert bot.zoom_out() is False and "does not react" in caplog.text
+    game, bot = make(tmp_path)                           # already all the way out: that is not the same thing
+    game.level = 0
+    assert bot.zoom_out() and game.level == 0 and bot.zoom_works
+
+
+def test_stops_dropping_when_the_battle_is_gone(tmp_path):
+    """The game can throw you back to the village in the middle of a drop. Nothing is tapped there."""
+    game, bot = make(tmp_path)
+    game.start_base()
+    know_siege(game, bot, "Battle Blimp")
+    game.trees, real, taps = True, game.tap, []
+
+    def tap(x, y):
+        if game.state == "village":
+            taps.append((x, y))
+        real(x, y)
+        if len(game.deployed) == 5:
+            game.go("village")
+    game.tap = tap
+    battle.drop_army(bot, bot.preset_of("home"))
+    assert bot.drop.over and len(taps) < 20
+    safe(game)
+
+
+# ------------------------------------------------------------------ never gems, never obstacles
+def test_a_forest_full_of_obstacles_is_left_alone(tmp_path):
+    """Every empty spot in the village selects a tree here, with its Remove button showing."""
+    popups = ["talk", "star", "pack", "gemchest", "tree_q", "gems", "offer", "raided", "daily"]
+    for where in ("home", "builder"):
+        game, bot = make(tmp_path, {"place": where, "popups": popups}, stop=lambda g, b: g.attacks >= 1, mode=where)
+        game.trees = True
+        with pytest.raises(Stopped):
+            bot.run()
+        assert not game.popups
+        safe(game)
+
+
+def test_remove_and_priced_buttons_are_never_pressed(tmp_path):
+    game, bot = make(tmp_path)
+    bot.shot()
+    pressed = []
+    game.tap = lambda x, y: pressed.append((x, y))
+    for word in ("Remove", "Remove Obstacle", "Buy", "Finish Now"):
+        assert bot.tap_text(Text(word, 900, 850, 120, 40, 1.0)) is False
+    assert not pressed
+    game, bot = make(tmp_path, {"popups": ["gemchest"]})
+    sc = Screen(game.draw())
+    x0, y0, x1, y1 = sc.space.box(900, 780, 60, 40, "c")
+    assert costs(sc, Text("Open", x0, y0, x1 - x0, y1 - y0, 1.0))
+    assert bot.go_village() == "home" and not game.popups
+    safe(game)
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1594, 900, 1.18)])
+@pytest.mark.parametrize("place", ["home", "builder"])
+def test_opens_free_chests(tmp_path, size, place):
+    game, bot = make(tmp_path, {"size": size, "place": place, "popups": ["star", "pack", "star"]})
+    assert bot.go_village() == place and not game.popups and game.pack == 4
+    safe(game)

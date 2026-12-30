@@ -101,6 +101,10 @@ class Worker:
         self.log.warning("%s", text)
         notify("Clash macro", f"{self.emu['name']}: {text}")
 
+    def answer(self, yes):
+        if self.bot and self.bot.question:
+            self.bot.question["answer"] = bool(yes)
+
     def pause(self):
         if self.bot and self.state == "running":
             self.bot.pause_flag, self.state = True, "paused"
@@ -120,7 +124,11 @@ class Worker:
             for k in COUNTED:
                 total[k] = total.get(k, 0) + stats.get(k, 0)
             total["seconds"] = total.get("seconds", 0) + run_time
-        return {**self.emu, "state": self.state, "error": self.error, "action": b.action if b and live else "",
+        ask = b.question if b and live else None
+        if ask:
+            ok, png = cv2.imencode(".png", cv2.resize(ask["picture"], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))
+            ask = {"text": ask["text"], "image": "data:image/png;base64," + base64.b64encode(png).decode()}
+        return {**self.emu, "question": ask, "state": self.state, "error": self.error, "action": b.action if b and live else "",
                 "stats": stats, "seconds": run_time, "total": total, "log": list(self.lines)[-120:]}
 
 

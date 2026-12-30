@@ -34,6 +34,9 @@ memory or network traffic.
 4. **Attacks page:** pick your Town Hall, untick what you have not unlocked, set your camps under **Army space** and press
    **Use** on an army. Open its **Details**, press **Send army to game**, and save it in the game with the name `Main`.
    Do the same for the backup army with the name `Backup`. The macro loads it when the main one does badly.
+   Each run starts by loading `Main`. Before anything is dropped, the numbers on the troop bar and the siege machine must
+   match the army you picked. If they do not, it loads the army again or stops and tells you. The first time it sees a
+   siege machine, it shows you the picture and asks if it is the right one.
    To see pictures of the troops, press **Open pictures folder** and save them there with the troop's name, like
    `dragon.png` or `rage.png`. The macro comes without pictures, because the game's art belongs to Supercell.
 5. **Teach page:** press **Show what the macro sees**. If the numbers and buttons have boxes around

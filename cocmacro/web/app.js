@@ -120,6 +120,14 @@ function live() {
   $("#stop").disabled = !w || !["running", "paused"].includes(w.state);
   $("#error").hidden = !w || !w.error;
   $("#error").textContent = w ? w.error : "";
+  const q = w && w.question, asked = q ? cur + q.text + q.image.length : "";
+  if ($("#ask").dataset.sig !== asked) {
+    $("#ask").dataset.sig = asked;
+    $("#ask").hidden = !q;
+    const say = yes => ({on: {click: act(async () => { await api("answer", {id: cur, yes}); })}});
+    $("#ask").replaceChildren(...(q ? [el("div", {class: "row", style: "justify-content:start"}, el("img", {src: q.image, alt: "The card in the game", width: 96}),
+      el("p", {}, q.text)), el("div", {class: "row gap", style: "justify-content:start"}, el("button", {class: "main", ...say(true)}, "Yes"), el("button", say(false), "No"))] : []));
+  }
   const sig = JSON.stringify(state.workers.map(x => [x.id, x.name, x.state, x.id === cur]));
   if ($("#picker").dataset.sig !== sig) {
     $("#picker").dataset.sig = sig;
