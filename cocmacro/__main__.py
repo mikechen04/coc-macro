@@ -5,6 +5,7 @@ import threading
 import time
 import webbrowser
 
+from . import config
 from .manager import Manager, notify
 from .server import make_server
 from .shell import tray_icon
@@ -22,6 +23,9 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if a.self_test:
         sys.exit(self_test())
+    if not config.only_one():
+        notify("Sakura Macro is already open", "Find its icon next to the clock.")
+        return
     m = Manager()
     m.set_hotkeys()
     srv = make_server(m, a.port)

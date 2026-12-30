@@ -27,16 +27,49 @@ def level_of(preset_id):
     return (presets.original(preset_id) or {}).get("level")
 
 
+def numbers(d):
+    """Only the entries that are numbers."""
+    return {k: v for k, v in d.items() if isinstance(v, (int, float))} if isinstance(d, dict) else {}
+
+
+def blank(pid, name=""):
+    return {"id": pid, "name": name, "auto": False, "names": [], "tag": "", "settings": {}, "stats": {}, "next_collect": {},
+            "on_backup": False}
+
+
+def mended(pid, saved):
+    """A profile from the file. Damaged parts start blank again, the rest is kept."""
+    p = {**blank(pid, "My account"), **saved, "id": pid}
+    for k, v in blank(pid, "My account").items():
+        if not isinstance(p[k], type(v)):
+            p[k] = v
+    p["names"] = [n for n in p["names"] if isinstance(n, str)]
+    p["stats"], p["next_collect"] = numbers(p["stats"]), numbers(p["next_collect"])
+    for where in ("home", "builder"):                    # without it, the setup simply asks again
+        try:
+            if where in p and (unpack(p[where]["hall"]) is None or not isinstance(p[where]["level"], int)):
+                del p[where]
+        except (TypeError, KeyError, ValueError, cv2.error):
+            del p[where]
+    return p
+
+
 class Profiles:
     def __init__(self, settings, totals):
         self.store = settings
         d = settings.data
-        self.all, self.uses = d.setdefault("accounts", {}), d.setdefault("uses", {})
+        for part in ("accounts", "uses", "next_collect", "on_backup", "profiles"):
+            if not isinstance(d.get(part, {}), dict):
+                del d[part]
+        d["accounts"] = {pid: mended(pid, p) for pid, p in d.get("accounts", {}).items()
+                         if isinstance(p, dict) and re.fullmatch(r"p\d+", pid)}
+        self.all, self.uses = d["accounts"], d.setdefault("uses", {})
+        totals = {k: numbers(v) for k, v in totals.items()}
         old = d.pop("profiles", {})                      # one set of settings for each emulator, from before profiles
         names = {e["id"]: e["name"] for e in d.get("last", [])}
         for wid, prof in old.items():
             pid = self.add(names.get(wid, "My account"), prof, auto=True)
-            self.all[pid].update(stats=totals.get(wid, {}), next_collect=d.get("next_collect", {}).get(wid, {}),
+            self.all[pid].update(stats=totals.get(wid, {}), next_collect=numbers(d.get("next_collect", {}).get(wid, {})),
                                  on_backup=bool(d.get("on_backup", {}).get(wid)))
             for f in self.pictures(""):                  # what was taught so far
                 shutil.copy2(f, self.folder(pid))
@@ -69,8 +102,7 @@ class Profiles:
     def add(self, name, settings, auto=False):
         n = 1 + max([int(p[1:]) for p in self.all] or [0])
         pid = f"p{n}"
-        self.all[pid] = {"id": pid, "name": clean(name), "auto": auto, "names": [], "tag": "", "settings": copy.deepcopy(settings),
-                         "stats": {}, "next_collect": {}, "on_backup": False}
+        self.all[pid] = {**blank(pid, clean(name)), "auto": auto, "settings": copy.deepcopy(settings)}
         return pid
 
     def view(self):

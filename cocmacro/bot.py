@@ -50,6 +50,8 @@ class Bot:
         self.mine = False                                # the battle on screen was started by the macro
         self.log = log or logging.getLogger("coc")
         self.shots_dir, self.clock = shots_dir, clock
+        self.ticks = getattr(clock, "monotonic", clock.time)     # does not jump when the PC's clock is changed
+        self.began, self.empty = self.ticks(), 0         # empty = tries in a row without a battle
         self.stop_flag = self.pause_flag = False
         self.action = "Starting"
         self.screen = None
@@ -85,7 +87,7 @@ class Bot:
 
     def time_left(self):
         """Seconds until the auto-stop. Never more than 8 hours after the start, whatever the settings say."""
-        return min(self.cfg["stop_after"], 480) * 60 - (self.clock.time() - self.stats["started"])
+        return min(self.cfg["stop_after"], 480) * 60 - max(self.clock.time() - self.stats["started"], self.ticks() - self.began)
 
     def near(self, pt, spread=3):
         """A point a few pixels away, so taps are not all on the same spot."""
@@ -95,8 +97,9 @@ class Bot:
         return max(0, min(w - 1, x)), max(0, min(h - 1, y))
 
     def taps(self, pts, gap=0.0):
-        self.check()
-        self.dev.taps([self.near(p) for p in pts], gap=gap)
+        for i in range(0, len(pts), 12):                 # a few at a time, so that Stop does not wait for all
+            self.check()
+            self.dev.taps([self.near(p) for p in pts[i:i + 12]], gap=gap)
 
     def sleep(self, seconds):
         end = self.clock.time() + seconds * (random.uniform(0.95, 1.15) if seconds < 10 else 1)
@@ -190,6 +193,12 @@ class Bot:
         """Keeps the last 40 confusing screens so they can be looked at later."""
         if not self.shots_dir or self.screen is None:
             return
+        try:
+            self._save_shot(tag)
+        except OSError as e:                             # one is open in a viewer, or the disk is full
+            self.once("shots", f"Could not save a picture of the screen: {e}")
+
+    def _save_shot(self, tag):
         os.makedirs(self.shots_dir, exist_ok=True)
         old = sorted(os.listdir(self.shots_dir))
         for f in old[:-39]:
@@ -212,7 +221,11 @@ class Bot:
 
     def handle(self, state, sc, tries=0):
         """Deals with any screen that is in the way."""
-        if state == "exit":
+        if state in ("dialog", "window", "unknown", "chest", "results", "gem_offer") and self.dev.other_app():
+            self.log.info("Another app is in front, so nothing is pressed. Going back to the game.")
+            self.dev.start_game()
+            self.sleep(8)
+        elif state == "exit":
             self.log.info("The game asked if you want to quit. Pressed Cancel.")
             t = sc.find("Cancel", "No")
             self.tap_text(t) if t else self.dev.back()
@@ -573,7 +586,12 @@ class Bot:
         gained = attack(self, self.army(where))
         self.go_village()
         if gained is None:
+            self.empty += 1
+            if self.empty >= 3:
+                self.empty = 0
+                raise Stuck("No battle started 3 times in a row")
             return False
+        self.empty = 0
         self.recovered()
         if where == "home":
             share = cfg["safety"]["bad_share"]
@@ -606,10 +624,12 @@ class Bot:
                 return "" if self.dev.booted() else "Android inside LDPlayer did not finish starting."
             except DeviceError as e:
                 return str(e)
+        self.check()
         why = reason()
         if not why:
             return
         for restart in (False, True):
+            self.check()
             did = self.dev.launch(restart)
             if not did:
                 raise DeviceError(why)
@@ -635,8 +655,15 @@ class Bot:
         self.open_emulator()
         self.log.info("Started in %s mode", "Home Village" if where == "home" else "Builder Base")
         arrived = opened = False
+        problem = None                                   # what went wrong in the last round
         while True:
             try:
+                last, problem = problem, None
+                if isinstance(last, Stuck):
+                    self.restart_game(str(last))
+                elif last:
+                    self.sleep(20)
+                    self.open_emulator()
                 if not opened:
                     if not self.dev.game_in_front():
                         self.do("Opening the game")
@@ -655,6 +682,7 @@ class Bot:
                                   "there are no walls left to upgrade" if self.cfg["walls"][where] else "wall upgrades are off")
                     return
                 if full or not self.cfg["attack"][where]:
+                    self.recovered()
                     self.do("Waiting 5 minutes: " + ("storages are full" if full else "attacks are off"))
                     self.sleep(300)
             except TimeUp:
@@ -662,16 +690,11 @@ class Bot:
                 self.do(f"Finished: the auto-stop of {hours} hours was reached")
                 self.log.info("The auto-stop of %s hours was reached, so the macro stops here. The game stays open.", hours)
                 return
-            except Stuck as e:
-                self.restart_game(str(e))
-                arrived = False
+            except Stuck as e:                           # handled above, where a second problem is caught too
+                problem, arrived = e, False
             except DeviceError as e:
                 self.failures += 1
                 if self.failures > self.cfg["safety"]["max_failures"]:
                     raise Fatal(str(e)) from e
                 self.log.warning("Emulator problem: %s Trying again in 20 s.", e)
-                self.sleep(20)
-                try:
-                    self.open_emulator()
-                except DeviceError:                      # another emulator: try again in the next round
-                    pass
+                problem = e

@@ -3,6 +3,7 @@
 import base64
 import collections
 import logging
+import logging.handlers
 import os
 import subprocess
 import sys
@@ -28,8 +29,11 @@ def notify(title, text):
     script = ("Add-Type -AssemblyName System.Windows.Forms;$n=New-Object System.Windows.Forms.NotifyIcon;"
               "$n.Icon=[System.Drawing.SystemIcons]::Information;$n.Visible=$true;"
               "$n.ShowBalloonTip(10000,$env:COC_T,$env:COC_M,'Info');Start-Sleep 11;$n.Dispose()")
-    subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
-                     env={**os.environ, "COC_T": title, "COC_M": text}, creationflags=adb.NO_WINDOW)
+    try:
+        subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
+                         env={**os.environ, "COC_T": title, "COC_M": text}, creationflags=adb.NO_WINDOW)
+    except OSError as e:                              # blocked on this PC: the log has it too
+        logging.getLogger("coc").warning("No notification: %s", e)
 
 
 class ListHandler(logging.Handler):
@@ -47,12 +51,19 @@ class Worker:
         self.lines = collections.deque(maxlen=400)
         self.log = logging.getLogger(f"coc.{emu['id']}")
         self.log.setLevel(logging.DEBUG)
+        for old in self.log.handlers:
+            old.close()
         self.log.handlers = [ListHandler(self.lines)]
-        fh = logging.FileHandler(os.path.join(config.data_dir(), f"log-{emu['id']}.txt"), encoding="utf-8")
-        fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-        self.log.addHandler(fh)
+        try:
+            fh = logging.handlers.RotatingFileHandler(os.path.join(config.data_dir(), f"log-{emu['id']}.txt"),
+                                                      maxBytes=5_000_000, backupCount=1, encoding="utf-8")
+            fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+            self.log.addHandler(fh)
+        except OSError as e:                          # the file is locked: the window still shows the log
+            self.log.warning("The log is not saved: %s", e)
         self.log.propagate = False
         self.bot = self.thread = None
+        self.lock = threading.RLock()                 # the window, the hotkeys and the tray can all press at once
         self.state, self.error, self.banked = "stopped", "", {}      # banked = what is already in the profile's totals
 
     def device(self):
@@ -60,19 +71,25 @@ class Worker:
         return self.m.make_device(self.emu["serial"], s.get("adb", ""), s.get("ld_dir", ""), self.emu.get("ld_index"))
 
     def start(self):
-        if self.thread and self.thread.is_alive():
-            if self.bot and self.state == "paused":
-                self.bot.pause_flag, self.state = False, "running"
-            return
-        self.error, self.state = "", "running"
-        self.thread = threading.Thread(target=self._run, daemon=True, name=self.emu["id"])
-        self.thread.start()
+        with self.lock:
+            if self.state != "stopped":
+                if self.state == "paused":
+                    self.state = "running"
+                    if self.bot:
+                        self.bot.pause_flag = False
+                return
+            self.bot, self.error, self.state = None, "", "running"
+            self.thread = threading.Thread(target=self._run, daemon=True, name=self.emu["id"])
+            self.thread.start()
 
     def _run(self):
         name = self.emu["name"]
         try:
-            self.bot = Bot(self.device(), self.m.profile(self.emu["id"]), self.m.preset_for(self.emu["id"]),
-                           self.m.profiles.taught(self.emu["id"]), self.log, os.path.join(config.data_dir(), "screens"))
+            bot = Bot(self.device(), self.m.profile(self.emu["id"]), self.m.preset_for(self.emu["id"]),
+                      self.m.profiles.taught(self.emu["id"]), self.log, os.path.join(config.data_dir(), "screens"))
+            with self.lock:                           # Stop or Pause can have been pressed while it was made
+                self.bot = bot
+                bot.stop_flag, bot.pause_flag = self.state == "stopping", self.state == "paused"
             self.bot.alert = self.alert
             self.bot.backup_of = lambda: self.m.backup_for(self.emu["id"])
             self.banked = {}
@@ -92,11 +109,14 @@ class Worker:
             self.log.exception("Unexpected error")
             notify("Sakura Macro stopped", f"{name}: {self.error}")
         finally:
-            self.state = "stopped"
-            if self.bot:
-                self.bank()
-                self.m.settings.save()
-                self.bot.ended = time.time()
+            try:
+                if self.bot:
+                    self.bank()
+                    self.m.settings.save()
+                    self.bot.ended = time.time()
+            finally:
+                with self.lock:
+                    self.state = "stopped"
 
     def wire(self, bot):
         """Gives the bot what belongs to the account."""
@@ -122,14 +142,18 @@ class Worker:
             ask["answer"] = int(answer) if ask["kind"] == "level" else bool(answer)
 
     def pause(self):
-        if self.bot and self.state == "running":
-            self.bot.pause_flag, self.state = True, "paused"
+        with self.lock:
+            if self.state == "running":
+                self.state = "paused"
+                if self.bot:
+                    self.bot.pause_flag = True
 
     def stop(self):
-        if self.bot:
-            self.bot.stop_flag = True
-        if self.thread and self.thread.is_alive():
-            self.state = "stopping"
+        with self.lock:
+            if self.state != "stopped":
+                self.state = "stopping"
+                if self.bot:
+                    self.bot.stop_flag = True
 
     def view(self):
         b, live = self.bot, self.state != "stopped"
@@ -155,7 +179,12 @@ class Manager:
     def __init__(self, make_device=adb.Device, discover=adb.discover):
         self.make_device, self.discover = make_device, discover
         self.settings = config.Store("settings.json", {"app": {"adb": "", "ld_dir": ""}, "last": []})
+        app = self.settings.data["app"]
+        app.update({k: app[k] if isinstance(app.get(k), str) else "" for k in ("adb", "ld_dir")})
+        self.settings.data["last"] = [e for e in self.settings.data["last"] if isinstance(e, dict) and
+                                      all(isinstance(e.get(k), str) for k in ("id", "name", "serial", "kind"))]
         self.edits = config.Store("presets.json", {})
+        self.edits.data = presets.good_edits(self.edits.data)
         self.profiles = Profiles(self.settings, config.Store("stats.json", {}).data)
         self.workers, self.lock = {}, threading.RLock()
         self.shots, self.ui = {}, {}
@@ -193,7 +222,13 @@ class Manager:
     # --- hotkeys and the tray menu
     def set_hotkeys(self, new=None):
         app = self.settings.data["app"]
-        self.hotkeys.set({**HOTKEYS, **app.get("hotkeys", {}), **(new or {})})      # raises if one is not possible
+        saved = app.get("hotkeys") if isinstance(app.get("hotkeys"), dict) else {}
+        try:
+            self.hotkeys.set({**HOTKEYS, **saved, **(new or {})})
+        except ValueError:
+            if new:
+                raise                                 # shown in the window
+            self.hotkeys.set(HOTKEYS)                 # damaged settings must not keep the macro from opening
         app["hotkeys"] = dict(self.hotkeys.keys)
         self.settings.save()
 
