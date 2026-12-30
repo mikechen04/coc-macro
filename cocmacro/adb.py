@@ -209,7 +209,12 @@ class Direct:
             return None
         begun = False
         try:
-            with socket.create_connection(("127.0.0.1", self.port), timeout=0.5) as s:
+            line_in = socket.create_connection(("127.0.0.1", self.port), timeout=0.5)
+        except OSError:                                  # Windows says "timed out" when nothing listens there
+            self.rest = time.monotonic() + 30
+            return None
+        try:
+            with line_in as s:
                 s.settimeout(timeout)
                 for words in (f"host:transport:{serial}", service):
                     line = words.encode()

@@ -606,6 +606,36 @@ def test_talks_to_the_adb_server_itself(tmp_path, monkeypatch):
     dev.tap(7, 8)
     assert started[-1][-1] == "input tap 7 8"
 
+    def slow(*a, **k):
+        raise TimeoutError("timed out")                  # what Windows says when nothing listens
+    monkeypatch.setattr(adb.socket, "create_connection", slow)
+    monkeypatch.setattr(adb.Device, "direct", adb.Direct(1))
+    dev.tap(9, 9)
+    assert started[-1][-1] == "input tap 9 9"
+
+
+def test_a_tap_is_never_sent_twice(tmp_path, monkeypatch):
+    """The connection breaks after Android has the tap already."""
+    (tmp_path / "adb.exe").write_text("")
+    started = []
+    monkeypatch.setattr(adb, "_run", lambda cmd, *a, **k: started.append(cmd))
+
+    class Broken:
+        sent = [b"OKAY", b"OKAY"]
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def settimeout(self, s): pass
+        def sendall(self, b): pass
+        def recv(self, n):
+            if self.sent:
+                return self.sent.pop(0)
+            raise ConnectionResetError("reset")
+    monkeypatch.setattr(adb.socket, "create_connection", lambda *a, **k: Broken())
+    monkeypatch.setattr(adb.Device, "direct", adb.Direct(1))
+    with pytest.raises(adb.DeviceError, match="was lost"):
+        adb.Device("emulator-5554", str(tmp_path / "adb.exe")).tap(1, 2)
+    assert not started
+
 
 def test_known_buttons_are_not_read_again():
     game, known = FakeGame(Clock()), Known()
