@@ -647,3 +647,10 @@ def test_known_buttons_are_not_read_again():
     assert classify(Screen(game.draw(), known=known)) == "exit", "a window on top is still seen"
     game.popups, game.state = [], "build"
     assert classify(Screen(game.draw(), known=known)) == "build_panel"
+
+
+@pytest.mark.parametrize("ui", [1.0, 1.1, 1.18, 1.25])
+@pytest.mark.parametrize("size", [(1594, 900), (1280, 720)])
+def test_button_size_is_exact(size, ui):
+    """A few percent off, and the spots far from the middle of the screen are already missed."""
+    assert abs(Screen(FakeGame(Clock(), size=(*size, ui)).draw()).ui_size() - ui) < 0.015
