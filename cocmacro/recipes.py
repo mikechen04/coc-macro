@@ -156,7 +156,7 @@ def use_saved(bot, sc, name, army):
         bot.save_shot("saved-armies")
         return False
     bot.do(f"Loading your saved army {card.name}")
-    bot.tap_text(card.use)
+    bot.tap((card.use.cx, card.use.cy), closing=True)    # the list lies over the place of the resources, so this is no + button
     for _ in range(6):
         bot.sleep(1.0)
         sc = bot.shot()

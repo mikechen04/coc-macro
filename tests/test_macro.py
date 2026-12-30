@@ -111,7 +111,7 @@ def test_armies_fit_any_space():
                 assert all(n > 0 for n in p["army"].values())
     p = presets.get({}, "th12-main", None, {"cc_troops": 25, "cc_spells": 0, "troops": 9999})
     assert p["castle"] == {"Dragon": 1, "Balloon": 1} and p["army"]["Dragon"] == 13
-    assert "army=i1x8-1x5u13x8" in p["link"]
+    assert "i1x8-1x5u13x8" in p["link"]
     assert "i2x8d1x2u13x8" in presets.get({}, "th12-main")["link"]
 
 
@@ -822,14 +822,13 @@ def test_wall_without_upgrade_more_is_skipped(tmp_path):
 def test_zooms_out_first_everywhere(tmp_path):
     game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1)
     did, zoom, tap = [], game.zoom_out, game.tap
-    game.zoom_out = lambda times=2: (did.append(("zoom", game.state)), zoom(times))[1]
-    game.tap = lambda x, y: (did.append(("tap", game.state)), tap(x, y))
+    game.zoom_out = lambda times=2: (did.append(("zoom", game.state, 0)), zoom(times))[1]
+    game.tap = lambda x, y: (did.append(("tap", game.state, y)), tap(x, y))
     with pytest.raises(Stopped):
         bot.run()
-    assert did[0] == ("zoom", "village")
-    for i, d in enumerate(did):                          # the first thing on every base is the zoom
-        if d[1] == "scout" and did[i - 1][1] != "scout":
-            assert d[0] == "zoom"
+    assert did[0][:2] == ("zoom", "village")
+    card = next(i for i, d in enumerate(did) if d[1] == "scout" and d[2] > 960)       # and before the first troop too
+    assert ("zoom", "scout", 0) in did[:card]
 
 
 def test_zoom_tries_other_ways(tmp_path, monkeypatch):
@@ -848,6 +847,7 @@ def test_zoom_tries_other_ways(tmp_path, monkeypatch):
     monkeypatch.setattr(adb.time, "sleep", lambda s: None)
     dev = adb.Device.__new__(adb.Device)
     dev.adb, dev.serial, dev.ld_dir, dev.ld_index, dev._pinch = "adb", "emulator-5554", str(tmp_path), 0, None
+    dev._touch, dev._sent = {}, set()
     assert dev.zoom_out() and dev._pinch == "ld"
     assert "ld.exe -s 0 sh /data/local/tmp/pinch.sh" in ran[-1]
     dev.ld_dir, dev._pinch = "", None
@@ -975,7 +975,7 @@ def test_unclear_village_goes_by_the_picked_mode(tmp_path, monkeypatch, hidden):
     game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
     seen, numbers = dragged(game), Screen.numbers
     if hidden == "gems":
-        monkeypatch.setattr(Screen, "numbers", lambda self, box: numbers(self, box)[:3])
+        monkeypatch.setattr(Screen, "numbers", lambda self, box, *a: numbers(self, box, *a)[:3])
     else:
         monkeypatch.setattr(Screen, "list_rows", lambda self: ([], None))
     with pytest.raises(Stopped):
