@@ -9,7 +9,6 @@ import numpy as np
 
 from .presets import TROOP_SPACE
 from .screens import classify, normal_match
-from .vision import key
 
 LEVELS = {"home": list(TROOP_SPACE), "builder": list(range(4, 11))}
 HALL = {"home": "Town Hall", "builder": "Builder Hall"}

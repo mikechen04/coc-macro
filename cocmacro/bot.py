@@ -342,7 +342,7 @@ class Bot:
             self.failures += 1
             limit = self.cfg["safety"]["max_failures"]
             if self.failures > limit:
-                raise Fatal(f"Stopped after {limit} failed restarts in a row ({why}).")
+                raise Fatal(f"Stopped after {limit} failed restarts in a row ({why}). Check that the game is in English.")
             self.log.warning("Restarting the game (%d of %d): %s", self.failures, limit, why)
         self.stats["restarts"] += 1
         self.zoomed = False
