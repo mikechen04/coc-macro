@@ -67,6 +67,7 @@ class FakeGame:
         self.open = True
         self.label = "Battle"                           # the village's button; "Attack!" before October 2026
         self.menu, self.ranked_started = "normal", 0    # attack menu: normal, swapped (Ranked on top) or ranked_only
+        self.map_size = 1                               # smaller: the map ends closer to the middle, and woods are no place to drop
         self.floor = (568, 690)                          # Builder Base platform: middle, half its width
         self.bb_army, self.bb_locked, self.second = None, False, "xxtt" + "tt"     # stage 2: x = dead in stage 1
 
@@ -396,7 +397,8 @@ class FakeGame:
         if self.place == "builder":
             on_floor = abs(px - 960) / self.floor[1] + abs(py - self.floor[0]) / (self.floor[1] * 0.742) < 1
             return on_floor and ((px - 960) / 330) ** 2 + ((py - 560) / 230) ** 2 > 1 and 60 < py < 880
-        return abs(px - 974) / 734 + abs(py - 525) / (515 if py < 525 else 580) > 1.0
+        far = abs(px - 974) / 734 + abs(py - 525) / (515 if py < 525 else 580)
+        return self.map_size < far < self.map_size * 1.15 if self.map_size != 1 else far > 1
 
     def tap_battle(self, x, y):
         sp = self.sp

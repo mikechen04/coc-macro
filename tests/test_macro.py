@@ -690,6 +690,16 @@ def test_builder_drops_whatever_is_on_the_bar(tmp_path, floor):
     assert min(math.dist(a, b) for i, a in spots.items() for j, b in spots.items() if i < j) > 250
 
 
+def test_learns_how_far_out_troops_land(tmp_path):
+    """A screen that shows a smaller map: the first drop is refused, and the next base already starts at the right spot."""
+    game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 2, walls={"home": False})
+    game.map_size, bad, finish = 0.87, [], game.finish
+    game.finish = lambda: (bad.append(game.deployed_bad), finish())
+    with pytest.raises(Stopped):
+        bot.run()
+    assert bot.drop_out == 0.97 and bad[0] > 0 and bad[1] == bad[0]
+
+
 def test_never_switches_village_mid_session(tmp_path):
     game, bot = make(tmp_path, {}, lambda g, b: b.stats["attacks"] >= 2, walls={"home": False})
     seen = set()

@@ -616,6 +616,19 @@ def _changed(a, b):
     return a.shape != b.shape or float(np.abs(a.astype(np.int16) - b).mean()) > 7
 
 
+def _new_bar(before, sc, x):
+    """Did this card get a health bar, or another picture? A card that is only selected moves up a little."""
+    s, core = sc.space.s, before[2:-2, 2:-2]
+    x0, y0, x1, y1 = sc.card_box(x)
+    after = sc.patch((max(0, int(x0 - 5 * s)), int(y0 - 16 * s), int(x1 + 5 * s), min(sc.h, int(y1 + 8 * s))))
+    if after.shape[0] < core.shape[0] or after.shape[1] < core.shape[1]:
+        return True
+    _, _, (dx, dy), _ = cv2.minMaxLoc(cv2.matchTemplate(after, core, cv2.TM_SQDIFF))
+    rows = np.abs(after[dy:dy + core.shape[0], dx:dx + core.shape[1]].astype(np.int16) - core).mean(axis=(1, 2))
+    k = max(3, int(6 * s))                               # a bar is a few rows that changed a lot
+    return float(np.convolve(rows, np.ones(k) / k, "valid").max()) > 28
+
+
 class Drop:
     """Drops one army, card by card, and checks that the troops really came out."""
 
@@ -630,7 +643,7 @@ class Drop:
         self.move, self.at = bar["move"], 0              # how far the bar can slide, and where it is now
         self.start = {c["x"]: bar["pictures"].get(c["x"], sc.patch(sc.card_box(c["x"]))).copy() for c in self.cards}
         self.sides = SIDE_ORDER[:preset["sides"]]
-        self.out, self.proved, self.over = 1.05, False, False      # how far out, does that work, did the battle end
+        self.out, self.proved, self.over = bot.drop_out, False, False      # how far out, does that work, did the battle end
         self.bars, self.used, self.down, self.moved = {}, set(), set(), set()     # hero cards: health bars, abilities used, dropped
 
     def plain(self):
@@ -730,13 +743,13 @@ class Drop:
     def out_now(self, sc, card):
         """True if a card without a number looks used or different than before the battle."""
         x = card["x"] - self.at
-        return sc.card_used(x) or _changed(self.start[card["x"]], sc.patch(sc.card_box(x)))
+        return sc.card_used(x) or _new_bar(self.start[card["x"]], sc, x)
 
     def drop(self, card, how, count=None):
         """Drops `count` (or all) of a card. If nothing comes out, moves further out and retries."""
         bot = self.bot
         want = min(count or card["count"], card["count"])
-        for out in (self.out, 1.12, 0.97, 1.2):
+        for out in dict.fromkeys((self.out, 1.05, 1.12, 0.97, 0.9, 1.2)):      # maps are not the same size on every screen
             pts = self.points(how, want, out)
             bot.check()
             if not pts:
@@ -752,7 +765,8 @@ class Drop:
             if sc.card_used(card["x"] - self.at):
                 card["count"] = 0
                 self.down.add(card["x"])
-                self.out, self.proved = out, True
+                self.out = bot.drop_out = out                # the next base is the same size
+                self.proved = True
                 return True
             if card["kind"] in ("hero", "siege"):
                 self.down.add(card["x"])
@@ -764,7 +778,8 @@ class Drop:
             if now is not None and now < card["count"]:
                 left_of_want = want - (card["count"] - now)
                 card["count"] = now
-                self.out, self.proved = out, True
+                self.out = bot.drop_out = out                # the next base is the same size
+                self.proved = True
                 if left_of_want <= 0:
                     return True
                 want = left_of_want                      # some landed on a bad spot: do the rest again
