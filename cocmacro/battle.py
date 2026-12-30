@@ -417,9 +417,10 @@ def start_search(bot):
 def check_full(bot, sc):
     """Tells you when the army is not full. The camps are the "x/y" with a big y, your spells the one of 11."""
     from .bot import Fatal
-    top, level = account.camps(sc).get("troops", 0), bot.army("home")["level"]
-    if top > TROOP_SPACE[level]:
-        raise Fatal(f"Stopped: your camps hold {top} troops, but the army is for Town Hall {level}. Pick your Town Hall's army "
+    level = bot.army("home")["level"]
+    camps = account.camps(sc, level).get("troops", 0)
+    if camps > TROOP_SPACE[level]:
+        raise Fatal(f"Stopped: your camps hold {camps} troops, but the army is for Town Hall {level}. Pick your Town Hall's army "
                     "on the Attacks page.")
     short = []
     for t in sc.texts:
@@ -427,7 +428,7 @@ def check_full(bot, sc):
         if not m:
             continue
         have, top = int(m.group(1)), int(m.group(2))
-        name = "troops" if 100 <= top <= 400 else "spells" if top == SPELL_SPACE else ""
+        name = "troops" if top == camps > 0 else "spells" if top == SPELL_SPACE[level] else ""
         if name and have < top:
             short.append(f"{name} {have} of {top}")
     if short and not bot.army_short:
@@ -461,7 +462,11 @@ def switch_army(bot, sc):
                 break
             if ok and sc.says("recipe", "army"):
                 bot.tap_text(ok)
-    bot.reloaded = True                                  # loading it again would not change anything
+    if not done and not bot.switch_failed:               # one bad look at the list is not a missing army
+        bot.switch_failed = True
+        bot.go_village()
+        return
+    bot.switch_failed, bot.reloaded = False, True        # loading it again would not change anything
     if done:
         bot.want, bot.on_backup = None, not back
         bot.log.info("Loaded your saved army %s", name)

@@ -205,12 +205,12 @@ function attacks() {
   return [head("Attacks", village(draw)), el("div", {style: "margin-bottom:18px"}, picker), first, cards(true), cards(false), ...setup].filter(Boolean);
 }
 /* How much room this account has. The far right means everything its Town Hall allows. */
-const SPACES = [["troops", "Army camps", 100], ["spells", "Spells", 1], ["cc_troops", "Clan Castle troops", 10],
+const SPACES = [["troops", "Army camps", 20], ["spells", "Spells", 1], ["cc_troops", "Clan Castle troops", 10],
   ["cc_spells", "Clan Castle spells", 0], ["cc_sieges", "Clan Castle siege machines", 0]];
 function spaces(th) {
   const top = book.limits[th], has = k => prof.space[k] < 0 ? top[k] : Math.min(top[k], prof.space[k]);
-  return fold("space", "Army space", `${has("troops")} troops, ${has("spells")} spells`,
-    el("div", {class: "spaces"}, SPACES.map(([k, label, low]) => {
+  return fold("space", "Army space", `${has("troops")} troops` + (top.spells ? `, ${has("spells")} spells` : ""),
+    el("div", {class: "spaces"}, SPACES.filter(([k]) => top[k]).map(([k, label, low]) => {
       const have = has(k);
       const range = el("input", {type: "range", id: "sp-" + k, min: low, max: top[k], step: k === "cc_troops" ? 5 : 1, value: have, "aria-label": label});
       const out = el("input", {type: "number", id: "sn-" + k, min: low, max: top[k], value: have, "aria-label": label + " number"});
@@ -261,7 +261,7 @@ function unlocks(here) {
     await loadBook(); draw();
     document.getElementById("u-" + u)?.focus({preventScroll: true});
   });
-  const list = el("div", {class: "ticks"}, Object.keys(all).filter(u => inUse.has(u)).map(u => el("label", {},
+  const list = el("div", {class: "ticks"}, Object.keys(all).filter(u => inUse.has(u) && (book.first[u] ?? 0) <= level.home).map(u => el("label", {},
     el("input", {type: "checkbox", id: "u-" + u, checked: !locked.has(u), on: {change: e => set(u, e.target.checked)}}),
     picture(u), el("span", {}, u))));
   const own = [el("button", {on: {click: act(async () => { const r = await api("pictures", {}); toast("Put pictures named like dragon.png or rage.png in " + r.folder); })}}, "Open pictures folder"),

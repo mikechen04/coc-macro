@@ -36,7 +36,7 @@ class FakeGame:
         self.base_i, self.loot = 0, None
         self.army = army or [(13, "t"), (2, "t"), (1, "t"), (None, "s"), (None, "h"), (None, "h"), (None, "h"),
                              (1, "p"), (3, "p")]
-        self.res = {"home": {"gold": gold, "elixir": elixir, "dark": dark},
+        self.res = {"home": {"gold": gold, "elixir": elixir, **({"dark": dark} if dark is not None else {})},     # None: below Town Hall 7
                     "builder": {"gold": 900_000, "elixir": 400_000}}
         self.cap, self.walls, self.builders = cap, [list(w) for w in walls], builders
         self.full_bubbles = True
@@ -49,6 +49,7 @@ class FakeGame:
         self.health_bars = True
         self.camps = "htttttt"                          # Builder Base: hero and six camps
         self.saved, self.loaded, self.camp = {"Main": self.army}, "Main", ("280/280", "11/11")
+        self.clan = "30/45"                             # Clan Castle
         self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
         self.siege, self.other_siege, self.swapping = "Battle Blimp", None, False     # on the bar, and the clan's one
         self.saved_siege = {}                           # army name: its siege machine
@@ -168,9 +169,9 @@ class FakeGame:
     def finish(self):
         self.attacks += 1
         if self.place == "home":
-            for k in self.first:
+            for k in self.res["home"]:
                 top = getattr(self, "cap_dark", self.cap) if k == "dark" else self.cap
-                self.res["home"][k] = min(top, self.res["home"][k] + self.first[k] - self.loot[k])
+                self.res["home"][k] = min(top, self.res["home"][k] + self.first.get(k, 0) - self.loot.get(k, 0))
         else:
             self.res["builder"]["gold"] += 150_000
         self.go("results")
@@ -188,7 +189,7 @@ class FakeGame:
         s = self.state
         if self.popups and s == "village":
             return self.tap_popup(x, y)
-        gem_row = 234 if self.place == "home" else 171
+        gem_row = 48 + 62 * len(self.res[self.place])
         if s == "village" and self.near(x, y, 1720, gem_row, 150, 30):
             self.gems_spent += 1
         elif s == "village" and self.tree and self.near(x, y, 960, 890, 70, 70, "c"):
@@ -452,8 +453,12 @@ class FakeGame:
         self.d.text((px, py), t, font=f, fill=tuple(int(c * dim) for c in fill), anchor="mm",
                     stroke_width=max(1, round(3 * self.sp.s)), stroke_fill=(20, 20, 20))
 
+        box = self.d.textbbox((px, py), t, font=f, anchor="mm")
+        self.words.append((t, *(int(v) for v in box), dim))
+
     def rect(self, x, y, w, h, fill, anchor=None, r=12):
         x0, y0, x1, y1 = self.sp.box(x - w / 2, y - h / 2, w, h, anchor)
+        self.words = [t for t in self.words if not (x0 < (t[1] + t[3]) / 2 < x1 and y0 < (t[2] + t[4]) / 2 < y1)]    # covered
         self.d.rounded_rectangle((x0, y0, x1, y1), r * self.sp.s, fill=fill)
 
     def button(self, t, x, y, w=260, h=80, fill=GREEN, anchor=None, size=38):
@@ -506,7 +511,7 @@ class FakeGame:
             self.bubble(1100, 600, (205, 30, 190))
 
     def draw(self):
-        im = Image.new("RGB", self.size, (150, 160, 170))
+        im, self.words = Image.new("RGB", self.size, (150, 160, 170)), []        # words: what a perfect reader would see
         self.d = ImageDraw.Draw(im)
         s = self.state
         if s == "closed":
@@ -570,7 +575,7 @@ class FakeGame:
             self.button("Attack!", 1620, 918, 300, 70)
             self.text(self.camp[0], 700, 300, 32)
             self.text(self.camp[1], 700, 520, 32)
-            self.text("30/45", 700, 700, 32)
+            self.text(self.clan, 700, 700, 32)
             if s == "recipes":
                 self.rect(1140, 490, 550, 560, (70, 50, 40), "cc")
                 for i, name in enumerate(self.saved):
@@ -644,7 +649,7 @@ class FakeGame:
             self.d.polygon(pts, fill=(140, 130, 90))
             self.text("Available Loot:", 130, 90, 28)
             for y, k in ((128, "gold"), (176, "elixir"), (224, "dark")):
-                self.text(f"{self.loot[k]:,}".replace(",", " "), 180, y, 30)
+                k in self.loot and self.text(f"{self.loot[k]:,}".replace(",", " "), 180, y, 30)
             if self.state == "scout":
                 self.button("Next", 1775, 820, 230, 70, (250, 180, 50))
         elif self.state == "scout" and self.stage == 1:
@@ -688,6 +693,8 @@ class FakeGame:
                 f = ImageFont.load_default(max(9, round(30 * s)))
                 self.d.text((x + 18 * s, sp.y(938)), f"x{n}", font=f, fill=WHITE, anchor="mm",
                             stroke_width=max(1, round(3 * s)), stroke_fill=(20, 20, 20))
+                y = sp.y(938)
+                self.words.append((f"x{n}", int(x), int(y - 12 * s), int(x + 36 * s), int(y + 12 * s), 1.0))
 
     def draw_popup(self, p):
         self.rect(960, 480, 1100, 760, (215, 210, 195) if p not in ("reload", "device") else (28, 30, 34))

@@ -31,6 +31,7 @@ def make_server(manager, port=0):
             return {"backup": second["id"] if second else "",
                     "presets": presets.all_presets(m.edits.data, prof.get("locked"), prof.get("space")),
                     "limits": {th: presets.limits(th) for th in presets.TROOP_SPACE},
+                    "first": presets.FIRST,
                     "swaps": sorted({u for t in presets.SWAPS.values() for u in t} | presets.built_units()),
                     "pictures": config.pictures(u for t in units.values() for u in t),
                     "units": {k: {u: v[0] for u, v in t.items()} for k, t in units.items()}}

@@ -72,17 +72,13 @@ def read_profile(bot, where):
     return tag, level
 
 
-def camps(sc):
+def camps(sc, level=None):
     """{'troops': 280, 'spells': 11}: the most that fits, from the army screen."""
+    tops = [int(m.group(1)) for t in sc.texts if (m := re.search(r"\d{1,3}\s*/\s*(\d{1,3})(?!\d)", t.raw))]
     out = {}
-    for t in sc.texts:
-        m = re.search(r"\d{1,3}\s*/\s*(\d{1,3})(?!\d)", t.raw)
-        if m:
-            top = int(m.group(1))
-            if 100 <= top <= 400:
-                out["troops"] = top
-            elif top == 11:
-                out["spells"] = top
+    if tops and max(TROOP_SPACE.get(level, 0) / 2, 20) <= max(tops) <= 400:      # not the Clan Castle, which holds less
+        out["troops"] = max(tops)
+    out.update({"spells": n for n in tops if n in (2, 4, 6, 7, 8, 9, 10, 11)})
     return out
 
 

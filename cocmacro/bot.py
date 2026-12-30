@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from . import account, battle, walls
+from .presets import DARK_FROM
 from .adb import DeviceError
 from .screens import NEVER, RISKY_WORDS, SAFE_BUTTONS, classify, costs, tap_hint, village
 from .vision import Screen
@@ -55,6 +56,8 @@ class Bot:
         self.screen = None
         self.failures = 0
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
+        self.switch_failed = False                       # a saved army could not be loaded at the first try
+        self.low = False                                 # a home village without dark elixir, so below Town Hall 7
         self.next_collect, self.collected = {}, lambda: None      # when to collect next, kept between runs
         self.notes = set()
         self.stats = {"started": clock.time(), "attacks": 0, "searches": 0, "walls": 0,
@@ -315,7 +318,8 @@ class Bot:
             state = classify(sc)
             if state == "village":
                 self.mine = False
-                return village(self.measure(sc))
+                here = village(self.measure(sc))
+                return "home" if here == "builder" and self.low else here
             self.zoomed = False
             if state in ("unknown", "loading"):
                 self.waiting("your village", sc, state)
@@ -414,7 +418,7 @@ class Bot:
             s, now = sc.space.s, {}
             for y, v in sc.numbers(sc.space.box(1590, 20, 260, 240, "r")):
                 name = "gold" if y < 80 * s else "elixir" if y < 140 * s else "dark" if y < 205 * s else None
-                if name and not (name == "dark" and where == "builder"):
+                if name and not (name == "dark" and (where == "builder" or self.low)):
                     now.setdefault(name, v)
             if now == prev:
                 break
@@ -477,15 +481,29 @@ class Bot:
         self.tap_text(t)
         self.sleep(1.0)
 
+    def level_of_home(self):
+        """The Town Hall, or 0 when nobody said it yet."""
+        return self.preset_of("home")["level"] if self.cfg["setup_done"] else 0
+
+    def battle_menu(self):
+        """What the Battle button opens: 'attack_menu' at home, 'builder_menu' in the Builder Base."""
+        battle.open_menu(self)
+        state = classify(self.shot())
+        self.go_village()
+        return state
+
     def travel(self, to):
         """Sails to the other village. True when there. Only when two looks in a row are sure that this is the
         wrong one: if it is not clear, the mode you picked is trusted."""
+        self.low = False
         here = self.go_village()
         self.village_zoom()
         for _ in range(2):
             if here not in (to, None):
                 self.sleep(1)
                 here = self.go_village()
+        if here == "builder" and (to == "home" or self.level_of_home() < DARK_FROM) and self.battle_menu() == "attack_menu":
+            here, self.low = "home", True                # no dark elixir yet, so its resource list looks the same
         if here is None:
             self.once("which-village", "Could not tell which village this is, so it goes by the mode you picked")
             self.save_shot("which-village")
@@ -521,6 +539,9 @@ class Bot:
                 if state == "village":
                     if village(sc) == to:
                         return True
+                    if to == "home" and self.battle_menu() == "attack_menu":
+                        self.low = True
+                        return True
                 elif state not in ("unknown", "loading"):
                     self.handle(state, sc)
         self.once("boat", "Could not find the boat. Teach it on the Teach page so the macro can switch villages.")
@@ -530,7 +551,7 @@ class Bot:
     def is_full(self, where, res, gained, before):
         """Full when the amount you set is reached, or when loot came in but the storage did not grow."""
         caps = self.cfg["full"][where]
-        names = ["gold", "elixir"] + (["dark"] if where == "home" else [])
+        names = ["gold", "elixir"] + (["dark"] if where == "home" and not self.low else [])
         out = []
         for i, n in enumerate(names):
             share = self.screen.storage_share(i)

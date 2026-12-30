@@ -180,7 +180,10 @@ class Accounts:
             best = next(p["id"] for p in presets.BUILTIN if p["village"] == where and p["level"] == level)
             change = {"preset": {where: best}, **({"setup_done": False} if where == "home" else {})}
         top = space.get("troops")
-        if where == "home" and top:
+        if where == "home" and any(now["loot"][r] != v for r, v in presets.loot_for(level)["loot"].items()) and \
+                any(all(now["loot"][r] == v for r, v in presets.loot_for(th)["loot"].items()) for th in presets.TROOP_SPACE):
+            change.update(presets.loot_for(level))       # only when you never set limits yourself
+        if where == "home" and top and top * 2 >= presets.TROOP_SPACE[level]:
             change["space"] = {"troops": top if top < presets.TROOP_SPACE[level] else -1}
         self.m.set_profile(self.wid, change)
 

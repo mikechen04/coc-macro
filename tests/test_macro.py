@@ -87,10 +87,13 @@ def test_presets_fit_the_camps():
     everything = presets.all_presets({})
     for p in everything:
         if p["village"] == "home":
-            assert p["housing"] == {"troops": p["room"]["troops"], "spells": presets.SPELL_SPACE}, p["id"]
-            assert not p["resized"]
+            assert p["housing"] == {"troops": p["room"]["troops"], "spells": presets.SPELL_SPACE[p["level"]]}, p["id"]
+            assert not p["resized"] and not p["swapped"], p["id"]
+            assert not set(p["army"]) & presets.early(p["level"]), p["id"]       # nothing that this Town Hall cannot have
+            used = {s["unit"] for s in p["steps"] if "unit" in s}
+            assert set(p["army"]) - used <= set(presets.TANKS) | {"Archer", "Minion", "Headhunter", "Goblin", "Super Wall Breaker", "Barbarian"}, p["id"]
     levels = {(p["village"], p["level"]) for p in everything}
-    assert {("home", t) for t in range(12, 20)} | {("builder", b) for b in range(4, 11)} == levels
+    assert {("home", t) for t in range(3, 20)} | {("builder", b) for b in range(4, 11)} == levels
     assert "u13x8" in presets.get({}, "th12-main")["link"]
     with pytest.raises(ValueError):
         presets.clean_edit({"army": {"Dragon": 50}}, presets.get({}, "th12-main"))
@@ -99,7 +102,7 @@ def test_presets_fit_the_camps():
 def test_armies_fit_any_space():
     for troops, spells in ((100, 1), (240, 7), (255, 9), (279, 10)):
         for p in presets.all_presets({}, {"home": ["Rage Spell"]}, {"troops": troops, "spells": spells}):
-            if p["village"] == "home":
+            if p["village"] == "home" and p["level"] >= 12:
                 used = p["housing"]
                 assert troops - 1 <= used["troops"] <= troops and used["spells"] == spells, p["id"]
                 assert "Rage Spell" not in p["army"] and p["resized"]
@@ -120,7 +123,8 @@ def test_built_armies_use_only_what_you_have(locked):
         for p in made:
             assert not set(p["army"]) & set(locked) and not p["swapped"], p["id"]
             assert p["housing"] == {"troops": p["room"]["troops"], "spells": p["room"]["spells"]}, p["id"]
-            assert any(s["do"] == "spell" for s in p["steps"])
+            assert not set(p["army"]) & presets.early(p["level"]), p["id"]
+            assert any(s["do"] == "spell" for s in p["steps"]) or p["level"] < 5
     assert not [p for p in presets.all_presets({}, {"home": [c[2] for c in presets.AIR + presets.GROUND]}) if p["built"]]
 
 
@@ -1289,3 +1293,53 @@ def test_profiles_page_and_old_settings(tmp_path, monkeypatch):
 def test_close_names_do_not_share_a_profile(tmp_path):
     assert account.similar("aheriez", "aheriezi") and not account.similar("mike1", "mike2") and not account.similar("", "")
     assert account.read_tag([Text("#2PYLQGBR", 0, 0, 1, 1, 1.0)]) == "#2PYLQG8R" and account.read_tag([Text("#1 Clan", 0, 0, 1, 1, 1.0)]) == ""
+
+
+# ------------------------------------------------------------------ Town Hall 3 to 11
+def low(level, **more):
+    """A fake game of this Town Hall with its first built-in army loaded."""
+    p = next(p for p in presets.BUILTIN if p["village"] == "home" and p["level"] == level)
+    letter = {"troop": "t", "spell": "p", "siege": "s"}
+    cards = [(n, letter[presets.kind_of(u)]) for u, n in p["army"].items()]
+    heroes = 0 if level < 4 else 1 if level < 9 else 2 if level < 11 else 3
+    cards = [c for c in cards if c[1] == "t"] + [(None, "h")] * heroes + [c for c in cards if c[1] == "p"]
+    top, spells, clan = presets.TROOP_SPACE[level], presets.SPELL_SPACE[level], presets.CASTLE[level][0]
+    has = level >= presets.DARK_FROM
+    loot = {"gold": presets.LOOT[level] * 2, "elixir": presets.LOOT[level] * 2, **({"dark": 900} if has else {})}
+    game = {"army": cards, "dark": 5_000 if has else None, "bases": [{**loot, "gold": 1_000}, loot], "gold": 30_000, "elixir": 40_000,
+            "cap": 40 * presets.LOOT[level], "walls": ((presets.LOOT[level] // 4, 20),), **more}
+    texts = (f"{top}/{top}", f"{spells}/{spells}" if spells else ""), f"{clan}/{clan}"
+    return p["id"], game, texts
+
+
+@pytest.mark.parametrize("level", range(3, 12))
+def test_low_town_halls_farm(tmp_path, level):
+    size = (1920, 1080) if level % 2 else (1594, 900, 1.18)
+    pid, args, (camp, clan) = low(level, size=size)
+    game, bot = make(tmp_path, args, lambda g, b: b.stats["attacks"] >= 1, preset={"home": pid}, setup_done=True,
+                     **{"loot": presets.loot_for(level)["loot"]})
+    game.camp, game.clan = camp, clan
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    army = presets.get({}, pid)["army"]
+    assert bot.stats["attacks"] == 1 and bot.low == (level < 7) and bot.asked == [] and not bot.army_short
+    assert len(game.deployed) >= sum(n for u, n in army.items() if presets.kind_of(u) == "troop")
+    assert sum(1 for c in game.cards if c[1] == "p" and c[0]) == 0, game.cards
+
+
+@pytest.mark.parametrize("level", (3, 6))
+def test_low_town_hall_setup_and_travel(tmp_path, monkeypatch, level):
+    pid, args, (camp, clan) = low(level)
+    m, game, run = setup_world(tmp_path, monkeypatch, {"level": level}, **args)
+    game.camp, game.clan = camp, clan
+    b = m.workers["a"].bot
+    assert b.travel("home") and b.low and game.place == "home"       # not taken for the Builder Base
+    assert run() == ["level", "attacks", "army"]
+    prof = m.profile("a")
+    assert prof["preset"]["home"] == pid and prof["loot"]["gold"] == [presets.LOOT[level], 0] and prof["loot"]["dark"] == [0, 0]
+    assert prof["space"]["troops"] == -1 and b.resources("home").keys() == {"gold", "elixir"}
+    game.place, game.state = "builder", "village"
+    assert b.travel("home") and game.place == "home"
+    assert b.travel("builder") and game.place == "builder"
+    safe(game)
