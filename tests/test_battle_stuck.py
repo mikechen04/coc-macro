@@ -5,7 +5,7 @@ import pytest
 from cocmacro import battle, presets
 from cocmacro.bot import Stopped, Stuck
 from cocmacro.vision import Screen
-from test_macro import make
+from test_macro import know_siege, make
 
 
 def endless(bot, limit=1200):
@@ -112,3 +112,23 @@ def test_badly_read_menu_is_not_the_village(tmp_path, monkeypatch):
     game.go("village")
     battle.open_menu(bot)
     assert game.state == "attack_menu"
+
+
+def test_loot_that_was_not_readable_at_the_start(tmp_path, monkeypatch):
+    """The battle started by itself before the loot was read: it is read later, and nothing is given up."""
+    game, bot = make(tmp_path)
+    game.start_base()
+    monkeypatch.setattr(Screen, "find", lambda *a, **k: None)
+    reads = iter([{}, {}, {"gold": 0, "elixir": 900_000}] + [{"gold": 0, "elixir": 400_000}] * 3)
+    monkeypatch.setattr(battle, "read_loot", lambda sc: next(reads, {}))
+    monkeypatch.setattr(battle, "classify", lambda sc: "battle" if bot.clock.time() < end else "results")
+    left = []
+    monkeypatch.setattr(battle, "leave", lambda *a: left.append(1))
+    bot.do = lambda what, **k: said.append(what)
+    said, end = [], bot.clock.time() + 12
+    know_siege(game, bot, "Battle Blimp")
+    battle.drop_army(bot, presets.get({}, "th12-main"))
+    end = bot.clock.time() + 12
+    taken = battle.watch(bot, {}, bot.clock.time(), presets.get({}, "th12-main"))
+    assert taken["elixir"] == 500_000 and taken["gold"] == 0 and not left
+    assert said[-1].startswith("Fighting: 44%")

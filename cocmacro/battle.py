@@ -809,6 +809,7 @@ def watch(bot, first, start, preset):
     """Watches the fight and leaves once the loot left is below your limit."""
     from .bot import Stuck
     rules = bot.cfg["loot"]
+    first = dict(first)
     left, last_change = dict(first), bot.clock.time()
     limit = rules["end_percent"] / 100
     timer_done = False
@@ -826,11 +827,14 @@ def watch(bot, first, start, preset):
         if state == "unknown":
             bot.waiting("the battle to go on", sc, state)
         if state == "battle":
-            seen = {r: v for r, v in read_loot(sc).items() if v <= left.get(r, 0)}      # loot only goes down
+            seen = read_loot(sc)
+            for r in seen.keys() - left.keys():          # it could not be read when the battle started
+                first[r] = left[r] = seen[r]
+            seen = {r: v for r, v in seen.items() if v <= left[r]}       # loot only goes down
             if any(v < left[r] for r, v in seen.items()):
                 last_change = now
             left.update(seen)
-        share = worth(left) / max(1, worth(first))
+        share = worth(left) / worth(first) if worth(first) else 1
         bot.do(f"Fighting: {share:.0%} of the loot is left", quiet=True)
         if state == "battle":
             d = bot.drop
