@@ -187,8 +187,8 @@ class Manager:
         self.settings = config.Store("settings.json", {"app": {"adb": "", "ld_dir": ""}, "last": []})
         app = self.settings.data["app"]
         app.update({k: app[k] if isinstance(app.get(k), str) else "" for k in ("adb", "ld_dir")})
-        self.settings.data["last"] = [e for e in self.settings.data["last"] if isinstance(e, dict) and
-                                      all(isinstance(e.get(k), str) for k in ("id", "name", "serial", "kind"))]
+        self.settings.data["last"] = [{"serial": "", "kind": "Android", **e} for e in self.settings.data["last"]
+                                      if isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("id", "name"))]
         self.edits = config.Store("presets.json", {})
         self.edits.data = presets.good_edits(self.edits.data)
         self.profiles = Profiles(self.settings, config.Store("stats.json", {}).data)

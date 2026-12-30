@@ -10,6 +10,7 @@ from .presets import SPELL_SPACE, TROOP_SPACE, TROOPS, in_order, kind_of, role
 from .screens import attack_button, classify, end_button, normal_match
 from .vision import key
 
+LONG_WAITS = ("maintenance", "break", "other_device", "under_attack")      # they do not count as being stuck
 LOOT = ("gold", "elixir", "dark")
 DARK_WORTH = 60          # 1 dark elixir counts like 60 gold when loot is added up
 # The buildable diamond when fully zoomed out, on the 1920x1080 reference screen.
@@ -352,7 +353,7 @@ def open_menu(bot):
 def start_search(bot):
     from .bot import Fatal, Stuck
     bot.do("Opening the attack menu")
-    end, army_taps, normal, unsure = bot.clock.time() + 100, 0, False, 0
+    end, army_taps, normal, unsure, lost = bot.clock.time() + 100, 0, False, 0, 0
     while bot.clock.time() < end:
         sc = bot.shot()
         state = classify(sc)
@@ -408,9 +409,16 @@ def start_search(bot):
             raise Fatal("Your army is empty. Load the preset's army on the Attacks page first.")
         elif state in ("unknown", "loading"):
             bot.waiting("a base to show up", sc, state)
-            bot.sleep(1.5)                               # clouds while searching
+            lost = lost + 1 if state == "unknown" and not bot.mine else 0
+            if lost > 3:                                 # nothing was searched yet, so these are not the clouds
+                bot.handle(state, sc, lost)
+            else:
+                bot.sleep(1.5)                           # clouds while searching
         else:
+            before = bot.clock.time()
             bot.handle(state, sc)
+            if state in LONG_WAITS:
+                end += bot.clock.time() - before
     raise Stuck("The search did not start")
 
 
@@ -944,7 +952,7 @@ def builder_attack(bot, preset):
     """One Builder Base attack, always played to the end of both stages."""
     from .bot import Fatal, Stuck
     bot.do("Opening the Builder Base attack menu")
-    start, stage, fighting_since, hero, last_ability = bot.clock.time(), 0, 0, None, 0
+    start, stage, fighting_since, hero, last_ability, lost = bot.clock.time(), 0, 0, None, 0, 0
     bot.bb_icons = None
     while bot.clock.time() - start < 480:
         sc = bot.shot()
@@ -981,9 +989,15 @@ def builder_attack(bot, preset):
             break
         elif state in ("unknown", "loading"):
             bot.waiting("the Builder Base battle", sc, state)
-            bot.sleep(1.5)
+            lost = lost + 1 if state == "unknown" and not bot.mine else 0
+            if lost > 3:
+                bot.handle(state, sc, lost)
+            else:
+                bot.sleep(1.5)
         else:
             bot.handle(state, sc)
+            if state in LONG_WAITS:
+                start += bot.clock.time() - now
     else:
         raise Stuck("The Builder Base battle did not end")
     bot.stats["attacks"] += 1

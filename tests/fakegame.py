@@ -85,6 +85,7 @@ class FakeGame:
 
     def stop_game(self):
         self.open, self.state = False, "closed"
+        self.popups = [p for p in self.popups if p not in ("reload", "device")]       # a new start connects again
 
     def zoom_out(self, times=2):
         self.zooms += 1
