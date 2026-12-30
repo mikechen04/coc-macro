@@ -58,6 +58,12 @@ class FakeGame:
     def connect(self):
         pass
 
+    def booted(self):
+        return True
+
+    def launch(self, restart=False):
+        return None
+
     def game_in_front(self):
         return self.open
 

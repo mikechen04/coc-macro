@@ -470,27 +470,33 @@ class Bot:
 
     def open_emulator(self):
         """Connects. An LDPlayer copy that is closed gets opened first. Gives up with the reason, never hangs."""
-        try:
-            return self.dev.connect()
-        except DeviceError as e:
-            why, did = str(e), self.dev.launch()
-            if not did:
-                raise
-        what, seconds = did
-        self.do(what)
-        self.log.info("%s", what)
-        end = self.clock.time() + seconds
-        while self.clock.time() < end:
-            self.sleep(4)
+        def reason():
+            """Why it is not ready yet, or "" when it is."""
             try:
                 self.dev.connect()
-                if self.dev.booted():
-                    self.sleep(8)
-                    return None
-                why = "Android inside LDPlayer did not finish starting."
+                return "" if self.dev.booted() else "Android inside LDPlayer did not finish starting."
             except DeviceError as e:
-                why = str(e)
-        self.log.warning("%s", self.dev.report())
+                return str(e)
+        why = reason()
+        if not why:
+            return
+        for restart in (False, True):
+            did = self.dev.launch(restart)
+            if not did:
+                raise DeviceError(why)
+            what, seconds = did
+            self.do(what)
+            self.log.info("%s", what)
+            end = self.clock.time() + seconds
+            while self.clock.time() < end:
+                self.sleep(4)
+                why = reason()
+                if not why:
+                    self.sleep(8)
+                    return
+            self.log.warning("%s", self.dev.report())
+            if seconds > 45 or "Allow USB" in why:       # already opened fresh, or it only needs a tap from you
+                break
         raise Fatal(f"Could not connect to LDPlayer. {why}")
 
     def run(self):
@@ -500,13 +506,15 @@ class Bot:
             self.want = "main"                       # last time ended on the backup army
         self.open_emulator()
         self.log.info("Started in %s mode", "Home Village" if where == "home" else "Builder Base")
-        if not self.dev.game_in_front():
-            self.do("Opening the game")
-            self.dev.start_game()
-            self.sleep(15)
-        arrived = False
+        arrived = opened = False
         while True:
             try:
+                if not opened:
+                    if not self.dev.game_in_front():
+                        self.do("Opening the game")
+                        self.dev.start_game()
+                        self.sleep(15)
+                    opened = True
                 if not arrived:
                     if not self.travel(where):
                         raise Fatal("Could not switch villages. Sail there by hand or teach the boat on the Teach page.")
@@ -534,6 +542,6 @@ class Bot:
                 self.log.warning("Emulator problem: %s Trying again in 20 s.", e)
                 self.sleep(20)
                 try:
-                    self.dev.connect()
-                except DeviceError:
+                    self.open_emulator()
+                except DeviceError:                      # another emulator: try again in the next round
                     pass

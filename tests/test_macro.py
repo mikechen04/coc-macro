@@ -414,7 +414,7 @@ def test_start_opens_ldplayer(tmp_path, wakes):
         if not (opened and wakes and bot.clock.time() > opened[0] + 20):
             raise adb.DeviceError("not connected")
     game.connect, game.booted = connect, lambda: True
-    game.launch = lambda: opened.append(bot.clock.time()) or ("Opening LDPlayer", 150)
+    game.launch = lambda restart: opened.append(bot.clock.time()) or ("Opening LDPlayer", 150)
     game.report = lambda: "report"
     if wakes:
         bot.open_emulator()
@@ -422,6 +422,61 @@ def test_start_opens_ldplayer(tmp_path, wakes):
         with pytest.raises(Fatal, match="Could not connect to LDPlayer. not connected"):
             bot.open_emulator()
     assert len(opened) == 1
+
+
+def test_restarts_ldplayer_that_does_not_answer(tmp_path):
+    """Open, ADB on, but silent (the setting was changed without a restart): one restart, then a clear stop."""
+    for works in (True, False):
+        game, bot = make(tmp_path)
+        calls = []
+
+        def connect():
+            if not (works and True in calls):
+                raise adb.DeviceError("silent")
+        game.connect, game.report = connect, lambda: "report"
+        game.launch = lambda restart: calls.append(restart) or (("Restarting", 180) if restart else ("Connecting", 45))
+        if works:
+            bot.open_emulator()
+        else:
+            with pytest.raises(Fatal, match="silent"):
+                bot.open_emulator()
+        assert calls == [False, True] and bot.clock.time() - 1000 < 260
+
+
+def test_connection_lost_at_the_start(tmp_path):
+    game, bot = make(tmp_path, None, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
+    real, lost = game.game_in_front, [1]
+
+    def front():
+        if lost:
+            raise adb.DeviceError(f"lost {lost.pop()}")
+        return real()
+    game.game_in_front = front
+    with pytest.raises(Stopped):
+        bot.run()
+    assert bot.stats["attacks"] == 1
+
+
+def test_android_errors_are_not_a_lost_connection(tmp_path, monkeypatch):
+    exe = tmp_path / "adb.exe"
+    exe.write_text("")
+    answers, sent = {"monkey": (127, "", "/system/bin/sh: monkey: inaccessible or not found"), "pm": (0, "package:/x.apk", ""),
+                     "cmd": (0, "priority=0\ncom.supercell.clashofclans/com.x.Game", "")}, []
+
+    def run(cmd, timeout=15, text=True):
+        sent.append(cmd[-1])
+        return subprocess.CompletedProcess(cmd, *answers.get(cmd[-1].split()[0], (0, "", "")))
+    monkeypatch.setattr(adb, "_run", run)
+    dev = adb.Device("emulator-5554", str(exe))
+    dev.start_game()
+    assert sent[-1] == "am start -n com.supercell.clashofclans/com.x.Game"
+    answers["pm"] = (1, "", "")
+    with pytest.raises(adb.DeviceError, match="not installed"):
+        dev.start_game()
+    for text in ("error: device 'emulator-5554' not found", "adb.exe: device offline", "adb: no devices/emulators found"):
+        answers["wm"] = (1, "", text)
+        with pytest.raises(adb.DeviceError, match="was lost"):
+            dev.size()
 
 
 def test_fuller_storage_pays_for_walls(tmp_path):

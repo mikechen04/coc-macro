@@ -74,6 +74,8 @@ def make_server(manager, port=0):
             m.worker(d["id"]).device().open_link(p["link"])
             return {}
         if path == "resolution":
+            if m.worker(d["id"]).state != "stopped":
+                raise ValueError("Press Stop first. Changing the size restarts LDPlayer.")
             w, h, dpi = (int(d[k]) for k in ("w", "h", "dpi"))
             if not (640 <= h <= 2160 or 640 <= w <= 3840) or not 960 <= w <= 3840 or not 540 <= h <= 2160 or w <= h:
                 raise ValueError("Use a wide size between 960x540 and 3840x2160")

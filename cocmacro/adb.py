@@ -109,6 +109,8 @@ def parse_list2(text):
     return out
 
 
+ADB_LOST = re.compile(r"^(error|adb(\.exe)?): .*(not found|offline|no devices|unauthorized|closed|protocol fault|"
+                      r"cannot connect|connection reset).*", re.M)
 ADB_KEY = re.compile(rb'("basicSettings\.adbDebug"\s*:\s*)(\d+|true|false)')
 
 
@@ -197,8 +199,9 @@ class Device:
 
     def shell(self, command, timeout=15):
         p = self._cmd("shell", command, timeout=timeout)
-        if p.returncode and ("not found" in p.stderr or "offline" in p.stderr or "no devices" in p.stderr):
-            raise DeviceError(f"{self.serial} is not connected")
+        lost = ADB_LOST.search(p.stderr) if p.returncode else None      # not "monkey: not found" from Android itself
+        if lost:
+            raise DeviceError(f"The connection to {self.serial} was lost ({lost.group(0).strip()}).")
         return p.stdout + p.stderr
 
     def _ld(self, *args):
@@ -207,13 +210,14 @@ class Device:
     def _running(self):
         return any(r["running"] and r["index"] == self.ld_index for r in ld_list(self.ld_dir))
 
-    def launch(self):
+    def launch(self, restart=False):
         """Gets this LDPlayer copy open with ADB on. Returns what it did and how many seconds that can take, or
         None when it is not an LDPlayer or its folder is unknown."""
         if self.ld_index is None or not self.ld_dir:
             return None
         path, running = ld_config(self.ld_dir, self.ld_index), self._running()
-        if path and adb_setting(path) == 0:              # LDPlayer 14 can come with ADB off and the setting hidden
+        off = bool(path) and adb_setting(path) == 0      # LDPlayer 14 can come with ADB off and the setting hidden
+        if off or restart:
             if running:
                 self._ld("quit")
                 for _ in range(30):
@@ -221,11 +225,13 @@ class Device:
                     if not self._running():
                         break
                 else:
-                    raise DeviceError("ADB is off in LDPlayer and it could not be restarted. Close LDPlayer, then press Start.")
+                    raise DeviceError("LDPlayer needs a restart, but it did not close. Close it yourself, then press Start.")
                 time.sleep(2)                            # it saves its settings while closing
-            turn_on_adb(path)
+            if off:
+                turn_on_adb(path)
             self._ld("launch")
-            return "Turned on ADB in LDPlayer, which needs a restart", 180
+            return ("Turned on ADB in LDPlayer, which needs a restart" if off else
+                    "Restarting LDPlayer once, because it does not answer"), 180
         if running:
             return "Connecting to LDPlayer", 45
         self._ld("launch")
@@ -354,7 +360,14 @@ class Device:
         return PACKAGE in out
 
     def start_game(self):
-        self.shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+        out = self.shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+        if "injected: 1" in out:
+            return
+        if "package:" not in self.shell(f"pm path {PACKAGE}"):
+            raise DeviceError("Clash of Clans is not installed in this LDPlayer copy.")
+        name = (self.shell(f"cmd package resolve-activity --brief {PACKAGE}").split() or [""])[-1]
+        if "/" in name:                                  # an Android without the monkey tool
+            self.shell(f"am start -n {name}")
 
     def stop_game(self):
         self.shell(f"am force-stop {PACKAGE}")
