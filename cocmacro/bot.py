@@ -438,6 +438,11 @@ class Bot:
         sc = self.shot()
         spots = sc.bubbles()
         for spot in spots.values():
+            if any(t.key in NEVER for t in self.shot().texts):       # the last tap selected something: let go of it first
+                self.tap_ref(*SAFE_SPOT[where])
+                self.sleep(0.8)
+                if any(t.key in NEVER for t in self.shot().texts):
+                    break
             self.tap(spot)
             self.sleep(0.5)
         extras = {"home": (("loot_cart", "Collect"),),
