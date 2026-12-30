@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import time
@@ -196,20 +197,70 @@ def discover(adb="", ld_dir="", probe=False):
     return found
 
 
+class Direct:
+    """Talks to the running ADB server itself. Starting adb.exe for every tap and picture costs much more time than
+    the tap does. None when the server cannot be reached, then adb.exe is used, which also starts the server."""
+
+    def __init__(self, port=5037):
+        self.port, self.rest = port, 0.0                 # rest: do not try before this time
+
+    def ask(self, serial, service, timeout):
+        if time.monotonic() < self.rest:
+            return None
+        begun = False
+        try:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=0.5) as s:
+                s.settimeout(timeout)
+                for words in (f"host:transport:{serial}", service):
+                    line = words.encode()
+                    s.sendall(b"%04x" % len(line) + line)
+                    if self._exactly(s, 4) != b"OKAY":
+                        why = self._exactly(s, int(self._exactly(s, 4), 16)).decode("utf-8", "replace")
+                        raise DeviceError(f"The connection to {serial} was lost ({why}).")
+                begun, out = True, bytearray()
+                while True:
+                    part = s.recv(1 << 20)
+                    if not part:
+                        return bytes(out)
+                    out += part
+        except TimeoutError as e:
+            raise DeviceError("The emulator did not answer in time") from e
+        except (OSError, ValueError) as e:               # no server, or it went away: adb.exe says what is wrong
+            if begun:                                    # Android has it already, and nothing may be tapped twice
+                raise DeviceError(f"The connection to {serial} was lost ({e}).") from e
+            self.rest = time.monotonic() + 30
+            return None
+
+    @staticmethod
+    def _exactly(s, n):
+        out = b""
+        while len(out) < n:
+            part = s.recv(n - len(out))
+            if not part:
+                raise ConnectionResetError
+            out += part
+        return out
+
+
 class Device:
+    direct = Direct()
+
     def __init__(self, serial, adb="", ld_dir="", ld_index=None):
         self.adb = find_adb(adb, ld_dir)
         self.serial = serial
         self.ld_dir, self.ld_index = ld_folder(ld_dir), ld_index
         if not self.adb:
             raise DeviceError("adb.exe was not found. Set your emulator's adb.exe or your LDPlayer folder on the Emulators page.")
-        self._pinch, self._offline = None, 0
+        self._pinch, self._offline, self._touch, self._sent = None, 0, {}, set()
 
     # --- basics
     def _cmd(self, *args, timeout=15, text=True):
         return _run([self.adb, "-s", self.serial, *args], timeout, text)
 
     def shell(self, command, timeout=15):
+        out = self.direct.ask(self.serial, "shell:" + command, timeout)
+        if out is not None:
+            return out.decode("utf-8", "replace").replace("\r\n", "\n")
         p = self._cmd("shell", command, timeout=timeout)
         lost = ADB_LOST.search(p.stderr) if p.returncode else None      # not "monkey: not found" from Android itself
         if lost:
@@ -292,6 +343,7 @@ class Device:
             found = next((n for n in names if n in online), None)
             if found:
                 self.serial, self._offline = found, 0
+                self._touch, self._sent = {}, set()      # it may have been restarted
             return bool(found)
         if ready():
             return
@@ -336,8 +388,9 @@ class Device:
 
     def screenshot(self):
         """The screen as a BGR picture."""
-        p = self._cmd("exec-out", "screencap", timeout=20, text=False)
-        raw = p.stdout
+        raw = self.direct.ask(self.serial, "exec:screencap", 20)
+        if not raw:
+            raw = self._cmd("exec-out", "screencap", timeout=20, text=False).stdout
         if len(raw) > 16:
             w, h = struct.unpack("<II", raw[:8])
             head = len(raw) - w * h * 4
@@ -393,10 +446,14 @@ class Device:
                                                   if w not in dead and (w != "ld" or self._ld_exe())]
         for way in ways:
             try:
-                touch = parse_touch(self._as(way, "getevent -pl"))
+                touch = self._touch.get(way) or parse_touch(self._as(way, "getevent -pl"))
                 if not touch:
                     continue
-                self.shell(f"echo '{pinch_script(*touch, inward=inward)}' > {PINCH_FILE}")
+                self._touch[way] = touch
+                script = pinch_script(*touch, inward=inward)
+                if script not in self._sent:             # written once, then only started
+                    self.shell(f"echo '{script}' > {PINCH_FILE}")
+                    self._sent = {script}
                 for _ in range(times):
                     if self._as(way, f"sh {PINCH_FILE}").strip():      # it only prints when something went wrong
                         break

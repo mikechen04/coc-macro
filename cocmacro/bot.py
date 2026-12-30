@@ -13,7 +13,7 @@ from . import account, battle, walls
 from .presets import DARK_FROM
 from .adb import DeviceError
 from .screens import NEVER, RISKY_WORDS, SAFE_BUTTONS, classify, costs, tap_hint, village
-from .vision import Screen
+from .vision import Known, Reader, Screen
 
 BUILD_BUTTON = (1815, 975)
 SAFE_SPOT = {"home": (1850, 650), "builder": (1640, 470), None: (1850, 650)}   # empty forest: deselects things
@@ -50,7 +50,8 @@ class Bot:
         self.began, self.empty = self.ticks(), 0         # empty = tries in a row without a battle
         self.stop_flag = self.pause_flag = False
         self.action = "Starting"
-        self.screen = None
+        self.screen, self.known = None, Known()
+        self.looks, self.read_before = [0, 0.0], tuple(Reader.spent)      # screenshots and the seconds they took
         self.failures = self.refused = self.backed = 0
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
         self.switch_failed = False                       # a saved army could not be loaded at the first try
@@ -143,8 +144,17 @@ class Bot:
 
     def shot(self):
         self.check()
-        self.screen = Screen(self.dev.screenshot(), ui=self.ui)
+        begin = time.perf_counter()
+        self.screen = Screen(self.dev.screenshot(), ui=self.ui, known=self.known)
+        self.looks[0] += 1
+        self.looks[1] += time.perf_counter() - begin
         return self.screen
+
+    def speed(self):
+        """For the log: what looking at the game costs on this PC."""
+        n, took = self.looks
+        reads, reading = (now - was for now, was in zip(Reader.spent, self.read_before))
+        return f"Speed on this PC: a screenshot takes {took / max(1, n):.2f} s, reading {reading / max(1, n):.2f} s ({n} screenshots, {reads} pieces read)"
 
     def measure(self, sc):
         """Learns how big this emulator draws the game's buttons. Returns the village screen to go on with."""
