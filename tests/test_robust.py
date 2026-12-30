@@ -272,6 +272,18 @@ def test_other_screen_sizes(size):
     assert [counts.get(x) for x in xs] == [c[2] for c in game.cards]
 
 
+@pytest.mark.parametrize("words,state", [("After the maintenance break", "maintenance"), ("A new version is here", "update"),
+                                         ("Take a break with new skins", "break")])
+def test_news_is_not_the_real_thing(words, state):
+    """A news window with these words has an X. The real screens have none, and those stop the macro or make it wait."""
+    game = FakeGame(Clock(), popups=["news"])
+    sc = Screen(game.draw())
+    sc.add([Text(words, 500, 400, 400, 30)])
+    assert classify(sc) == "window"
+    sc = Screen(np.full((900, 1600, 3), 60, np.uint8), [Text(words, 500, 400, 400, 30)])
+    assert classify(sc) == state
+
+
 # ------------------------------------------------------------------ damaged files
 @pytest.mark.parametrize("text", ["null", "[]", '"x"', "{", "", "\0\0\0\0", '{"last": 5, "profiles": [], "app": null}', "{}",
                                   '{"last": [{"name": "no id"}, 3], "app": {"hotkeys": {"start": "F99"}}}',
