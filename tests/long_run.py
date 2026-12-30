@@ -1,6 +1,6 @@
 """Hours of pretend farming in a few minutes, with everything going wrong now and then. Not part of the test run:
 
-    python tests/long_run.py [home|builder] [hours] [seed]
+    python tests/long_run.py [home|builder] [hours] [seed] [trouble]
 
 The words on the screen come straight from the drawing, so only finding and deciding is tested, not the text reader."""
 
@@ -153,9 +153,10 @@ if __name__ == "__main__":
     where = sys.argv[1] if len(sys.argv) > 1 else "home"
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 8
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    trouble = float(sys.argv[4]) if len(sys.argv) > 4 else 1
     logging.basicConfig(level=logging.INFO, format="%(message)s", filename=f"/tmp/long-{where}-{seed}.log", filemode="w")
     t = time.time()
-    game, bot, stops, total = play(where, hours, seed)
+    game, bot, stops, total = play(where, hours, seed, trouble)
     print(where, seed, f"{time.time() - t:.0f}s", dict(total))
     print("  trouble:", dict(game.seen), "walls", game.walls_done)
     print("  BAD:", {k: v for k, v in (("gems", game.gems_spent), ("obstacles", game.obstacles_removed), ("quits", game.quits),
