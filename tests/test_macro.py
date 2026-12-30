@@ -26,7 +26,7 @@ SIZES = [(1600, 900), (1280, 720), (1920, 1080), (2160, 1080), (1594, 900, 1.18)
 def make(tmp_path, game_args=None, stop=None, **settings):
     clock = Clock()
     game = FakeGame(clock, **(game_args or {}))
-    cfg = config.merge(config.DEFAULTS, settings)
+    cfg = config.merge(config.merge(config.DEFAULTS, {"simple": False}), settings)
     bot = Bot(game, cfg, lambda w: presets.get({}, cfg["preset"][w]), Taught(str(tmp_path / "t")),
               logging.getLogger("test"), None, clock)
     if game.state != "village":                          # it is measured in the village
@@ -44,11 +44,13 @@ def make(tmp_path, game_args=None, stop=None, **settings):
     return game, bot
 
 
-def know_siege(game, bot, name):
-    """The siege machine on the bar is `name`, and it was confirmed before."""
-    game.siege, game.level = name, 0
-    sc = Screen(game.draw(), ui=game.sp.ui)
-    bot.taught.add_siege(name, sc.siege_picture(next(x for x in sc.cards() if sc.is_siege(x))))
+def load(game, bot):
+    """Loads bot.want, like start_search does it."""
+    for _ in range(4):
+        game.go("army")
+        battle.switch_army(bot, bot.shot())
+        if not bot.want:
+            return
 
 
 def safe(game):
@@ -378,29 +380,27 @@ def test_loads_the_backup_army(tmp_path, size, saved):
     game, bot = make(tmp_path, {"size": size})
     bot.ui = game.sp.ui
     if saved:
-        game.saved["Backup"] = [(14, "t")]
+        game.saved["Sakura 2"] = [(14, "t")]
     game.go("army")
     bot.want = "backup"
     if not saved:
-        battle.switch_army(bot, bot.shot())              # looks a second time before it gives up
-        game.go("army")
-        with pytest.raises(Fatal, match='"Backup" could not be loaded'):
-            battle.switch_army(bot, bot.shot())
+        with pytest.raises(Fatal, match='"Sakura 2" could not be loaded'):
+            load(game, bot)
         return
-    battle.switch_army(bot, bot.shot())
-    assert game.loaded == "Backup" and bot.on_backup and bot.want is None
-    bot.want = "main"
-    battle.switch_army(bot, bot.shot())
-    assert game.loaded == "Main" and not bot.on_backup
+    load(game, bot)
+    assert game.loaded == "Sakura 2" and bot.on_backup
+    bot.want, game.army = "main", [(30, "t"), (2, "p")]
+    load(game, bot)
+    assert game.loaded == "Sakura 1" and not bot.on_backup
     safe(game)
 
 
 def test_bad_attacks_switch_then_stop(tmp_path):
     game, bot = make(tmp_path, walls={"home": False}, safety={"max_bad": 1}, loot={"stall_seconds": 5})
     second = presets.get({}, "th12-built-witch")
-    game.saved["Backup"] = [(n, "t") for u, n in second["army"].items() if u in presets.TROOPS] + [(None, "s"), (None, "h")] + \
+    game.saved["Sakura 2"] = [(n, "t") for u, n in second["army"].items() if u in presets.TROOPS] + [(None, "s"), (None, "h")] + \
         [(n, "p") for u, n in second["army"].items() if u in presets.SPELLS]
-    game.saved_siege = {"Main": "Battle Blimp", "Backup": "Wall Wrecker"}
+    game.saved_siege = {"Sakura 1": "Battle Blimp", "Sakura 2": "Wall Wrecker"}
     bot.backup_of = lambda: second
     said = []
     bot.alert = said.append
@@ -413,7 +413,7 @@ def test_bad_attacks_switch_then_stop(tmp_path):
     game.tick = little_loot
     with pytest.raises(Fatal, match="with the backup army too"):
         bot.run()
-    assert bot.stats["attacks"] == 4 and game.loaded == "Backup" and len(said) == 1
+    assert bot.stats["attacks"] == 4 and game.loaded == "Sakura 2" and len(said) == 1
     safe(game)
 
 
@@ -537,7 +537,7 @@ def test_hero_abilities_when_low(tmp_path, monkeypatch, size):
     monkeypatch.setattr(battle, "read_loot", lambda sc: dict(game.loot))
     monkeypatch.setattr(Screen, "find", lambda *a, **k: None)
     preset, start = presets.get({}, "th12-main"), bot.clock.time()
-    know_siege(game, bot, "Battle Blimp")
+    game.siege, game.level = "Battle Blimp", 0
     battle.drop_army(bot, preset)
     battle.watch(bot, dict(game.first), start, preset)
     assert len(game.ability_health) == bot.stats["heroes"] == 3
@@ -650,7 +650,7 @@ def test_drops_top_right_and_aims_spells(tmp_path):
     game.start_base()
     spot = (800, 400)
     bot.taught.find = lambda name, sc: spot if name == "air_defense" else None
-    know_siege(game, bot, "Siege Barracks")
+    game.siege, game.level = "Siege Barracks", 0
     battle.drop_army(bot, presets.get({}, "th16-dragons"))
     assert game.deployed_bad == 0 and all(x > 800 and y < 460 for x, y in game.deployed)
     xs = [x for x, _ in game.deployed]
@@ -931,7 +931,7 @@ def test_leaves_early_when_end_battle_is_read_as_two_words(tmp_path, monkeypatch
     monkeypatch.setattr(battle, "leave", flaky)
     bot.go_village()
     battle.home_attack(bot, bot.preset_of("home"))
-    assert len(tries) == 3 and "so the battle ends here" in caplog.text      # the first base is left to ask about the siege
+    assert len(tries) == 2 and "so the battle ends here" in caplog.text
     safe(game)
 
 
@@ -1016,7 +1016,7 @@ def test_loads_its_own_army_before_the_first_attack(tmp_path, size, caplog):
     game.army, game.loaded = WITCHES, "?"
     with pytest.raises(Stopped):
         bot.run()
-    assert game.loaded == "Main" and bot.asked == []
+    assert game.loaded == "Sakura 1" and bot.asked == []
     assert "Lined up in" in caplog.text
     safe(game)
 
@@ -1024,7 +1024,7 @@ def test_loads_its_own_army_before_the_first_attack(tmp_path, size, caplog):
 def test_never_attacks_with_the_wrong_army(tmp_path):
     game, bot = make(tmp_path, walls={"home": False})
     game.army, game.saved = [(40, "t"), (3, "t"), (None, "h"), (2, "p")], {}
-    with pytest.raises(Fatal, match="troops on the bar are 40, 3"):
+    with pytest.raises(Fatal, match="none of the armies"):
         bot.run()
     assert game.deployed == game.spells == [] and "CopyArmy" in game.links[-1]
     safe(game)
@@ -1110,7 +1110,7 @@ def test_stops_dropping_when_the_battle_is_gone(tmp_path):
     """The game can throw you back to the village in the middle of a drop. Nothing is tapped there."""
     game, bot = make(tmp_path)
     game.start_base()
-    know_siege(game, bot, "Battle Blimp")
+    game.siege, game.level = "Battle Blimp", 0
     game.trees, real, taps = True, game.tap, []
 
     def tap(x, y):
@@ -1202,18 +1202,40 @@ def test_setup_asks_once_for_each_account(tmp_path, monkeypatch, size):
     assert m.profiles.view() == [{"id": "p1", "name": "Chief", "tag": "#2PYLQG8R", "th": 12, "bh": 0}]
     m.set_profile("a", {"loot": {"gold": [777, 0]}, "locked": {"home": ["Dragon Rider"]}})
     assert run() == [] and game.windows == 1             # known: straight on
-    m.profiles.taught("a").add_siege("Battle Blimp", np.zeros((75, 80, 3), np.uint8))
+    m.profiles.taught("a").save("loot_cart", np.zeros((75, 80, 3), np.uint8), (0, 0, 60, 60))
     game.name, game.tag, game.hall, game.camp = "Other One", "#PQ0LYRC2", 16, ("320/320", "11/11")
     answers["level"] = 16                                # 320 fits 15 and 16, so nothing is suggested
     assert run() == ["level", "attacks", "army"]
     prof = m.profile("a")
     assert presets.get({}, prof["preset"]["home"])["level"] == 16 and prof["locked"]["home"] == []
-    assert prof["loot"] == config.DEFAULTS["loot"] and m.profiles.taught("a").sieges() == []
+    assert prof["loot"] == config.DEFAULTS["loot"] and m.profiles.taught("a").have() == []
     game.name, game.hall = "Chief", 12                   # and back: its own settings return by themselves
     assert run() == []
     prof = m.profile("a")
     assert prof["preset"]["home"] == "th12-main" and prof["loot"]["gold"] == [777, 0] and prof["locked"]["home"] == ["Dragon Rider"]
     safe(game)
+
+
+def test_a_misread_name_is_still_the_same_account(tmp_path, monkeypatch):
+    """The reader made CHINA of a name that it had read right before."""
+    m, game, run = setup_world(tmp_path, monkeypatch, {})
+    game.name = "aheriez"
+    run()
+    real, wrong = account.Seen.__init__, ["CHINA"]
+
+    def misread(self, sc):
+        real(self, sc)
+        self.name = wrong[0]
+    monkeypatch.setattr(account.Seen, "__init__", misread)
+    game.tag = ""                                        # not even the tag can be read
+    assert run() == [] and len(m.profiles.all) == 1 and game.windows == 1
+    game.name, wrong[0], game.tag = "aheriex", "aheriez", "#PQ0LYRC2"     # another account that is read as the first one
+    assert "level" in run() and len(m.profiles.all) == 2
+    game.name, wrong[0] = "aheriez", "aheriex"
+    assert run() == [] and m.profiles.uses["a"] == "p1"
+    m.profiles.all["p1"]["pictures"].clear()             # saved by an older version: it asks before it makes a new one
+    game.name, game.tag, wrong[0] = "aheriez", "", "XQZ"
+    assert run() == ["yesno"] and len(m.profiles.all) == 2 and m.profiles.uses["a"] == "p1"
 
 
 def test_setup_after_a_town_hall_upgrade(tmp_path, monkeypatch):

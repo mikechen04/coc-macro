@@ -2,10 +2,10 @@
 
 import pytest
 
-from cocmacro import battle, presets
-from cocmacro.bot import Stopped, Stuck
+from cocmacro import battle, config, presets, walls
+from cocmacro.bot import Fatal, Stopped, Stuck
 from cocmacro.vision import Screen
-from test_macro import know_siege, make
+from test_macro import load, make
 
 
 def endless(bot, limit=1200):
@@ -126,7 +126,7 @@ def test_loot_that_was_not_readable_at_the_start(tmp_path, monkeypatch):
     monkeypatch.setattr(battle, "leave", lambda *a: left.append(1))
     bot.do = lambda what, **k: said.append(what)
     said, end = [], bot.clock.time() + 12
-    know_siege(game, bot, "Battle Blimp")
+    game.siege, game.level = "Battle Blimp", 0
     battle.drop_army(bot, presets.get({}, "th12-main"))
     end = bot.clock.time() + 12
     taken = battle.watch(bot, {}, bot.clock.time(), presets.get({}, "th12-main"))
@@ -145,14 +145,9 @@ def test_troop_bar_wider_than_the_screen(tmp_path, size, pid):
         [c for c in cards if c[1] == "p"]
     game, bot = make(tmp_path, {"size": size, "army": army}, preset={"home": pid}, loot={"leave_early": False})
     bot.ui = game.sp.ui
-    siege = next((u for u in preset["army"] if u in presets.SIEGES), None)
     game.start_base()
     game.level = 0
     assert bool(game.bar_room()) == (size != (1920, 1080) or pid == "th17-main")
-    if siege:
-        game.slid = game.bar_room()
-        know_siege(game, bot, siege)
-        game.slid = 0
     battle.drop_army(bot, preset)
     assert [c for c in game.cards if c[0]] == [], (game.cards, bot.drop.cards)
     battle.watch(bot, dict(game.first), bot.clock.time(), preset)
@@ -167,3 +162,93 @@ def test_quit_question_with_an_unread_title(tmp_path, monkeypatch):
     assert game.popups == ["exit"]
     bot.go_village()
     assert game.quits == 0 and not game.popups
+
+
+WRONG = [(30, "t"), (2, "t"), (None, "s"), (None, "h"), (2, "p")]
+OTHER = [(7, "t"), (9, "t"), (4, "t"), (5, "p"), (1, "p")]
+
+
+def untouched(game, saved):
+    """Nothing was paid, removed or overwritten."""
+    assert not (game.gems_spent or game.obstacles_removed or game.quits or game.ranked_started or game.overwritten)
+    assert all(game.saved[k] == v for k, v in saved.items())
+
+
+@pytest.mark.parametrize("size", [(1600, 900), (1594, 900, 1.18)])
+@pytest.mark.parametrize("flow", ["use", "save", "open"])
+def test_loads_the_army_into_the_game_by_itself(tmp_path, flow, size):
+    """None of the saved armies is right: it comes in through its link, once."""
+    game, bot = make(tmp_path, {"size": size}, stop=lambda g, b: g.attacks >= 2, walls={"home": False})
+    old = {"Main": WRONG, "Army 2": OTHER, "Army 3": OTHER}
+    game.link_army, game.link_flow, game.saved, game.army = game.army, flow, dict(old), WRONG
+    with pytest.raises(Stopped):
+        bot.run()
+    assert len(game.links) == 1 and game.army == game.link_army
+    assert game.saved["Sakura 1"] == game.army and len(game.saved) <= 5       # saved under its own name
+    untouched(game, old)
+
+
+def test_army_link_that_does_nothing_stops_soon(tmp_path):
+    game, bot = make(tmp_path, walls={"home": False})
+    game.army, game.saved = WRONG, {}
+    begin = game.clock.time()
+    with pytest.raises(Fatal, match="none of the armies"):
+        bot.run()
+    assert game.clock.time() - begin < 600 and game.deployed == []
+
+
+@pytest.mark.parametrize("size", [(1600, 900), (1594, 900, 1.18), (1280, 720), (1920, 1080)])
+def test_finds_the_right_saved_army_in_any_slot(tmp_path, size):
+    """Nothing is called Main. The right one is the fourth, past the edge of the list."""
+    game, bot = make(tmp_path, {"size": size}, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    right = game.army
+    game.army, old = WRONG, {"Army 1": WRONG, "Army 2": OTHER, "War": OTHER[1:], "Army 4": right, "Army 5": OTHER}
+    game.saved = dict(old)
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.loaded == "Army 4" and game.links == []
+    untouched(game, old)
+
+
+def test_the_name_decides_between_equal_armies(tmp_path):
+    game, bot = make(tmp_path)
+    right, game.army = game.army, WRONG
+    game.saved = {"Army 1": right, "Army 2": right, "Army 3": OTHER, "Army 4": right}
+    for name in ("army 4", "Army 2"):
+        bot.cfg["armies"]["main"], bot.want, game.army = name, "main", WRONG
+        bot.ui = game.sp.ui
+        load(game, bot)
+        assert game.loaded.lower() == name.lower()
+
+
+def test_an_army_without_heroes_gets_them(tmp_path):
+    """The right army is loaded, but its hero places are empty."""
+    game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    game.link_army, game.link_flow, game.team = game.army, "open", 0
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.team == 4 and len(game.links) == 1 and "=h1" in game.links[0]
+
+
+def test_clan_castle_can_be_kept(tmp_path):
+    for keep in (False, True):
+        game, bot = make(tmp_path / str(keep), drop_siege=not keep)
+        game.start_base()
+        game.level = 0
+        battle.drop_army(bot, presets.get({}, "th12-main"))
+        assert [c[1] for c in game.cards if c[0]] == (["s"] if keep else [])
+
+
+def test_simple_attack_still_drops_everything(tmp_path):
+    game, bot = make(tmp_path, simple=True)
+    game.start_base()
+    game.level = 0
+    battle.drop_army(bot, presets.get({}, "th12-main"))
+    assert not [c for c in game.cards if c[0]]
+
+
+def test_builder_base_walls_only_take_gold():
+    for pay in ("both", "elixir", "gold"):
+        cfg = config.merge(config.DEFAULTS, {"walls": {"pay": pay, "keep_gold": 100}})
+        assert walls.budget(cfg, "builder", {"gold": 900, "elixir": 5000}) == {"gold": 800}
+    assert walls.budget(config.DEFAULTS, "home", {"gold": 900, "elixir": 5000}) == {"gold": 900, "elixir": 5000}

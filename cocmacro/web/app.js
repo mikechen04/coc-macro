@@ -235,10 +235,10 @@ function second() {
     el("option", {value: "", selected: !prof.armies.backup_preset}, "Automatic" + (auto && !prof.armies.backup_preset ? ` (${auto.name})` : "")),
     others.map(p => el("option", {value: p.id, selected: p.id === prof.armies.backup_preset}, p.name)));
   const name = (k, label) => field(label, "", el("input", {type: "text", value: prof.armies[k], maxLength: 30, "aria-label": label, on: {change: async e => {
-    await save({armies: {[k]: e.target.value.trim() || {main: "Main", backup: "Backup"}[k]}}); e.target.value = prof.armies[k]; }}}));
+    await save({armies: {[k]: e.target.value.trim() || {main: "Sakura 1", backup: "Sakura 2"}[k]}}); e.target.value = prof.armies[k]; }}}));
   return fold("backup", "Backup army", auto ? auto.name : "None",
     field("Used when the main army does badly", auto ? "" : "Nothing fits. Tick more troops, or pick one yourself.", el("div", {class: "row"}, pick,
-      auto ? el("button", {on: {click: act(async () => { await api("army", {id: cur, preset: auto.id}); toast(`Sent to the game. Save it there as ${prof.armies.backup}.`); })}}, "Send to game") : null)),
+      auto ? el("button", {on: {click: act(async () => { await api("army", {id: cur, preset: auto.id}); toast(`Sent to the game. Save it there to keep it.`); })}}, "Send to game") : null)),
     name("main", "Main army's name in the game"), name("backup", "Backup army's name in the game"));
 }
 /* Your own picture of a unit if there is one, or else our drawing of it. */
@@ -288,13 +288,13 @@ function showCard(p, v) {
     "Clan Castle: " + ([...list(p.castle), p.room.cc_sieges && "a siege machine"].filter(Boolean).join(", ") || "nothing")] : [];
   const changed = [p.swapped.length && "Swapped " + p.swapped.map(([a, b]) => b.length ? `${a} for ${b.join(" and ")}` : `out ${a}`).join(", "),
     p.resized && "Resized to fit your space", p.edited && "Edited by you"].filter(Boolean);
-  const send = p.link ? el("button", {on: {click: act(async () => { await api("army", {id: cur, preset: p.id}); toast(`Opened in the game. Save it there as ${p.id === book.backup ? prof.armies.backup : prof.armies.main}.`); })}}, "Send army to game") : null;
+  const send = p.link ? el("button", {on: {click: act(async () => { await api("army", {id: cur, preset: p.id}); toast("Opened in the game"); })}}, "Send army to game") : null;
   return el("div", {class: "card army" + (on ? " on" : "")},
     el("div", {class: "row"}, el("h2", {}, p.name), on ? el("span", {class: "tag"}, "In use")
       : el("button", {on: {click: async () => { await save(nest("preset." + v, p.id)); draw(); }}, "aria-label": "Use " + p.name}, "Use")),
     home ? el("ul", {class: "units"}, Object.entries(p.army).map(([u, n]) => el("li", {}, picture(u), el("span", {}, el("b", {}, n), " " + u)))) : el("p", {class: "gap"}, p.fill),
     changed.length ? el("p", {class: "tag gap"}, changed.join(". ")) : null,
-    on && send ? el("div", {class: "row gap", style: "justify-content:start"}, send, el("span", {class: "dim"}, `Save it in the game as ${prof.armies.main}`)) : null,
+    on && send ? el("div", {class: "row gap", style: "justify-content:start"}, send) : null,
     fold(p.id, "Details", "", el("div", {class: "gap"}, facts.map(f => el("p", {}, f)), p.note ? el("p", {}, p.note) : null,
         el("p", {class: "dim", style: "overflow-wrap:anywhere"}, "Source: " + p.source)),
       el("div", {class: "row gap", style: "justify-content:start"},
@@ -353,6 +353,8 @@ function settings() {
       slider("loot.relax_after", "Lower by 10% after", 0, 100, 5, n => n ? n + " skips" : "never")],
     attack: () => [toggle("attack." + v, "Attack bases", "", true),
       ...(home && prof.attack.home ? [
+        toggle("simple", "Weaker attacks", "One plain line, leaves about 30% of the loot"),
+        toggle("drop_siege", "Drop siege machine and clan castle", "Turn off to save clan castle troops"),
         slider("hero_low", "Use hero ability at", 10, 80, 5, n => n + "% health"),
         toggle("safety.break_shield", "Attack with a shield on"),
         toggle("request_troops", "Ask the clan for troops", "Only when it's free"),
@@ -363,10 +365,10 @@ function settings() {
         slider("safety.bad_share", "A bad attack takes less than", 5, 60, 5, n => n + "%"),
         slider("safety.max_bad", "Switch army after more than", 0, 20, 1, n => n ? n + " bad" : "never")] : [])],
     walls: () => [toggle("walls." + v, "Upgrade walls", "", true),
-      ...(prof.walls[v] ? [field("Pay with", "", choice("walls.pay", "Pay with", [["gold", "Gold"], ["elixir", "Elixir"], ["both", "Both"]])),
+      ...(prof.walls[v] ? [home && field("Pay with", "", choice("walls.pay", "Pay with", [["gold", "Gold"], ["elixir", "Elixir"], ["both", "Both"]])),
         slider("walls.start_at", "Start when storage is", 5, 100, 5, n => n + "% full"),
         slider("walls.keep_gold", "Always keep gold", 0, 2e7, 25e4, short),
-        slider("walls.keep_elixir", "Always keep elixir", 0, 2e7, 25e4, short),
+        home && slider("walls.keep_elixir", "Always keep elixir", 0, 2e7, 25e4, short),
         number("walls.min_spend_" + v, "Start at this amount if the bar can't be read", 50000)] : [])],
     stop: () => [slider("stop_after", "Stop after", 30, 480, 30, n => n / 60 + " h"),
       slider("collect_hours", "Collect every", 1, 12, 1, n => `${n} to ${n + 2} h`),

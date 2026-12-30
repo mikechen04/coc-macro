@@ -5,10 +5,9 @@ import re
 import cv2
 import numpy as np
 
-from . import account
+from . import account, presets, recipes
 from .presets import SPELL_SPACE, TROOP_SPACE, TROOPS, in_order, kind_of, role
 from .screens import attack_button, blue_button, classify, end_button, normal_match
-from .vision import key
 
 LONG_WAITS = ("maintenance", "break", "other_device", "under_attack")      # they do not count as being stuck
 LOOT = ("gold", "elixir", "dark")
@@ -25,10 +24,14 @@ SIDE_ORDER = ("top right", "top left", "bottom right", "bottom left")      # one
 
 # ---------------------------------------------------------------------- loot
 def read_loot(sc):
-    """The rows sit lower when the player's name takes more room, so they are counted from the words above them."""
-    s, label = sc.space.s, sc.find("Available Loot:", box=sc.space.box(0, 40, 420, 130, "l"))
+    """The three numbers in the top left corner. The rows sit lower when the player's name takes more room, so they are
+    counted from the words above them."""
+    s = sc.space.s
+    texts = sc.region(sc.space.box(0, 40, 330, 262, "l"), max(1.0, 1080 / sc.h))
+    label = next((t for t in texts if "loot" in t.key), None)
     top = label.cy if label else 88 * s
-    rows = [(y, v) for y, v in sc.numbers(sc.space.box(74, 100, 250, 200, "l")) if y > top + 15 * s]
+    x0, _, x1, _ = sc.space.box(74, 100, 250, 200, "l")
+    rows = [(y, v) for y, v in sc.numbers(None, [t for t in texts if x0 - 4 * s <= t.x and t.cx < x1 and t.y > top + 6 * s]) if y > top + 15 * s]
     if len(rows) >= 3:
         return dict(zip(LOOT, (v for _, v in rows)))
     out = {}
@@ -288,14 +291,14 @@ def fix_army(bot, preset, problem):
     bot.log.info("Not attacking with %s: %s", preset["name"], problem)
     bot.go_village()
     bot.bar = None
-    if not bot.reloaded:
-        bot.reloaded, bot.want = True, "backup" if bot.on_backup else "main"
+    if not bot.reloaded:                                 # another saved army, or the link, can bring the right one
+        bot.reloaded, bot.listed = True, False
+        bot.want = "backup" if bot.on_backup else "main"
         return
-    name = bot.cfg["armies"]["backup" if bot.on_backup else "main"]
-    if preset["link"]:
+    if bot.imported and preset["link"]:
         bot.dev.open_link(preset["link"])
     raise Fatal(f"Stopped before attacking: {preset['name']} is not the army in the game, because {problem}. The macro "
-                f'opened the right army in the game. Save it there as "{name}", then press Start.')
+                "opened the right army in the game. Load it there, then press Start.")
 
 
 # ---------------------------------------------------------------------- home village
@@ -306,17 +309,18 @@ def home_attack(bot, preset):
         plan = bot.army("home")
         if bot.loaded_for not in (None, (plan["id"], plan["army"])) and not bot.want:
             bot.want = "backup" if bot.on_backup else "main"     # you picked or edited another army in between
+            bot.reloaded = bot.imported = bot.listed = False
         if not start_search(bot):
             return None
         preset = bot.army("home")                        # it can have changed on the army screen
         bot.loaded_for = (preset["id"], preset["army"])
         try:
-            loot = search(bot, preset)
+            loot = search(bot)
             if loot is None:
                 return None
             start = bot.clock.time()
             drop_army(bot, preset)
-            bot.reloaded = False
+            bot.reloaded = bot.imported = bot.listed = False
             break
         except WrongArmy as e:
             fix_army(bot, preset, e)
@@ -442,50 +446,50 @@ def check_full(bot, sc):
 
 
 def switch_army(bot, sc):
-    """Loads one of your saved armies: Saved Recipes arrow, its name, then the game's Okay. Loading an army is
-    free, so any window that talks about gems, buying or boosting is closed instead."""
+    """Makes sure that the right army is loaded, from the army screen: the one that is there, one of your saved ones, or
+    else the army's own link. Loading an army is free."""
     from .bot import Fatal
-    name, back = bot.cfg["armies"][bot.want], bot.want == "main"
-    bot.do(f"Loading your saved army {name}")
-    bot.tap_ref(1140, 155, "cc")
-    bot.sleep(1.0)
-    sc = bot.shot()
-    row = next((t for t in sc.region(sc.space.box(865, 210, 550, 560, "cc"), max(1.0, 1080 / sc.h))
-                if key(name) and key(t.raw) == key(name)), None)
-    done = False
-    if row:
-        bot.tap_text(row)
-        for _ in range(5):
-            bot.sleep(1.0)
-            sc = bot.shot()
-            ok, title = sc.find("Okay"), sc.find("My Army")
-            if not ok and title and not sc.dimmed(title) and classify(sc) == "army":
-                done = True
-                break
-            if sc.says("gems", "buy", "boost", "not enough", "shop"):
-                bot.close_window(sc)
-                break
-            if ok and sc.says("recipe", "army"):
-                bot.tap_text(ok)
-    if not done and not bot.switch_failed:               # one bad look at the list is not a missing army
-        bot.switch_failed = True
-        bot.go_village()
+    back = bot.want == "main"
+    name, plan = bot.cfg["armies"][bot.want], bot.preset_of("home") if back else bot.backup_of() if bot.backup_of else None
+    army = plan["army"] if plan else None
+    share = recipes.fit(recipes.loaded(sc), army) if army else None
+    ready = share is not None and share >= recipes.FITS
+    team = recipes.heroes(sc) if ready else None
+    link = plan and plan["link"] and not bot.imported
+    if ready and team and not team[0] and "=h" in plan["link"]:
+        if link:                                         # saved armies can have no heroes, the link brings them
+            bot.log.info("The army has no heroes")
+            bot.imported = True
+            recipes.import_army(bot, plan)
+            return
+        bot.alert("No heroes are picked in the game. Add them on the army screen. The macro attacks without them until then.")
+    if ready and bot.imported and name not in bot.saved_as:      # it came from the link: saved under its own name, once
+        bot.saved_as.add(name)
+        recipes.keep(bot, name, army)
         return
-    bot.switch_failed, bot.reloaded = False, True        # loading it again would not change anything
-    if done:
-        bot.want, bot.on_backup = None, not back
-        bot.log.info("Loaded your saved army %s", name)
+    if ready and not bot.reloaded:
+        bot.log.info("%s is loaded in the game", plan["name"])
+    elif not bot.listed:
+        bot.listed = True
+        bot.do("Looking through your saved armies")
+        if recipes.use_saved(bot, sc, name, army):
+            return bot.go_village() if army else loaded_now(bot, back)
+        return bot.go_village()
+    elif link:
+        bot.imported = True
+        recipes.import_army(bot, plan)
         return
-    bot.save_shot("saved-armies")
-    if back:                                             # what is loaded now is checked on the troop bar
-        bot.want = None
-        bot.log.info('There is no saved army called "%s" in the game, so the army that is loaded now gets checked', name)
-        if bot.on_backup:
-            bot.alert(f'Could not load a saved army called "{name}", so the backup army stays in use.')
-        bot.go_village()
-        return
-    raise Fatal(f'Stopped: the attacks took too little loot, and a saved army called "{name}" could not be loaded. '
-                "Save your second army in the game under that name.")
+    elif not back and not ready:
+        raise Fatal(f'Stopped: the attacks took too little loot, and a saved army called "{name}" could not be loaded. '
+                    "Save your second army in the game under that name.")
+    elif back and share is not None and not ready:
+        raise Fatal(f"Stopped before attacking: none of the armies in the game is {plan['name']}, and it could not be imported. "
+                    "Press Send army to game on the Attacks page, load that army in the game, then press Start.")
+    loaded_now(bot, back)                                # the troop bar is checked before the attack as well
+
+
+def loaded_now(bot, back):
+    bot.want, bot.on_backup, bot.listed = None, not back, False
 
 
 def request_troops(bot, sc):
@@ -511,65 +515,78 @@ def request_troops(bot, sc):
         bot.close_window(sc)
 
 
-def search(bot, preset=None):
+def next_button(bot, sc, spot):
+    """The middle of the Next button, or None. Its words are read once. After that, looking the same is enough."""
+    if spot and np.abs(sc.patch(spot["box"]).astype(np.int16) - spot["looks"]).mean() < 12:
+        return spot
+    t = next((t for t in sc.region(sc.space.box(1500, 720, 420, 190, "r")) if t.key == "next"), None)
+    if not t:
+        return None
+    box = (t.x, t.y, t.x + t.w, t.y + t.h)
+    return {"text": t, "box": box, "looks": sc.patch(box).astype(np.int16)}
+
+
+def search(bot):
+    """Presses Next until a base has enough loot. Before that decision, only the three loot numbers are read."""
     from .bot import Fatal, Stuck
-    checked = preset is None
-    rules, skipped, blank, normal, fresh = bot.cfg["loot"], 0, bot.clock.time(), False, True
+    rules, skipped, blank, spot, last, tapped = bot.cfg["loot"], 0, bot.clock.time(), None, None, -99
+
+    def skip():
+        nonlocal skipped, blank, last, tapped
+        skipped += 1
+        bot.tap_text(button["text"])
+        blank = tapped = bot.clock.time()
+        last = loot
+        bot.sleep(0.5)
     while True:
         sc = bot.shot()
-        next_btn = next((t for t in sc.region(sc.space.box(1500, 720, 420, 190, "r")) if t.key == "next"), None)
-        if next_btn and fresh:                           # a new base: all the way out before anything else
-            bot.zoom_out(quick=True)
-            fresh = False
-            if not checked:                              # the troop bar is already there, so check the army right away
-                check_army(bot, preset)
-                checked = True
+        button, now = next_button(bot, sc, spot), bot.clock.time()
+        loot = read_loot(sc) if button else {}
+        if now - tapped < 5 and (not button or "gold" not in loot or loot == last):
+            bot.sleep(0.15)                              # the clouds, or still the base before
             continue
-        loot = read_loot(sc)
-        if next_btn and "gold" not in loot and bot.clock.time() - blank > 10:
+        if button and "gold" not in loot and now - blank > 10:
             bot.log.info("Could not read this base's loot, so it is skipped")
             bot.save_shot("loot")
-            skipped += 1
-            bot.tap_text(next_btn)
-            blank, fresh = bot.clock.time(), True
-            bot.sleep(1.8)
+            skip()
             continue
-        if not next_btn or "gold" not in loot:
+        if not button or "gold" not in loot:
             state = classify(sc)
-            if state == "prepare" and loot and bot.clock.time() - blank > 18:
+            loot = loot or read_loot(sc)
+            if state == "prepare" and loot and now - blank > 18:
                 bot.save_shot("no-next")
                 raise Fatal("Stopped: this battle has no Next button, so it may not be a normal one. Nothing was dropped.")
             if state in ("unknown", "loading", "scouting", "prepare"):
-                if bot.clock.time() - blank > 60:
+                if now - blank > 60:
                     bot.save_shot("search")
                     raise Stuck("No base showed up")
                 bot.waiting("a base with a Next button and readable loot", sc, state)
-                bot.sleep(0.8)
+                bot.sleep(0.4)
                 continue
             if state == "village":
                 return None
             if state == "battle":                        # the 30 seconds ran out
-                return loot if loot and normal else None
-            if bot.clock.time() - blank > 90:
+                return loot if loot and spot else None
+            if now - blank > 90:
                 bot.save_shot("search")
                 raise Stuck("Something stays open in front of the bases")
             bot.handle(state, sc)
             continue
-        normal = True                                    # only normal battles have a Next button
-        bot.sleep(0.3)
-        again = read_loot(bot.shot())                    # numbers count up when a base appears
-        if again != loot:
-            continue
+        spot = button                                    # only normal battles have a Next button
+        good = loot_ok(loot, rules, skipped)
+        if not good or any(rules[r][1] for r in LOOT):   # numbers count up when a base appears, so a no is read twice
+            again = read_loot(bot.shot())
+            if again != loot:
+                continue
         bot.stats["searches"] += 1
-        bot.do(f"Looking at base {skipped + 1}: {loot.get('gold', 0):,} gold, {loot.get('elixir', 0):,} elixir")
-        if loot_ok(loot, rules, skipped):
+        bot.do(f"Looking at base {skipped + 1}: {loot.get('gold', 0):,} gold, {loot.get('elixir', 0):,} elixir, "
+               f"{loot.get('dark', 0):,} dark elixir")
+        if good:
             bot.log.info("Attacking a base with %s gold, %s elixir, %s dark elixir",
                          *(f"{loot.get(r, 0):,}" for r in LOOT))
+            bot.zoom_out(quick=True)
             return loot
-        skipped += 1
-        bot.tap_text(next_btn)
-        blank, fresh = bot.clock.time(), True
-        bot.sleep(1.8)
+        skip()
 
 
 def _changed(a, b):
@@ -584,6 +601,8 @@ class Drop:
         self.cards = check_army(bot, preset)
         sc = bot.screen
         self.space = sc.space
+        if not bot.cfg["drop_siege"]:                    # its card stays on the bar
+            self.cards = [c for c in self.cards if c["kind"] != "siege"]
         bar = bot.bar or {"pictures": {}, "move": 0}
         self.move, self.at = bar["move"], 0              # how far the bar can slide, and where it is now
         self.start = {c["x"]: bar["pictures"].get(c["x"], sc.patch(sc.card_box(c["x"]))).copy() for c in self.cards}
@@ -814,6 +833,8 @@ class Drop:
 def drop_army(bot, preset):
     t = bot.clock.time()
     bot.do("Dropping the army")
+    if bot.cfg["simple"]:
+        preset = {**preset, "steps": presets.plain_steps(preset["army"])}
     d = Drop(bot, preset)
     bot.log.info("Lined up in %.1f seconds", bot.clock.time() - t)
     bot.drop = d
@@ -828,7 +849,7 @@ def watch(bot, first, start, preset):
     rules = bot.cfg["loot"]
     first = dict(first)
     left, last_change = dict(first), bot.clock.time()
-    limit = rules["end_percent"] / 100
+    limit = max(rules["end_percent"], 30 if bot.cfg["simple"] else 0) / 100
     timer_done = False
     while True:
         sc = bot.shot()

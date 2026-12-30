@@ -61,6 +61,9 @@ class Reader:
     _engine, _lock = None, threading.Lock()
 
     def read(self, img):
+        h, w = img.shape[:2]
+        if w > 9 * h:                                    # the engine blows a thin strip up to gigabytes
+            img = cv2.copyMakeBorder(img, 0, w // 4 - h, 0, 0, cv2.BORDER_REPLICATE)
         with Reader._lock:
             if Reader._engine is None:
                 from rapidocr import RapidOCR
@@ -137,12 +140,12 @@ class Screen:
         return [Text(t.raw, int(t.x / scale) + x0, int(t.y / scale) + y0, int(t.w / scale), int(t.h / scale), t.score)
                 for t in reader.read(crop)]
 
-    def numbers(self, box):
+    def numbers(self, box, texts=None):
         """Numbers inside a box, top to bottom: [(y, value)]. Pieces on one line are joined, starting at the
         right. A piece far to the left is something else, like the level sign of a building behind the counter."""
         scale = max(1.0, 1080 / self.h)
         lines = []
-        for t in sorted(self.region(box, scale), key=lambda t: t.cy):
+        for t in sorted(self.region(box, scale) if texts is None else texts, key=lambda t: t.cy):
             if lines and abs(lines[-1][0].cy - t.cy) < 14 * self.space.s:
                 lines[-1].append(t)
             else:
@@ -417,21 +420,6 @@ class Screen:
         hsv = cv2.cvtColor(p, cv2.COLOR_BGR2HSV)
         return float(((hsv[..., 0] > 84) & (hsv[..., 0] < 101) & (hsv[..., 1] > 100)).mean()) > 0.4
 
-    def siege_picture(self, cx):
-        """The drawing on a siege card, always the same size, without its level and swap button."""
-        s = self.space.s
-        return cv2.resize(self.patch((int(cx - 40 * s), self.space.y(940), int(cx + 40 * s), self.space.y(1015))), (80, 75))
-
-    def swap_button(self, cx):
-        """The green arrows on a card with a choice, for example your siege machine or the clan's. None if not there."""
-        s, y = self.space.s, self.space.y(1047)
-        p = self.patch((int(cx + 2 * s), int(y - 12 * s), int(cx + 44 * s), int(y + 12 * s)))
-        if p.size == 0:
-            return None
-        hsv = cv2.cvtColor(p, cv2.COLOR_BGR2HSV)
-        green = (hsv[..., 0] > 33) & (hsv[..., 0] < 70) & (hsv[..., 1] > 80) & (hsv[..., 2] > 110)
-        return (int(cx + 24 * s), y) if float(green.mean()) > 0.4 else None
-
     # --- collectors
     def bubbles(self):
         """Full collectors show a small pale bubble with a coin or drop in it.
@@ -525,31 +513,6 @@ class Taught:
         crop = cv2.resize(img[y0:y1, x0:x1], None, fx=f, fy=f)
         with open(self.path(name), "wb") as fh:            # cv2.imwrite fails on some Windows paths
             fh.write(cv2.imencode(".png", crop)[1].tobytes())
-
-    # Siege machine cards, confirmed once by the person. "other" holds the ones they said no to.
-    def sieges(self):
-        """[(name, picture)] of every confirmed card."""
-        out = []
-        for f in sorted(os.listdir(self.folder)):
-            m = re.fullmatch(r"siege-(.+)-\d+\.png", f)
-            if m:
-                out.append((m.group(1), cv2.imdecode(np.fromfile(os.path.join(self.folder, f), np.uint8), cv2.IMREAD_COLOR)))
-        return out
-
-    def add_siege(self, name, picture):
-        same = [f for f in os.listdir(self.folder) if f.startswith("siege-")]
-        n = max([int(re.search(r"(\d+)\.png$", f).group(1)) for f in same] or [0]) + 1
-        with open(os.path.join(self.folder, f"siege-{name}-{n}.png"), "wb") as fh:
-            fh.write(cv2.imencode(".png", picture)[1].tobytes())
-
-    def which_siege(self, picture, wanted=None):
-        """The name of the siege machine on this picture, or None if it was never confirmed."""
-        best = (0.75, None)
-        for name, known in self.sieges():
-            score = float(cv2.matchTemplate(known, picture[7:-7, 7:-7], cv2.TM_CCOEFF_NORMED).max())
-            if score > best[0] or score == best[0] and name == wanted:
-                best = (score, name)
-        return best[1]
 
     def have(self):
         return [n for n in TEACHABLE if os.path.isfile(self.path(n))]

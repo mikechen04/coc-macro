@@ -17,18 +17,48 @@ TAG_FIX = str.maketrans("OBSIZ", "08512")                # letters that no tag h
 
 
 class Seen:
-    """What the top left corner of the village shows: the name, and a picture of the Town Hall."""
+    """What the top left corner of the village shows: the name, a picture of the name, and one of the Town Hall."""
 
     def __init__(self, sc):
         box = sc.space.box(135, 45, 430, 52, "l")
-        self.name = ""
-        for grow in (1.5, 1.0, 2.2):
-            words = sorted((t for t in sc.region(box, max(grow, grow * 1080 / sc.h)) if t.key), key=lambda t: t.x)
-            if words:
-                self.name = words[0].raw.strip()         # anything further right is the village
-                break
         hall = sc.patch(sc.space.box(42, 88, 95, 70, "l"))
         self.hall = cv2.resize(hall, (95, 70), interpolation=cv2.INTER_AREA)
+        reads = []
+        for grow in (1.5, 1.0, 2.2):                     # the reader gets letters wrong, so the best of three counts
+            words = sorted((t for t in sc.region(box, max(grow, grow * 1080 / sc.h)) if t.key), key=lambda t: t.x)
+            if words:
+                reads.append(words[0])                   # anything further right is the village
+        same = lambda t: sum(r.key == t.key for r in reads)
+        best = max(reads, key=lambda t: (same(t), t.score), default=None)
+        self.name = best.raw.strip() if best else ""
+        # The white letters themselves. They look the same every time, however they are read.
+        self.strip = cv2.resize((sc.patch(box).min(axis=2) > 200).astype(np.uint8) * 255, (430, 52), interpolation=cv2.INTER_AREA)
+        self.picture = None
+        if best:
+            x0, x1 = ((v - box[0]) * 430 / (box[2] - box[0]) for v in (best.x, best.x + best.w))
+            ink = np.flatnonzero(self.strip[:, max(0, int(x0) - 4):int(x1) + 5].any(axis=0))
+            if len(ink) > 12:
+                x0 = max(0, int(x0) - 4)
+                self.picture = self.strip[:, x0 + ink[0]:x0 + ink[-1] + 1]
+
+
+def same_name(picture, strip):
+    """Is this picture of a name in the strip, letter for letter and with nothing right behind it?"""
+    h, w = picture.shape
+    if w + 8 > strip.shape[1] or h != strip.shape[0]:
+        return False
+    part = picture[6:-6]                                 # it can sit a little higher or lower
+    _, top, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(strip, part, cv2.TM_CCOEFF_NORMED))
+    if top < 0.85:
+        return False
+    here = strip[y:y + part.shape[0], x:x + w]
+    for a in range(0, w, 12):                            # one other letter is another name
+        a = min(a, w - 12)
+        p, q = part[:, a:a + 12].astype(float), here[:, a:a + 12].astype(float)
+        if np.abs(p - q).mean() > 0.45 * max(p.mean(), q.mean(), 20):
+            return False
+    beside = strip[8:-8, x + w + 2:x + w + 30], strip[8:-8, max(0, x - 14):max(0, x - 2)]
+    return all(p.size == 0 or float(p.mean()) < 12 for p in beside)
 
 
 def similar(a, b):
@@ -112,13 +142,17 @@ def check(bot, where):
         seen = Seen(bot.shot())
         prof = bot.accounts.known(where, seen)
         if prof:
-            return bot.accounts.open(prof)
+            return bot.accounts.open(prof, seen)
         bot.sleep(1)
     bot.do("Looking at your account")
     tag, level = read_profile(bot, where)
     prof = bot.accounts.find(tag, seen) or (bot.accounts.mine() if not tag and not seen.name else None)
     if prof and bot.accounts.ready(prof, where, seen):   # only its name was read a little differently
         return bot.accounts.open(prof, seen)
+    if not prof and not tag:                             # never a second profile only because of a misread name
+        for old in bot.accounts.alike(where, seen):
+            if bot.confirm(f"Is this your account {old['name']}?", seen.hall):
+                return bot.accounts.open(old, seen)
     setup(bot, where, seen, tag, level, prof)
 
 

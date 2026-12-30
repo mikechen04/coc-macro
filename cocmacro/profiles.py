@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from . import config, presets
-from .account import same_hall, similar
+from .account import same_hall, same_name, similar
 from .vision import Taught, key
 
 
@@ -33,7 +33,7 @@ def numbers(d):
 
 
 def blank(pid, name=""):
-    return {"id": pid, "name": name, "auto": False, "names": [], "tag": "", "settings": {}, "stats": {}, "next_collect": {},
+    return {"id": pid, "name": name, "auto": False, "names": [], "pictures": [], "tag": "", "settings": {}, "stats": {}, "next_collect": {},
             "on_backup": False}
 
 
@@ -43,7 +43,14 @@ def mended(pid, saved):
     for k, v in blank(pid, "My account").items():
         if not isinstance(p[k], type(v)):
             p[k] = v
+    armies = p["settings"].get("armies")
+    if isinstance(armies, dict):                         # the names that were the standard ones before
+        p["settings"]["armies"] = {k: v for k, v in armies.items() if (k, v) not in (("main", "Main"), ("backup", "Backup"))}
     p["names"] = [n for n in p["names"] if isinstance(n, str)]
+    try:
+        p["pictures"] = [t for t in p["pictures"] if unpack(t).shape[0] == 52]
+    except (TypeError, ValueError, AttributeError, cv2.error):
+        p["pictures"] = []
     p["stats"], p["next_collect"] = numbers(p["stats"]), numbers(p["next_collect"])
     for where in ("home", "builder"):                    # without it, the setup simply asks again
         try:
@@ -161,12 +168,20 @@ class Accounts:
         return bool(s["setup_done"] and same_hall(unpack(v["hall"]), seen.hall) and level_of(s["preset"]["home"]) == v["level"])
 
     def known(self, where, seen):
-        """The profile of this account, if its name was read exactly like this before."""
+        """The profile whose name looks exactly like this. One without a picture yet goes by how its name was read."""
         mine = self.p.of(self.wid)
-        for prof in [mine] + [p for p in self.p.all.values() if p is not mine]:
-            if key(seen.name) in prof["names"] and key(seen.name) and self.ready(prof, where, seen):
-                return prof
-        return None
+        all_ = [mine] + [p for p in self.p.all.values() if p is not mine]
+        hits = [p for p in all_ if self.looks(p, seen)]
+        if not hits:
+            hits = [p for p in all_ if not p["pictures"] and key(seen.name) and key(seen.name) in p["names"]]
+        return hits[0] if len(hits) == 1 and self.ready(hits[0], where, seen) else None
+
+    def looks(self, prof, seen):
+        return any(same_name(cv2.cvtColor(unpack(t), cv2.COLOR_BGR2GRAY), seen.strip) for t in prof["pictures"])
+
+    def alike(self, where, seen):
+        """Profiles that could be this account: set up for a village that looks just like it, but with another name."""
+        return [p for p in self.p.all.values() if self.ready(p, where, seen) and same_hall(unpack(p[where]["hall"]), seen.hall)]
 
     def mine(self):
         return self.p.of(self.wid)
@@ -177,13 +192,18 @@ class Accounts:
             hit = next((p for p in self.p.all.values() if p["tag"] == tag), None)
             if hit:
                 return hit
+        looks = [p for p in self.p.all.values() if not (tag and p["tag"]) and self.looks(p, seen)]
+        if len(looks) == 1:
+            return looks[0]
         close = [p for p in self.p.all.values() if not (tag and p["tag"]) and any(similar(n, key(seen.name)) for n in p["names"])]
         return close[0] if len(close) == 1 else None
 
     def open(self, prof, seen=None):
         """Plays with this profile from now on."""
-        if seen and key(seen.name) not in prof["names"]:
+        if seen and key(seen.name) and key(seen.name) not in prof["names"]:
             prof["names"] = [*prof["names"], key(seen.name)][-8:]
+        if seen and seen.picture is not None and not self.looks(prof, seen):
+            prof["pictures"] = [*prof["pictures"], pack(seen.picture)][-4:]
         w = self.m.workers.get(self.wid)
         if self.p.uses.get(self.wid) != prof["id"]:
             if w and w.bot:                              # what this run did so far belongs to the last one

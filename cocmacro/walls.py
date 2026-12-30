@@ -1,4 +1,4 @@
-"""Wall upgrades with gold or elixir. Gems and Wall Rings are never used.
+"""Wall upgrades with gold or elixir, in the Builder Base only with gold. Gems and Wall Rings are never used.
 
 Build panel -> cheapest wall row -> Upgrade More -> pick how many -> Upgrade -> the game asks
 "... for 40000 Gold?". Okay is pressed only when that question names the right resource and an
@@ -16,8 +16,11 @@ MAX_PAGES = 12
 TAB = {"home": (1468, 1010), "builder": (1530, 1010)}
 
 
-def budget(cfg, res):
+def budget(cfg, where, res):
+    """What walls may cost. Builder Base walls only take gold."""
     w = cfg["walls"]
+    if where == "builder":
+        return {"gold": max(0, res.get("gold", 0) - w["keep_gold"])}
     out = {}
     for r in ("gold", "elixir"):
         if w["pay"] in (r, "both"):
@@ -52,7 +55,7 @@ def parse_question(text):
 def upgrade(bot, where, res):
     """Upgrades as many walls as the budget allows. Returns how many."""
     cfg = bot.cfg["walls"]
-    money = budget(bot.cfg, res)
+    money = budget(bot.cfg, where, res)
     if not money or max(money.values()) <= 0:
         return 0
     sc = bot.shot()
@@ -89,7 +92,7 @@ def upgrade(bot, where, res):
             bot.wall_fails[(price, r)] = bot.wall_fails.get((price, r), 0) + 1
         bot.go_village()
         if not n:                                        # it can have been paid after all: count again
-            money = budget(bot.cfg, bot.resources(where))
+            money = budget(bot.cfg, where, bot.resources(where))
     return done
 
 

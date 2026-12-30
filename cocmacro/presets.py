@@ -410,6 +410,12 @@ def in_order(steps, army):
     return [*steps[:first], *extra, *([W(2.5)] if extra else []), *steps[first:]]
 
 
+def plain_steps(army):
+    """The weaker attack: tanks, then everything else in one line, then all spells at once."""
+    tanks = [D(u) for u in TANKS if u in army]
+    return [*tanks, *([W(2.5)] if tanks else []), HEROES, REST, W(5), *(S(u, 20, 0.5, 0.8) for u in army if kind_of(u) == "spell")]
+
+
 def built_units():
     """Every unit a built army can use, for the list of ticks."""
     return {u for c in AIR + GROUND for u in (c[2], *c[5])} | {u for t in SMALL.values() for u in t} | \
@@ -503,7 +509,7 @@ def all_presets(edits, locked=None, space=None):
             q["room"] = room(q["level"], space)
             q = fit(q, q["room"], mine_not)
             q["castle"] = castle(q["room"])
-            q["link"] = army_link(q["army"], q["castle"])
+            q["link"] = army_link(q["army"], q["castle"], hero_code(q["level"], q["heroes"], kind_of_army(q["army"]) == "air"))
         q["housing"] = housing(q["army"])
         out.append(q)
     return out
@@ -553,9 +559,30 @@ def housing(army):
             "spells": sum(SPELLS[u][0] * n for u, n in army.items() if u in SPELLS)}
 
 
-def army_link(army, clan=None):
-    """The game's own share link. i and d are the Clan Castle's troops and spells, u and s are yours."""
-    code = ""
+# Short name: (its number in links, Town Hall, two pieces of equipment that everyone gets, pet). Numbers: coc.py's
+# game data, and real links on clashprogress.com. Dragon Duke is only known from those links.
+HEROES_IN_LINKS = {
+    "Queen": (1, 8, "2_3", 3), "Minion Prince": (6, 9, "42_43", 8), "Warden": (2, 11, "4_5", 2), "Royal Champion": (4, 13, "6_7", 0),
+    "Dragon Duke": (7, 16, "52_53", 4), "King": (0, 4, "0_1", 1),
+}
+
+
+def hero_code(level, wanted, air):
+    """The heroes for the link: the army's own ones first, then others until all places are taken."""
+    order = ["Queen", "Minion Prince", "Warden", "Royal Champion", "King"] if air else \
+        ["King", "Queen", "Warden", "Royal Champion", "Minion Prince"]
+    order = [h for h in HEROES_IN_LINKS if h in wanted] + [h for h in order if h not in wanted]
+    places = 1 if level < 9 else 2 if level < 11 else 3 if level < 13 else 4
+    out = []
+    for h in [h for h in order if HEROES_IN_LINKS[h][1] <= level][:places]:
+        n, _, gear, pet = HEROES_IN_LINKS[h]
+        out.append(f"{n}{'m1' if h == 'Warden' and air else ''}{f'p{pet}' if level >= 15 else ''}{f'e{gear}' if level >= 8 else ''}")
+    return "h" + "-".join(out) if out else ""
+
+
+def army_link(army, clan=None, heroes=""):
+    """The game's own share link. h are the heroes, i and d the Clan Castle's troops and spells, u and s are yours."""
+    code = heroes
     for letter, units, tables in (("i", clan or {}, (TROOPS,)), ("d", clan or {}, (SPELLS,)),
                                   ("u", army, (TROOPS, SIEGES)), ("s", army, (SPELLS,))):
         part = [f"{n}x{t[u][1]}" for u, n in units.items() for t in tables if u in t]

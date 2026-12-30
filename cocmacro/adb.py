@@ -364,6 +364,12 @@ class Device:
     def swipe(self, a, b, ms=500):
         self.shell(f"input swipe {int(a[0])} {int(a[1])} {int(b[0])} {int(b[1])} {int(ms)}")
 
+    def write(self, text):
+        """Types into the text field that is open, in place of what is there."""
+        self.shell("input keyevent 123" + " 67" * 20)
+        self.shell("input text " + re.sub(r"[^A-Za-z0-9 ]", "", text).replace(" ", "%s"))
+        self.shell("input keyevent 66")
+
     def back(self):
         self.shell("input keyevent 4")
 

@@ -49,10 +49,15 @@ class FakeGame:
         self.health_bars = True
         self.slid = 0                                   # the troop bar, when it is wider than the screen
         self.camps = "htttttt"                          # Builder Base: hero and six camps
-        self.saved, self.loaded, self.camp = {"Main": self.army}, "Main", ("280/280", "11/11")
+        self.saved, self.loaded, self.camp = {"Sakura 1": self.army}, "Sakura 1", ("280/280", "11/11")
         self.clan = "30/45"                             # Clan Castle
         self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
-        self.siege, self.other_siege, self.swapping = "Battle Blimp", None, False     # on the bar, and the clan's one
+        self.siege = "Battle Blimp"                     # on the bar
+        self.link_army, self.link_flow = None, "use"    # what an army link brings, and which screens it opens
+        self.list_scroll, self.overwritten = 0, 0       # how far the list of saved armies is dragged; armies lost by saving
+        self.team, self.places = 4, 4                   # heroes on the My Army tab
+        self.keeping, self.renaming, self.typed = False, "", ""      # saving the loaded army, and naming it
+        self.saved_team = {}                            # army name: its heroes
         self.saved_siege = {}                           # army name: its siege machine
         self.level, self.base_level, self.reacts = 2, 1, True      # zoom steps left until all the way out; a new base starts at 1
         self.trees = False                              # everything empty in the village is an obstacle
@@ -105,11 +110,23 @@ class FakeGame:
     def swipe(self, a, b, ms=0):
         if self.state in ("scout", "battle") and a[1] > self.sp.y(905):
             self.slid = max(0, min(self.bar_room(), self.slid + a[0] - b[0]))
+        if self.state in ("recipes", "link_save"):
+            most = max(0, 307 * len(self.saved) - 440)
+            self.list_scroll = max(0, min(most, self.list_scroll + (a[1] - b[1]) / self.sp.s))
         if self.state == "build":
             self.scroll = max(0, min(1, self.scroll + (1 if b[1] < a[1] else -1)))
 
+    def write(self, text):
+        if self.state == "rename":
+            self.typed = text
+
     def open_link(self, url):
         self.links.append(url)
+        if self.link_army and self.state != "closed":
+            self.wanted = "link"
+            self.go({"use": "recipe_q", "save": "link_save", "open": "army"}[self.link_flow])
+            if self.link_flow == "open":
+                self.army, self.team = self.link_army, self.places
 
     def back(self):
         if self.state == "village":
@@ -231,18 +248,42 @@ class FakeGame:
             elif self.near(x, y, 960, 800, 200, 60):
                 self.gems_spent += 1                    # any button in there is wrong
         elif s == "recipes":
-            for i, name in enumerate(self.saved):
-                if self.near(x, y, 1050, 260 + 80 * i, 200, 30, "cc"):
+            for name, y0 in zip(self.saved, self.list_y()):
+                if self.near(x, y, 1641, y0, 80, 26, "cc") and 217 < y0 < 961:
                     self.wanted = name
                     return self.go("recipe_q")
-            self.go("army")
+            for name, y0 in zip(self.saved, self.list_y()):
+                if self.near(x, y, 258, y0 - 53, 16, 16, "cc") and 217 < y0 - 53:
+                    self.renaming = name
+                    return self.go("rename")
+            if self.near(x, y, 473, 178, 240, 30, "cc"):
+                self.go("army")
+            elif self.near(x, y, 1762, 147, 30, 30):
+                self.go("village")
+        elif s == "link_save":
+            for i, y0 in enumerate(self.list_y()):
+                if self.near(x, y, 1641, y0 + (105 if i < len(self.saved) else 26), 80, 60 if i < len(self.saved) else 40, "cc"):
+                    self.overwritten += i < len(self.saved)
+                    self.saved[f"Army {len(self.saved) + 1}"] = self.link_army or self.army
+                    return self.go("recipes" if self.keeping else "village")
+            if self.near(x, y, 1762, 147, 30, 30):
+                self.go("village")
+        elif s == "rename":
+            if self.near(x, y, 1133, 668, 140, 50) and self.typed:
+                self.saved = {self.typed if k == self.renaming else k: v for k, v in self.saved.items()}
+            self.go("recipes")
         elif s == "recipe_q":
             if self.near(x, y, 1133, 668, 140, 50):
-                self.loaded, self.army = self.wanted, self.saved[self.wanted]
+                self.loaded, self.army = self.wanted, self.link_army if self.wanted == "link" else self.saved[self.wanted]
                 self.siege = self.saved_siege.get(self.wanted, self.siege)
+                self.team = self.places if self.wanted == "link" else self.saved_team.get(self.wanted, self.places)
             self.go("army")
         elif s == "army":
-            if self.near(x, y, 1140, 155, 30, 30, "cc"):
+            if self.near(x, y, 671, 178, 36, 25, "cc"):
+                self.keeping = True
+                self.go("link_save")
+            elif self.near(x, y, 954, 178, 200, 30, "cc"):
+                self.list_scroll = 0
                 self.go("recipes")
             elif self.request and self.near(x, y, 1705, 838, 65, 31, "r"):
                 if self.request == "gems":
@@ -361,18 +402,9 @@ class FakeGame:
         if self.near(x, y, 115, 848, 110, 40):
             self.state = "end_q"
             return
-        if self.swapping and abs(y - sp.y(800)) < 50 * sp.s:
-            i = next(i for i, c in enumerate(self.cards) if c[1] == "s")
-            if abs(x - self.card_x(i)) < 54 * sp.s:
-                self.siege, self.other_siege = self.other_siege, self.siege
-                self.swapping = False
-            return
         if y > sp.y(900):
             for i in range(len(self.cards)):
                 if abs(x - self.card_x(i)) < 54 * sp.s:
-                    if self.cards[i][1] == "s" and self.other_siege and y > sp.y(1030) and x > self.card_x(i):
-                        self.swapping = not self.swapping
-                        return
                     self.sel = i
                     if self.cards[i][0] == 0:
                         self.abilities += 1
@@ -473,11 +505,46 @@ class FakeGame:
     def rect(self, x, y, w, h, fill, anchor=None, r=12):
         x0, y0, x1, y1 = self.sp.box(x - w / 2, y - h / 2, w, h, anchor)
         self.words = [t for t in self.words if not (x0 < (t[1] + t[3]) / 2 < x1 and y0 < (t[2] + t[4]) / 2 < y1)]    # covered
+        if x1 <= x0 or y1 <= y0:
+            return                                       # scrolled off the screen
         self.d.rounded_rectangle((x0, y0, x1, y1), r * self.sp.s, fill=fill)
 
     def button(self, t, x, y, w=260, h=80, fill=GREEN, anchor=None, size=38):
         self.rect(x, y, w, h, fill, anchor)
         self.text(t, x, y, size, anchor=anchor)
+
+    def tabs(self):
+        for t, x in (("My Army", 473), ("Saved Recipes", 954), ("Cookbook", 1416)):
+            self.text(t, x, 178, 34, anchor="cc")
+
+    def tile(self, n, x, y, size, font):
+        """A troop's picture with its x14. x = its left side, y = the middle of the number."""
+        self.rect(x + size / 2, y + size * 0.36, size, size, (90, 160, 235), "cc")
+        t, s = f"x{n}", self.sp.s
+        f = ImageFont.load_default(max(9, round(font * s)))
+        self.d.text((self.sp.x(x + 3, "c"), self.sp.y(y, "cc")), t, font=f, fill=WHITE, anchor="lm", stroke_width=max(1, round(2 * s)),
+                    stroke_fill=(20, 20, 20))
+
+    def list_y(self):
+        """The height of each saved army's Use button, and of the empty place at the end."""
+        return [330 + 307 * i - self.list_scroll for i in range(len(self.saved) + 1)]
+
+    def recipe_list(self, saving):
+        ys = self.list_y()
+        for (name, army), y in zip(self.saved.items(), ys):
+            if not 0 < y < 1100:
+                continue
+            self.rect(960, y + 60, 1560, 272, (100, 72, 54), "cc")
+            for t, x in ((name, 326), ("280/280", 1145), ("11/11", 1290)):
+                self.text(t, x, y - 54, 30, anchor="cc")
+            for i, (n, _) in enumerate(c for c in army if c[1] in "tp"):
+                self.tile(n, 236 + 93.6 * i, y - 6, 86, 20)
+            for t, dy in (("Save", 92), ("Army", 119)) if saving else ():
+                self.text(t, 1641, y + dy, 30, anchor="cc")
+            for t, dy in () if saving else (("Use", 0), ("Edit", 74), ("Share", 147)):
+                self.button(t, 1641, y + dy, 160, 52, anchor="cc", size=30)
+        for t, dy in (("Save" if saving else "Create", 12), ("Army" if saving else "New", 39)):
+            self.text(t, 1641, ys[-1] + dy, 30, anchor="cc")
 
     def close(self, x, y, anchor=None, size=66):
         self.rect(x, y, size, size, RED, anchor)
@@ -577,23 +644,38 @@ class FakeGame:
             if self.hall_text:
                 self.text(f"Town Hall {self.hall}", 900, 260, 30)
             self.button("Change name  500", 960, 800, 400, 90)
+        elif s == "rename":
+            self.rect(960, 520, 900, 440, (225, 225, 215))
+            self.text("Rename Army Recipe", 960, 360, 44)
+            self.text(self.typed or self.renaming, 960, 500, 36)
+            self.button("Okay", 1133, 668, 260, 90)
         elif s == "recipe_q":
             self.rect(960, 520, 900, 440, (225, 225, 215))
             self.text("Use Army Recipe?", 960, 360, 44)
             self.button("Cancel", 785, 668, 260, 90, (240, 150, 40))
             self.button("Okay", 1133, 668, 260, 90)
-        elif s in ("army", "recipes"):
+        elif s in ("recipes", "link_save"):
             self.rect(960, 540, 1700, 900, (110, 80, 60))
-            self.text("My Army", 450, 155, 40)
+            self.recipe_list(s == "link_save")
+            self.rect(960, 160, 1700, 110, (110, 80, 60))
+            self.close(1762, 147)
+            if s == "recipes":
+                self.tabs()
+            else:
+                self.text("Save army as new recipe", 960, 170, 40, anchor="cc")
+        elif s == "army":
+            self.rect(960, 540, 1700, 900, (110, 80, 60))
+            self.tabs()
             self.close(1762, 147)
             self.button("Attack!", 1620, 918, 300, 70)
-            self.text(self.camp[0], 700, 300, 32)
-            self.text(self.camp[1], 700, 520, 32)
-            self.text(self.clan, 700, 700, 32)
-            if s == "recipes":
-                self.rect(1140, 490, 550, 560, (70, 50, 40), "cc")
-                for i, name in enumerate(self.saved):
-                    self.text(name, 1050, 260 + 80 * i, 30, anchor="cc")
+            self.text("Boost", 1330, 235, 30, anchor="cc")
+            self.text(f"{self.team}/{self.places}", 239, 292, 34, anchor="cc")
+            self.text(self.camp[0], 931, 298, 34, anchor="cc")
+            self.text(self.camp[1], 922, 524, 34, anchor="cc")
+            self.text(self.clan, 931, 763, 34, anchor="cc")
+            for y, kind in ((348, "t"), (577, "p")):
+                for i, (n, _) in enumerate(c for c in self.army if c[1] == kind):
+                    self.tile(n, 860 + 130.5 * i, y, 122, 28)
             if self.request:
                 self.button("", 1705, 838, 130, 62, anchor="r")
             if self.request == "gems":
@@ -692,11 +774,6 @@ class FakeGame:
             self.d.rectangle(box, fill=fill, outline=(245, 245, 245), width=max(2, round(3 * s)))
             if k == "s" and n > 0:
                 self.siege_art(x, sp.y(980), self.siege)
-                if self.other_siege:
-                    self.d.rectangle((x + 2 * s, sp.y(1034), x + 46 * s, sp.y(1060)), fill=(110, 190, 40))
-                if self.swapping:
-                    self.d.rectangle((x - 54 * s, sp.y(725), x + 54 * s, sp.y(875)), fill=colours["s"])
-                    self.siege_art(x, sp.y(787), self.other_siege)
             if k == "h" and i in getattr(self, "landed", {}) and self.place == "home" and self.health_bars:
                 hp = self.hero_health(i)
                 self.d.rectangle((x - 46 * s, sp.y(1040), x + 46 * s, sp.y(1050)), fill=(25, 25, 25))
