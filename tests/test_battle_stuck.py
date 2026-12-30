@@ -1,4 +1,4 @@
-"""Failing tests from the bug check, for cocmacro/battle.py and Bot.collect. Copy into tests/ and run."""
+"""Battles that hang, end early or cannot be read."""
 
 import pytest
 
@@ -98,3 +98,17 @@ def test_collecting_never_hits_a_remove_button(tmp_path, monkeypatch):
     game.tap = tap
     bot.collect("home")
     assert game.obstacles_removed == 0
+
+
+def test_badly_read_menu_is_not_the_village(tmp_path, monkeypatch):
+    """The Ranked button is close to where the village's Battle button was. Without readable words, only its color tells."""
+    game, bot = make(tmp_path, {})
+    bot.zoomed = True
+    monkeypatch.setattr(Screen, "texts", property(lambda self: []))
+    monkeypatch.setattr(Screen, "region", lambda *a, **k: [])
+    game.go("attack_menu")
+    battle.open_menu(bot)
+    assert game.state == "attack_menu" and game.ranked_started == 0
+    game.go("village")
+    battle.open_menu(bot)
+    assert game.state == "attack_menu"
