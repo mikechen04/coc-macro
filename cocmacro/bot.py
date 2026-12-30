@@ -56,7 +56,7 @@ class Bot:
         self.stop_flag = self.pause_flag = False
         self.action = "Starting"
         self.screen = None
-        self.failures = 0
+        self.failures = self.refused = 0
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
         self.switch_failed = False                       # a saved army could not be loaded at the first try
         self.low = False                                 # a home village without dark elixir, so below Town Hall 7

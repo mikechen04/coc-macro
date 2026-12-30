@@ -89,7 +89,7 @@ class Chaos(FakeGame):
             super().back()
 
     def other_app(self):
-        return False
+        return not self.open
 
 
 def know_the_words(game):

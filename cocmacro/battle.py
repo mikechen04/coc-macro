@@ -358,6 +358,7 @@ def start_search(bot):
         sc = bot.shot()
         state = classify(sc)
         if state == "scouting" or state == "prepare" and bot.mine:
+            bot.refused = 0
             return True
         if state == "village":
             normal = False
@@ -392,6 +393,9 @@ def start_search(bot):
                 request_troops(bot, sc)
                 continue
             if army_taps > 4:
+                bot.refused += 1                         # a game that hangs ignores the button too
+                if bot.refused < 2:
+                    raise Stuck("The game would not start a battle")
                 raise Fatal("The game would not start a battle. Check that your army is full, then press Start.")
             bot.mine = True
             bot.tap_text(sc.find("Attack!", box=sc.space.box(1350, 780, 570, 260)))
@@ -976,6 +980,10 @@ def builder_attack(bot, preset):
             stage += 1                                   # the countdown comes back when stage 2 opens
             bot.do(f"Builder Base stage {stage}: dropping troops")
             hero = drop_builder(bot, stage)
+            fighting_since = last_ability = bot.clock.time()
+        elif state == "prepare" and now - fighting_since > 5:      # still the countdown, so nothing landed
+            bot.do(f"Builder Base stage {stage}: dropping troops again")
+            hero = drop_builder(bot, stage) or hero
             fighting_since = last_ability = bot.clock.time()
         elif state in ("battle", "prepare"):
             bot.do(f"Builder Base stage {stage}: fighting")
