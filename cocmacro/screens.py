@@ -58,14 +58,17 @@ def normal_match(sc: Screen):
 
 def village(sc: Screen):
     """'home' or 'builder', from the resource list at the top right: only the home village has dark
-    elixir, which pushes the gem counter down to a fourth row."""
-    s = sc.space.s
-    ys = [y / s for y, _ in sc.numbers(sc.space.box(1590, 20, 260, 240, "r"))]
-    if any(205 <= y <= 260 for y in ys):
-        return "home"
-    if any(140 <= y < 205 for y in ys):
-        return "builder"
-    return None
+    elixir, which pushes the gem counter with its green + down to a fourth row. None = not sure. A number that
+    could not be read never counts as proof of the Builder Base."""
+    rows, gap = sc.list_rows()
+    if gap is None:
+        return None
+    def nth(y):                                          # the first row's middle is 0.75 rows from the top
+        return round(y / gap - 0.75)
+    plus = sc.plus_buttons()
+    if plus:
+        return {2: "builder", 3: "home"}.get(nth(plus[0]))
+    return "home" if any(nth(y) == 3 for y in rows) else None
 
 
 def classify(sc: Screen) -> str:
@@ -114,7 +117,7 @@ def classify(sc: Screen) -> str:
         return "army"
     if says("searching for", "finding opponent", "loading"):
         return "loading"
-    if find(*SAFE_BUTTONS, box=box(330, 380, 1260, 660, "c")):
+    if find(*SAFE_BUTTONS, box=box(330, 380, 1260, 660, "cc")):
         return "dialog"
     # A lone small button is easily missed when reading a whole screen, so look at it up close.
     corner = box(0, 780, 420, 130, "l")

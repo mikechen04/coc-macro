@@ -64,15 +64,11 @@ def loot_ok(loot, rules, skipped=0):
 
 
 # ---------------------------------------------------------------------- where to drop
-def covered(x, y, s, w):
+def covered(x, y, sp):
     """x, y in real pixels."""
-    ref_y = y / s
     for bx, by, bw, bh in COVERED:
-        left = bx * s if bx < 640 else w - (1920 - bx) * s if bx > 1280 else w / 2 + (bx - 960) * s
-        right = left + bw * s
-        if bw == 1920:
-            left, right = 0, w
-        if left <= x <= right and by <= ref_y <= by + bh:
+        x0, y0, x1, y1 = sp.box(bx, by, bw, bh)
+        if (bw == 1920 or x0 <= x <= x1) and y0 <= y <= y1:
             return True
     return False
 
@@ -80,14 +76,14 @@ def covered(x, y, s, w):
 def corner(space, name, out):
     x, y = MID
     dx, dy = {"left": (-HALF_W, 0), "right": (HALF_W, 0), "top": (0, -TOP), "bottom": (0, BOTTOM)}[name]
-    return np.array([space.w / 2 + (x + dx * out - 960) * space.s, (y + dy * out) * space.s])
+    return np.array([space.w / 2 + (x + dx * out - 960) * space.map, (y + dy * out) * space.map])
 
 
 def side_points(space, side, n, out=1.05):
     """n points along one side of the base, just outside the buildable area."""
     a, b = (corner(space, c, out) for c in SIDES[side])
     line = [a + (b - a) * t for t in np.linspace(0.04, 0.96, 60)]
-    ok = [p for p in line if 12 < p[0] < space.w - 12 and 12 < p[1] < space.h and not covered(*p, space.s, space.w)]
+    ok = [p for p in line if 12 < p[0] < space.w - 12 and 12 < p[1] < space.h and not covered(*p, space)]
     if not ok:
         return []
     idx = np.linspace(0, len(ok) - 1, n).round().astype(int) if n > 1 else [len(ok) // 2]
@@ -103,22 +99,22 @@ def ring(sc):
     """72 evenly spaced points around a Builder Base, near the edge of its platform. None where a button is.
     The red line is often only partly visible, so it can push a point further out but never pull it in."""
     sp, hull, turn = sc.space, sc.deploy_line(), np.linspace(0, 2 * np.pi, 361)[:-1]
-    mid = np.array([sp.w / 2, BB_MID_Y * sp.s])
-    edge = sp.s / (np.abs(np.cos(turn)) / BB_HALF[0] + np.abs(np.sin(turn)) / BB_HALF[1])     # the diamond
+    mid = np.array([sp.w / 2, BB_MID_Y * sp.map])
+    edge = sp.map / (np.abs(np.cos(turn)) / BB_HALF[0] + np.abs(np.sin(turn)) / BB_HALF[1])     # the diamond
     far = edge * 0.94
     if hull is not None:
         line = np.concatenate([a + (b - a) * np.linspace(0, 1, 60)[:, None]
                                for a, b in zip(hull.astype(float), np.roll(hull, -1, axis=0))]) - mid
         where = np.round(np.degrees(np.arctan2(line[:, 1], line[:, 0]))).astype(int) % 360
         red = np.zeros(360)
-        np.maximum.at(red, where, np.linalg.norm(line, axis=1) + 40 * sp.s)
+        np.maximum.at(red, where, np.linalg.norm(line, axis=1) + 40 * sp.map)
         far = np.clip(red, far, edge * 0.99)
     loop = [mid + r * np.array([np.cos(a), np.sin(a)]) for a, r in zip(turn, far)]
     loop = np.array([*loop, loop[0]])
     dist = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(loop, axis=0), axis=1))])
     pts = [(int(np.interp(d, dist, loop[:, 0])), int(np.interp(d, dist, loop[:, 1])))
            for d in np.linspace(0, dist[-1], STEPS, endpoint=False)]
-    return [p if 12 < p[0] < sp.w - 12 and 65 * sp.s < p[1] < 868 * sp.s and not covered(*p, sp.s, sp.w) else None
+    return [p if 12 < p[0] < sp.w - 12 and sp.y(65) < p[1] < sp.y(868) and not covered(*p, sp) else None
             for p in pts]
 
 
@@ -297,10 +293,10 @@ def switch_army(bot, sc):
     from .bot import Fatal
     name, back = bot.cfg["armies"][bot.want], bot.want == "main"
     bot.do(f"Loading your saved army {name}")
-    bot.tap_ref(1140, 155, "c")
+    bot.tap_ref(1140, 155, "cc")
     bot.sleep(1.0)
     sc = bot.shot()
-    row = next((t for t in sc.region(sc.space.box(865, 210, 550, 560, "c"), max(1.0, 1080 / sc.h))
+    row = next((t for t in sc.region(sc.space.box(865, 210, 550, 560, "cc"), max(1.0, 1080 / sc.h))
                 if key(name) and key(t.raw) == key(name)), None)
     done = False
     if row:
@@ -474,7 +470,7 @@ class Drop:
             self.bot.sleep(max(0.05, min(0.7, end - self.bot.clock.time())))
 
     def select(self, card):
-        self.bot.tap((card["x"], int(1000 * self.space.s)))
+        self.bot.tap((card["x"], self.space.y(1000)))
 
     def points(self, how, n):
         per = [max(1, n // len(self.sides) + (i < n % len(self.sides))) for i in range(len(self.sides))]
@@ -531,7 +527,7 @@ class Drop:
     def spell(self, card, count, depth, spread, aim=None):
         n = min(count, card["count"])
         spot = self.bot.taught.find(aim, self.bot.shot()) if aim else None
-        if spot and spot[1] < 880 * self.space.s:        # a defence taught on the Teach page
+        if spot and spot[1] < self.space.y(880):        # a defence taught on the Teach page
             self.select(card)
             self.bot.sleep(0.15)
             self.bot.taps([spot] * n, gap=0.15)
@@ -688,7 +684,7 @@ SLOTS = (310, 330, 1300, 190)
 
 def _tile(sc, col, row, w=72, h=50):
     """Picture of one unit in the list, or None if it is locked or there is nothing."""
-    p = sc.patch(sc.space.box(TILE_X + 126.5 * col - w / 2, TILE_Y[row] - h / 2, w, h, "c"))
+    p = sc.patch(sc.space.box(TILE_X + 126.5 * col - w / 2, TILE_Y[row] - h / 2, w, h, "cc"))
     if p.size == 0 or p.std() < 8 or cv2.cvtColor(p, cv2.COLOR_BGR2HSV)[..., 1].mean() < 40:
         return None
     return p
@@ -698,7 +694,7 @@ def _in_slots(sc, picture):
     """How many slots of the chosen army show this unit."""
     if picture is None:
         return 0
-    area = sc.patch(sc.space.box(*SLOTS, "c"))
+    area = sc.patch(sc.space.box(*SLOTS, "cc"))
     score = cv2.matchTemplate(area, picture, cv2.TM_CCOEFF_NORMED)
     n, h, w = 0, *picture.shape[:2]
     while True:
@@ -715,7 +711,7 @@ def fill_builder_army(bot):
     bot.do("Checking the Builder Base army")
     bot.bb_ready = True                                  # once per run is enough
     t = bot.screen.find("Edit Army")
-    bot.tap_text(t) if t else bot.tap_ref(633, 852, "c")
+    bot.tap_text(t) if t else bot.tap_ref(633, 852, "cc")
     bot.sleep(1.5)
     sc = bot.shot()
     if not sc.says("choose army"):
@@ -730,14 +726,14 @@ def fill_builder_army(bot):
         if any(_in_slots(sc, p) for p in others):
             heroes = [h for h in HERO_TILES if _tile(sc, *h) is not None]
             hero = next((h for h in heroes if _in_slots(sc, _tile(sc, *h))), heroes[0] if heroes else None)
-            bot.tap_ref(1493, 575, "c")                  # empties the army
+            bot.tap_ref(1493, 575, "cc")                  # empties the army
             bot.sleep(0.8)
             if hero:
-                bot.tap_ref(TILE_X + 126.5 * hero[0], TILE_Y[hero[1]], "c")
+                bot.tap_ref(TILE_X + 126.5 * hero[0], TILE_Y[hero[1]], "cc")
                 bot.sleep(0.4)
             bot.log.info("Put Baby Dragons in your Builder Base army")
         for _ in range(8):                               # each tap fills one empty slot, a full army ignores it
-            bot.tap_ref(TILE_X + 126.5 * BABY_TILE[0], TILE_Y[BABY_TILE[1]], "c")
+            bot.tap_ref(TILE_X + 126.5 * BABY_TILE[0], TILE_Y[BABY_TILE[1]], "cc")
             bot.sleep(0.3)
         sc = bot.shot()
         if sc.says("choose army") and not _in_slots(sc, baby):
@@ -780,7 +776,7 @@ def builder_attack(bot, preset):
             if hero and now - last_ability >= max(preset["ability_every"], 3) and \
                     now - fighting_since >= preset["ability_after"] and not sc.card_used(hero):
                 last_ability = now
-                bot.tap((hero, int(1000 * sc.space.s)))  # only the hero's ability, never the dragons'
+                bot.tap((hero, sc.space.y(1000)))  # only the hero's ability, never the dragons'
             bot.sleep(1.5)
         elif state == "results":
             bot.handle(state, sc)
@@ -797,7 +793,7 @@ def builder_attack(bot, preset):
 
 
 def _icon(sc, x):
-    p = sc.patch((int(x - 34 * sc.space.s), int(976 * sc.space.s), int(x + 34 * sc.space.s), int(1036 * sc.space.s)))
+    p = sc.patch((int(x - 34 * sc.space.s), sc.space.y(976), int(x + 34 * sc.space.s), sc.space.y(1036)))
     return cv2.resize(p, (24, 24), interpolation=cv2.INTER_AREA).astype(np.int16) if p.size else np.zeros((24, 24, 3), np.int16)
 
 
@@ -841,7 +837,7 @@ def drop_builder(bot, stage):
     live.sort(key=lambda x: x != hero)
     if stage == 2:
         bot.log.info("Second stage: %d to drop, survivors and reinforcements together", len(live))
-    y = int(1000 * sc.space.s)
+    y = sc.space.y(1000)
     before = {x: sc.patch(sc.card_box(x)).copy() for x in live}
     place = {x: corners[i % len(corners)] for i, x in enumerate(live)}
 
