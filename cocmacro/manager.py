@@ -117,6 +117,8 @@ class Worker:
         finally:
             try:
                 if self.bot:
+                    if self.bot.looks[0] > 20:
+                        self.log.info("%s", self.bot.speed())
                     self.bank()
                     self.m.settings.save()
                     self.bot.ended = time.time()

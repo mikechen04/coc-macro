@@ -50,10 +50,7 @@ def costs(sc: Screen, t):
 
 def village_shown(sc: Screen):
     """The Battle button, or else the Build button in the other corner, in case one of them cannot be read."""
-    if attack_button(sc):
-        return True
-    t = sc.find("Build", box=sc.space.box(1700, 940, 220, 140, "r"))
-    return bool(t and not sc.dimmed(t))
+    return bool(attack_button(sc) or build_button(sc))
 
 
 def end_button(sc: Screen):
@@ -106,7 +103,46 @@ def village(sc: Screen):
     return "home" if any(nth(y) == 3 for y in rows) else None
 
 
+def build_button(sc: Screen):
+    t = sc.find("Build", box=sc.space.box(1700, 940, 220, 140, "r"))
+    return t if t and not sc.dimmed(t) else None
+
+
+def panel_open(sc: Screen):
+    """The list behind the Build button: its X is in the corner, and the buttons stay bright."""
+    x = sc.close_button()
+    return bool(x and x[0] > sc.space.x(1840) and x[1] < sc.h * 0.08)
+
+
+def recognize(sc: Screen):
+    """The village or a battle, from buttons seen before. None = not one of them, or not sure."""
+    if sc.known.sees("Battle", sc) and sc.known.sees("Build", sc):
+        return "build_panel" if panel_open(sc) else "village"
+    if sc.known.sees("End", sc):
+        if sc.find("Next", box=sc.space.box(1450, 700, 470, 230)):
+            return "scouting"
+        return "prepare" if sc.find("Battle starts in:", box=sc.space.box(560, 0, 800, 120, "c")) else "battle"
+    return None
+
+
 def classify(sc: Screen) -> str:
+    if not sc.known:
+        return read_screen(sc)
+    state = recognize(sc)
+    if not state:
+        state = read_screen(sc)
+        if state in ("village", "build_panel"):
+            for name, t in (("Battle", attack_button(sc)), ("Build", build_button(sc))):
+                if t:
+                    sc.known.learn(name, sc, t)
+        elif state in ("scouting", "prepare", "battle"):
+            t = end_button(sc)
+            if t and not sc.dimmed(t):
+                sc.known.learn("End", sc, t)
+    return state
+
+
+def read_screen(sc: Screen) -> str:
     says, find, box = sc.says, sc.find, sc.space.box
     if says("confirm exit", "quit the game", "exit the game", "leave the game"):
         return "exit"
@@ -128,10 +164,7 @@ def classify(sc: Screen) -> str:
     if (find("Find a Match") or find("Multiplayer") and find("Single Player", "Practice")) and not says(*GEM_WORDS):
         return "attack_menu"
     if village_shown(sc):
-        x = sc.close_button()
-        if x and x[0] > sc.space.x(1840) and x[1] < sc.h * 0.08:
-            return "build_panel"
-        return "village"
+        return "build_panel" if panel_open(sc) else "village"
     if says(*GEM_WORDS):
         return "gem_offer"
     title = find("Buildings & Heroes", "Suggested upgrades", "Other upgrades")

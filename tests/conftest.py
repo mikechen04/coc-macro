@@ -20,8 +20,8 @@ if os.environ.get("OCR_CACHE"):
 real = vision.Reader.read
 
 
-def read(self, img):
-    k = hashlib.sha1(repr(img.shape).encode() + img.tobytes()).hexdigest()
+def read(self, img, shrink=1.0):
+    k = hashlib.sha1(repr((img.shape, shrink)).encode() + img.tobytes()).hexdigest()
     count[0] += 1
     if k not in memory and disk:
         row = disk.execute("select v from t where k=?", (k,)).fetchone()
@@ -29,7 +29,7 @@ def read(self, img):
             memory[k] = row[0]
     if k not in memory:
         count[1] += 1
-        memory[k] = pickle.dumps(real(self, img))
+        memory[k] = pickle.dumps(real(self, img, shrink))
         if disk:
             disk.execute("insert or replace into t values (?, ?)", (k, memory[k]))
     return pickle.loads(memory[k])

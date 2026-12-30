@@ -1,6 +1,5 @@
 """Finding a base, dropping the army, and leaving once the loot is gone."""
 
-import re
 
 import cv2
 import numpy as np
@@ -459,11 +458,7 @@ def check_full(bot, sc):
         raise Fatal(f"Stopped: your camps hold {camps} troops, but the army is for Town Hall {level}. Pick your Town Hall's army "
                     "on the Attacks page.")
     short = []
-    for t in sc.texts:
-        m = re.search(r"(\d{1,3})\s*/\s*(\d{1,3})(?!\d)", t.raw)
-        if not m:
-            continue
-        have, top = int(m.group(1)), int(m.group(2))
+    for have, top in account.counters(sc):
         name = "troops" if top == camps > 0 else "spells" if top == SPELL_SPACE[level] else ""
         if name and have < top:
             short.append(f"{name} {have} of {top}")
