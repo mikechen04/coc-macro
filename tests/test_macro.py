@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+import subprocess
 import urllib.error
 import urllib.request
 
@@ -16,6 +17,7 @@ from cocmacro.vision import Screen, Taught, to_number
 from cocmacro.walls import parse_question
 from fakegame import Clock, FakeGame
 
+REAL_FOLDERS = list(adb.LD_FOLDERS)
 SIZES = [(1600, 900), (1280, 720), (1920, 1080), (2160, 1080)]
 
 
@@ -126,6 +128,47 @@ def test_ldplayer_list_and_touch():
           "  ABS_MT_POSITION_Y : value 0, min 0, max 1600, fuzz 0\n"
     assert adb.parse_touch(out) == ("/dev/input/event2", 900, 1600)
     assert adb.pinch_script("/dev/input/event2", 900, 1600).count("sendevent") > 60
+
+
+def test_ldplayer_14_next_to_9(tmp_path, monkeypatch):
+    """The open one wins, then the newest, and a folder from Settings beats both."""
+    nine, new = tmp_path / "LDPlayer9", tmp_path / "LDPlayer14"
+    for d in (nine, new):
+        d.mkdir()
+        (d / "ldconsole.exe").write_text("")
+        (d / "adb.exe").write_text("")
+    monkeypatch.setattr(adb, "LD_FOLDERS", [str(new), str(nine)])
+    running = set()
+    monkeypatch.setattr(adb, "ld_list", lambda d: [{"running": d in running}])
+    assert adb.ld_folder() == str(new)
+    running.add(str(nine))
+    assert adb.ld_folder() == str(nine) and adb.ld_folder(str(new)) == str(new)
+    assert {r"C:\LDPlayer\LDPlayer14", r"E:\LDPlayer\LDPlayer9", r"D:\LDPlayer14"} <= set(REAL_FOLDERS)
+
+
+@pytest.mark.parametrize("cure", ["connect", "reconnect", "kill-server", None])
+def test_connects_when_adb_is_offline(tmp_path, monkeypatch, cure):
+    """LDPlayer 14 can be listed as offline."""
+    exe = tmp_path / "adb.exe"
+    exe.write_text("")
+    state, calls = ["offline"], []
+
+    def run(cmd, timeout=15, text=True):
+        calls.append(cmd[1])
+        if cmd[1] == cure:
+            state[0] = "device"
+        out = f"List of devices attached\nemulator-5554\t{state[0]}\n\n" if cmd[1] == "devices" else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+    monkeypatch.setattr(adb, "_run", run)
+    monkeypatch.setattr(adb.time, "sleep", lambda s: None)
+    dev = adb.Device("127.0.0.1:5555", str(exe), ld_index=0)
+    for _ in range(8):
+        try:
+            dev.connect()
+            break
+        except adb.DeviceError as e:
+            assert "USB debugging" in str(e)
+    assert (dev.serial == "emulator-5554") == bool(cure) and calls.count("kill-server") == (cure in ("kill-server", None))
 
 
 def test_settings_reject_nonsense():
@@ -340,7 +383,7 @@ def test_start_opens_ldplayer(tmp_path, wakes):
     if wakes:
         bot.open_emulator()
     else:
-        with pytest.raises(Fatal, match="ADB debugging"):
+        with pytest.raises(Fatal, match="could not connect to LDPlayer"):
             bot.open_emulator()
     assert len(opened) == 1
 

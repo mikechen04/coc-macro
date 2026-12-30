@@ -109,7 +109,7 @@ function live() {
   }
   if (page !== "dash" || !w || !$("#now")) return;
   $("#sub").textContent = {running: "Running", paused: "Paused", stopping: "Stopping", stopped: "Not running"}[w.state];
-  $("#now").textContent = w.action || (w.online ? "Ready. Press Start." : w.kind === "LDPlayer" ? "LDPlayer is closed. Press Start and the macro opens it." : "This emulator is not connected yet. Open it, then press Refresh on the Emulators page.");
+  $("#now").textContent = w.action || (w.online ? "Ready. Press Start." : w.kind === "LDPlayer" ? "LDPlayer is closed or not connected yet. Press Start and the macro opens it." : "This emulator is not connected yet. Open it, then press Refresh on the Emulators page.");
   const s = w.stats, t = w.total, hours = Math.max(w.seconds / 3600, 1 / 60);
   const row = (name, v, sub, hot) => el("div", {class: hot ? "hot" : ""}, el("dt", {}, name), el("dd", {}, v, el("small", {}, sub)));
   $("#stats").replaceChildren(
@@ -344,7 +344,7 @@ function emus() {
   const paths = card("LDPlayer folder");
   api("app").then(a => paths.append(
     el("p", {class: "dim"}, a.found_adb ? "Found: " + a.found_adb : "Not found. Paste the folder that has ldconsole.exe in it."),
-    el("div", {class: "row", style: "margin-top:10px;flex-wrap:nowrap"}, el("input", {type: "text", id: "ld", value: a.ld_dir, placeholder: "C:\\LDPlayer\\LDPlayer9", "aria-label": "LDPlayer folder"}),
+    el("div", {class: "row", style: "margin-top:10px;flex-wrap:nowrap"}, el("input", {type: "text", id: "ld", value: a.ld_dir, placeholder: "C:\\LDPlayer\\LDPlayer14", "aria-label": "LDPlayer folder"}),
       el("button", {on: {click: act(async () => { await api("app", {set: {ld_dir: $("#ld").value}}); draw(); toast("Saved"); })}}, "Save")))).catch(e => toast(e.message));
   kids.push(paths);
   if (me()) {
@@ -394,7 +394,7 @@ const PAGES = {dash, attacks, settings, emus, teach};
 function draw() {
   for (const b of document.querySelectorAll("nav button")) b.toggleAttribute("aria-current", b.dataset.page === page);
   const need = page !== "emus" && (!me() || !prof);
-  $("#page").replaceChildren(...(need ? [card("No emulator yet", el("p", {style: "margin-bottom:14px"}, "Open LDPlayer and turn on ADB debugging: Settings, Other settings, ADB debugging. Then find it on the Emulators page."),
+  $("#page").replaceChildren(...(need ? [card("No emulator yet", el("p", {style: "margin-bottom:14px"}, "Open LDPlayer and turn on ADB debugging: Settings, Other settings, ADB debugging, Open local connection. Save and restart it. Then find it on the Emulators page."),
     el("button", {class: "main", on: {click: () => go("emus")}}, "Go to Emulators"))] : PAGES[page]()));
   live();
 }

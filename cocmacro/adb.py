@@ -19,9 +19,9 @@ log = logging.getLogger("coc")
 PACKAGE = "com.supercell.clashofclans"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # Windows only: no console flashes
 
-LD_FOLDERS = [rf"{d}:\{p}" for d in "CDEF" for p in (
-    r"LDPlayer\LDPlayer9", r"LDPlayer9", r"Program Files\LDPlayer\LDPlayer9",
-    r"LDPlayer\LDPlayer14", r"LDPlayer\LDPlayer4.0", r"LDPlayer\LDPlayer64")]
+LD_VERSIONS = ("LDPlayer14", "LDPlayer9", "LDPlayer64", "LDPlayer4.0")      # newest first
+LD_FOLDERS = [rf"{d}:\{p}{v}" for v in LD_VERSIONS for d in "CDEFGH" for p in (
+    "LDPlayer\\", "", "Program Files\\LDPlayer\\")]
 # Used only for "Find emulators": the usual ADB addresses of other emulators.
 OTHER_PORTS = {"BlueStacks": [5555, 5565, 5575], "MuMu": [7555, 16384, 16416], "Nox": [62001, 62025],
                "MEmu": [21503, 21513]}
@@ -42,25 +42,45 @@ def _run(cmd, timeout=15, text=True):
     return p
 
 
-def ld_folder(preferred=""):
-    """The LDPlayer folder: the one from Settings, a usual place, or the Windows registry."""
-    for d in [preferred, *LD_FOLDERS]:
-        if d and os.path.isfile(os.path.join(d, "ldconsole.exe")):
-            return d
+def ld_folders():
+    """Every installed LDPlayer, newest version first: the usual places, then the Windows registry."""
+    found = list(LD_FOLDERS)
     try:
         import winreg
-        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-            for key in (r"Software\XuanZhi\LDPlayer9", r"Software\XuanZhi\LDPlayer"):
-                try:
-                    with winreg.OpenKey(root, key) as k:
-                        d = winreg.QueryValueEx(k, "InstallDir")[0]
-                    if os.path.isfile(os.path.join(d, "ldconsole.exe")):
-                        return d
-                except OSError:
-                    continue
+        for version in (*LD_VERSIONS, "LDPlayer"):
+            for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                for maker in ("XuanZhi", "leidian"):
+                    try:
+                        with winreg.OpenKey(root, rf"Software\{maker}\{version}") as k:
+                            found.append(str(winreg.QueryValueEx(k, "InstallDir")[0]))
+                    except OSError:
+                        continue
     except ImportError:
         pass
-    return ""
+    out = {}
+    for d in found:
+        if d and os.path.isfile(os.path.join(d, "ldconsole.exe")):
+            out.setdefault(os.path.normcase(os.path.normpath(d)), d)
+    return list(out.values())
+
+
+def ld_folder(preferred=""):
+    """The LDPlayer folder: the one from Settings, else the LDPlayer that is open, else the newest."""
+    if preferred and os.path.isfile(os.path.join(preferred, "ldconsole.exe")):
+        return preferred
+    folders = ld_folders()
+    if len(folders) > 1:                                 # LDPlayer 9 and 14 can both be installed
+        for d in folders:
+            try:
+                if any(r["running"] for r in ld_list(d)):
+                    return d
+            except DeviceError:
+                continue
+    return folders[0] if folders else ""
+
+
+def ld_list(folder):
+    return parse_list2(_run([os.path.join(folder, "ldconsole.exe"), "list2"]).stdout)
 
 
 def find_adb(preferred="", ld_dir=""):
@@ -89,9 +109,9 @@ def parse_list2(text):
     return out
 
 
-def adb_devices(adb):
+def adb_devices(adb, state="device"):
     out = _run([adb, "devices"]).stdout
-    return [ln.split("\t")[0] for ln in out.splitlines()[1:] if ln.endswith("\tdevice")]
+    return [ln.split("\t")[0] for ln in out.splitlines()[1:] if ln.rstrip().endswith("\t" + state)]
 
 
 def discover(adb="", ld_dir="", probe=False):
@@ -113,8 +133,7 @@ def discover(adb="", ld_dir="", probe=False):
         except DeviceError as e:
             log.warning("ADB: %s", e)
     if folder:
-        rows = parse_list2(_run([os.path.join(folder, "ldconsole.exe"), "list2"]).stdout)
-        for r in rows:
+        for r in ld_list(folder):
             names = [f"emulator-{5554 + 2 * r['index']}", f"127.0.0.1:{5555 + 2 * r['index']}"]
             serial = next((n for n in names if n in online), names[0])
             used.update(names)
@@ -135,7 +154,7 @@ class Device:
         self.ld_dir, self.ld_index = ld_folder(ld_dir), ld_index
         if not self.adb:
             raise DeviceError("adb.exe was not found. Set your LDPlayer folder on the Emulators page.")
-        self._touch = None
+        self._touch, self._offline = None, 0
 
     # --- basics
     def _cmd(self, *args, timeout=15, text=True):
@@ -158,20 +177,37 @@ class Device:
         return self.shell("getprop sys.boot_completed").strip() == "1"
 
     def connect(self):
-        online = adb_devices(self.adb)
-        if self.serial in online:
-            return
+        names = [self.serial]
         if self.ld_index is not None:                    # LDPlayer shows up under one of two names
-            names = (f"emulator-{5554 + 2 * self.ld_index}", f"127.0.0.1:{5555 + 2 * self.ld_index}")
-            other = next((n for n in names if n in online), None)
-            if other:
-                self.serial = other
-                return
-        if ":" in self.serial:
-            _run([self.adb, "connect", self.serial], timeout=8)
-        if self.serial not in adb_devices(self.adb):
+            names += [f"emulator-{5554 + 2 * self.ld_index}", f"127.0.0.1:{5555 + 2 * self.ld_index}"]
+
+        def ready():
+            online = adb_devices(self.adb)
+            found = next((n for n in names if n in online), None)
+            if found:
+                self.serial, self._offline = found, 0
+            return bool(found)
+        if ready():
+            return
+        for n in names:
+            if ":" in n:
+                _run([self.adb, "connect", n], timeout=8)
+        if ready():
+            return
+        if not set(names) & set(adb_devices(self.adb, "offline")):
             raise DeviceError(f"{self.serial} is not connected. Start the emulator and turn on ADB debugging "
-                              "(LDPlayer: Settings > Other settings > ADB debugging).")
+                              "(LDPlayer: Settings > Other settings > ADB debugging > Open local connection).")
+        # Seen but "offline": it is still starting, or ADB is stuck. LDPlayer 14 is known for this.
+        self._offline += 1
+        _run([self.adb, "reconnect", "offline"], timeout=8)
+        if self._offline == 6 and not adb_devices(self.adb):     # never while another copy is connected
+            _run([self.adb, "kill-server"])
+            _run([self.adb, "start-server"], timeout=20)
+        time.sleep(1)
+        if not ready():
+            raise DeviceError("LDPlayer is open but ADB says it is offline. Inside LDPlayer, open Android's Settings > "
+                              "System > Developer options and turn on USB debugging. No Developer options? Tap About > "
+                              "Build number 7 times first. LDPlayer 14 can forget this when it restarts.")
 
     def screenshot(self):
         """The screen as a BGR picture."""
@@ -184,7 +220,8 @@ class Device:
                 img = np.frombuffer(raw, np.uint8, offset=head).reshape(h, w, 4)
                 return cv2.cvtColor(img, cv2.COLOR_RGBA2BGR)
         p = self._cmd("exec-out", "screencap", "-p", timeout=20, text=False)
-        img = cv2.imdecode(np.frombuffer(p.stdout, np.uint8), cv2.IMREAD_COLOR) if p.stdout else None
+        png = p.stdout[max(0, p.stdout.find(b"\x89PNG")):]    # newer Android can print a warning first
+        img = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR) if png else None
         if img is None:
             raise DeviceError("Could not take a screenshot. Is the emulator running?")
         return img
