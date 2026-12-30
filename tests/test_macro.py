@@ -637,7 +637,7 @@ def test_builder_shapes(tmp_path, size):
         n = len(camps)
         assert len(game.deployed) == n and game.deployed_bad == 0
         s = size[1] / 1080
-        turn = sorted(math.atan2((y / s - 470) / 308, ((x - size[0] / 2) / s) / 478) for x, y in game.deployed)
+        turn = sorted(math.atan2((y / s - battle.BB_MID_Y) / battle.BB_HALF[1], (x - size[0] / 2) / s / battle.BB_HALF[0]) for x, y in game.deployed)
         gaps = [math.degrees((b - a) % (2 * math.pi)) for a, b in zip(turn, turn[1:] + turn[:1])]
         print(size, n, [round(g) for g in gaps])
         assert all(abs(g - 360 / n) < 0.3 * 360 / n for g in gaps), (n, gaps)
@@ -698,3 +698,113 @@ def test_window_server(tmp_path, monkeypatch):
         with pytest.raises(urllib.error.HTTPError):
             call("state", {}, **kw)
     srv.shutdown()
+
+
+# ------------------------------------------------------------------ what went wrong in the real game
+@pytest.mark.parametrize("label", ["Battle", "Attack!"])
+@pytest.mark.parametrize("place", ["home", "builder"])
+def test_knows_the_village_by_its_new_button(place, label):
+    game = FakeGame(Clock(), place=place)
+    game.label = label
+    sc = Screen(game.screenshot())
+    assert classify(sc) == "village" and village(sc) == place
+
+
+def test_unknown_screen_is_logged_and_nothing_in_the_village_is_pressed(tmp_path, caplog):
+    """A lost macro used to tap the middle of the village (a wall) and press Back until the quit question came."""
+    caplog.set_level(logging.INFO)
+    game, bot = make(tmp_path)
+    game.label, taps, tap = "Something", [], game.tap
+    real = game.village
+
+    def no_build(dim=1.0):                               # neither corner button can be read
+        real(dim)
+        game.rect(1815, 975, 220, 200, (96, 140, 60))
+    game.village = no_build
+    game.tap = lambda x, y: (taps.append((x / game.sp.s, y / game.sp.s)), tap(x, y))
+    with pytest.raises(Exception, match="Could not get back"):
+        bot.go_village()
+    safe(game)
+    assert taps and all(x > 1700 or y > 600 for x, y in taps)
+    assert "Waiting for your village" in caplog.text and "Something" in caplog.text
+    assert "Pressed Cancel" in caplog.text
+
+
+def test_maxed_walls_are_skipped(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    game, bot = make(tmp_path, {"gold": 15_000_000, "elixir": 15_000_000},
+                     lambda g, b: g.attacks >= 3, walls={"start_at": 5})
+    game.rows = lambda: [("Hidden Tesla", 5_200_000, "gold"), ("Archer Tower x 3", 4_900_000, "gold")]
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    assert game.attacks == 3 and game.walls_done == 0
+    assert caplog.text.count("No walls to upgrade") == 2 and "Walls are skipped from now on" in caplog.text
+
+
+def test_wall_without_upgrade_more_is_skipped(tmp_path):
+    game, bot = make(tmp_path, {"gold": 15_000_000, "elixir": 15_000_000},
+                     lambda g, b: g.attacks >= 3, walls={"start_at": 5})
+    opened, real = [], game.draw_wall
+
+    def maxed(s):
+        opened.append(game.picked)
+        game.text("Wall (Level 19)", 960, 770, 34)
+    game.draw_wall = maxed
+    assert real
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    assert game.attacks == 3 and game.walls_done == 0
+    assert max(bot.wall_fails.values()) == 2             # not tried forever
+
+
+def test_zooms_out_first_everywhere(tmp_path):
+    game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1)
+    did, zoom, tap = [], game.zoom_out, game.tap
+    game.zoom_out = lambda times=2: (did.append(("zoom", game.state)), zoom(times))[1]
+    game.tap = lambda x, y: (did.append(("tap", game.state)), tap(x, y))
+    with pytest.raises(Stopped):
+        bot.run()
+    assert did[0] == ("zoom", "village")
+    for i, d in enumerate(did):                          # the first thing on every base is the zoom
+        if d[1] == "scout" and did[i - 1][1] != "scout":
+            assert d[0] == "zoom"
+
+
+def test_zoom_tries_other_ways(tmp_path, monkeypatch):
+    """Android can keep ADB away from the touch panel. LDPlayer's own ld.exe still works then."""
+    touch = "add device 1: /dev/input/event2\n  ABS_MT_POSITION_X : value 0, min 0, max 1920\n" \
+            "  ABS_MT_POSITION_Y : value 0, min 0, max 1080\n"
+    (tmp_path / "ld.exe").write_text("")
+    ran = []
+
+    def fake(cmd, timeout=15, text=True):
+        ran.append(" ".join(cmd))
+        denied = "ld.exe" not in cmd[0] and "sh /data" in ran[-1]
+        out = touch if "getevent" in ran[-1] else "sendevent: /dev/input/event2: Permission denied" if denied else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+    monkeypatch.setattr(adb, "_run", fake)
+    monkeypatch.setattr(adb.time, "sleep", lambda s: None)
+    dev = adb.Device.__new__(adb.Device)
+    dev.adb, dev.serial, dev.ld_dir, dev.ld_index, dev._pinch = "adb", "emulator-5554", str(tmp_path), 0, None
+    assert dev.zoom_out() and dev._pinch == "ld"
+    assert "ld.exe -s 0 sh /data/local/tmp/pinch.sh" in ran[-1]
+    dev.ld_dir, dev._pinch = "", None
+    assert dev.zoom_out() is False                       # and it is tried again next time
+
+
+def test_new_version_takes_over_the_settings(tmp_path):
+    def version(name, gold=None):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "ClashMacro.exe").write_text("")
+        if gold:
+            (tmp_path / name / "data" / "taught").mkdir(parents=True)
+            (tmp_path / name / "data" / "settings.json").write_text(gold)
+        return tmp_path / name / "data"
+    old = version("ClashMacro-windows", "main")
+    new = version("ClashMacro-windows (1)")
+    assert config.carry_over(str(new)) == str(old)
+    assert (new / "settings.json").read_text() == "main" and (new / "taught").is_dir() and old.is_dir()
+    third = version("ClashMacro-windows (2)")            # two old folders can be two accounts: never guess
+    assert config.carry_over(str(third)) is None and not third.exists()

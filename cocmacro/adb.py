@@ -191,7 +191,7 @@ class Device:
         self.ld_dir, self.ld_index = ld_folder(ld_dir), ld_index
         if not self.adb:
             raise DeviceError("adb.exe was not found. Set your LDPlayer folder on the Emulators page.")
-        self._touch, self._offline = None, 0
+        self._pinch, self._offline = None, 0
 
     # --- basics
     def _cmd(self, *args, timeout=15, text=True):
@@ -337,22 +337,38 @@ class Device:
         self.shell("input keyevent 4")
 
     def zoom_out(self, times=2):
-        """Two-finger pinch. Returns False where the emulator does not allow it."""
-        if self._touch is None:
-            self._touch = self._find_touch() or False
-        if not self._touch:
-            return False
-        script = pinch_script(*self._touch)
-        for _ in range(times):
-            out = self.shell(f"({script}) 2>&1", timeout=30).lower()
-            if "denied" in out or "could not" in out or "not found" in out:
-                self._touch = False
-                return False
-            time.sleep(0.25)
-        return True
+        """Two-finger pinch. Android may block ADB from the touch panel, so LDPlayer's own ld.exe and the
+        emulator's root are tried too. Returns False when none of them works."""
+        ways = [self._pinch] if self._pinch else [w for w in ("adb", "ld", "root") if w != "ld" or self._ld_exe()]
+        for way in ways:
+            try:
+                touch = parse_touch(self._as(way, "getevent -pl"))
+                if not touch:
+                    continue
+                self.shell(f"echo '{pinch_script(*touch)}' > {PINCH_FILE}")
+                for _ in range(times):
+                    if self._as(way, f"sh {PINCH_FILE}").strip():      # it only prints when something went wrong
+                        break
+                    time.sleep(0.25)
+                else:
+                    self._pinch = way
+                    return True
+            except DeviceError:
+                if way == "adb":
+                    raise
+        self._pinch = None
+        return False
 
-    def _find_touch(self):
-        return parse_touch(self.shell("getevent -pl"))
+    def _ld_exe(self):
+        ld = os.path.join(self.ld_dir or "", "ld.exe")
+        return ld if self.ld_dir and self.ld_index is not None and os.path.isfile(ld) else None
+
+    def _as(self, way, command):
+        """Runs a command in Android through ADB, through ld.exe or as root."""
+        if way == "ld":
+            p = _run([self._ld_exe(), "-s", str(self.ld_index), *command.split()], timeout=20)
+            return p.stdout + p.stderr
+        return self.shell((f"su 0 {command}" if way == "root" else command) + " 2>&1", timeout=20)
 
     # --- the game
     def game_in_front(self):
@@ -391,6 +407,9 @@ class Device:
         self.shell(f"wm size {h}x{w}" if (self.size() or (w, h))[0] < (self.size() or (w, h))[1] else f"wm size {w}x{h}")
         self.shell(f"wm density {dpi}")
         return "Resolution changed."
+
+
+PINCH_FILE = "/data/local/tmp/pinch.sh"
 
 
 def parse_touch(text):

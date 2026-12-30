@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import shutil
 import sys
 import threading
 
@@ -75,10 +76,37 @@ def data_dir():
         d = os.environ["COCMACRO_DATA"]
     elif getattr(sys, "frozen", False):              # the .exe: next to the program
         d = os.path.join(os.path.dirname(sys.executable), "data")
+        if not os.path.exists(d):
+            carry_over(d)
     else:
         d = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
     os.makedirs(d, exist_ok=True)
     return d
+
+
+def carry_over(new):
+    """A new version was unzipped into its own folder: copies the settings of the old one next to it. Only when
+    there is exactly one old folder, so the settings of two separate copies are never mixed. Returns its path."""
+    here = os.path.dirname(new)
+    around = os.path.dirname(here)
+    try:
+        old = [os.path.join(around, n, "data") for n in sorted(os.listdir(around))]
+    except OSError:
+        return None
+    old = [d for d in old if os.path.normcase(os.path.dirname(d)) != os.path.normcase(here)
+           and os.path.isfile(os.path.join(d, "settings.json"))
+           and os.path.isfile(os.path.join(os.path.dirname(d), "ClashMacro.exe"))]
+    if len(old) != 1:
+        return None
+    part = new + ".copying"
+    try:
+        shutil.rmtree(part, ignore_errors=True)
+        shutil.copytree(old[0], part, ignore=shutil.ignore_patterns("screens", "log-*", "*.tmp", "*.broken"))
+        os.replace(part, new)
+    except OSError:                                      # start fresh rather than with half of the files
+        shutil.rmtree(part, ignore_errors=True)
+        return None
+    return old[0]
 
 
 class Store:

@@ -7,8 +7,8 @@ memory or network traffic.
 **Two warnings first**
 
 - Macros break Supercell's rules and can get an account banned. Try it on an account you can lose.
-- So far it has only been tested on a simulated game and on pictures of real buttons, not on the live
-  game. Watch the first few attacks.
+- So far it has been tested on a simulated game and on real screenshots, not on the live game. Watch the
+  first few attacks.
 
 ## What it does
 
@@ -28,6 +28,8 @@ memory or network traffic.
 3. **The macro:** open the [Actions tab](../../actions), click the newest green run, download
    `ClashMacro-windows`, unzip it and run `ClashMacro.exe`. Windows may warn you because the file is
    not signed. You need to be signed in to GitHub to download it.
+   **Updating:** unzip the new version next to the old folder. If there is exactly one old folder there, it copies
+   your settings by itself. Otherwise, copy the old `data` folder next to the new `ClashMacro.exe`.
    To run from source instead, install Python 3.10 or newer and double-click `start.bat`.
 4. **Attacks page:** pick your Town Hall, set the sliders to your camp, spell and Clan Castle space, untick what you have not unlocked, choose an army, press
    **Send army to game**, and save it in the game with the name `Main`.
@@ -67,7 +69,9 @@ button. Each needs about 2 to 4 GB of memory.
 - Asking the clan for troops is off at first. When it is on, the button is only pressed if there is
   no number and no gem on it.
 - If something looks wrong, check `data/screens`: confusing screens are saved there. `data/log-*.txt`
-  has the full log.
+  has the full log. When the macro waits, the log says what for and which words it can read.
+- It zooms all the way out by itself. If the log says the zoom gesture is blocked, hold Ctrl and scroll down once.
+- When the Build list has no walls left, they are skipped. If the storages are full too, the macro stops.
 
 ## For developers
 

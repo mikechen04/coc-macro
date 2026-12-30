@@ -85,7 +85,8 @@ def upgrade(bot, where, res):
         elif r is None:
             break
         else:
-            failed.add((price, r))
+            failed.add((price, r))                       # after two times: not again in this run
+            bot.wall_fails[(price, r)] = bot.wall_fails.get((price, r), 0) + 1
         bot.go_village()
     return done
 
@@ -108,6 +109,8 @@ def one_batch(bot, where, money, failed, full):
     bot.sleep(1.0)
     sc = bot.shot()
     if classify(sc) not in ("build_panel", "window"):
+        bot.log.info("The Build list did not open, so no walls this time")
+        bot.save_shot("build-list")
         return none
     found, seen = [], None                               # read the whole list: lowest walls first
     for page in range(MAX_PAGES):
@@ -119,6 +122,12 @@ def one_batch(bot, where, money, failed, full):
         seen = look
         _scroll(bot, sc, 1)
         sc = bot.shot()
+    bot.no_walls[where] = 0 if found else bot.no_walls.get(where, 0) + 1
+    if not found:
+        bot.log.info("No walls to upgrade in the Build list, so they are probably all maxed.%s",
+                     " Walls are skipped from now on." if bot.walls_done(where) else "")
+        return none
+    failed = failed | {k for k, n in bot.wall_fails.items() if n >= 2}
     pick = None
     for price, page in sorted(found):
         pay = [r for r in sorted(money, key=lambda r: (-full.get(r, 0), -money[r])) if money[r] >= price and (price, r) not in failed]
@@ -131,6 +140,7 @@ def one_batch(bot, where, money, failed, full):
                 pick = (*row, pay[0])
             break
     if not pick:
+        bot.log.info("No wall that can be paid right now. The cheapest costs %s.", f"{min(found)[0]:,}")
         return none
     price, count, y, r = pick
     fail = (0, 0, r, price)
@@ -142,6 +152,7 @@ def one_batch(bot, where, money, failed, full):
     sc = bot.shot()
     more = sc.find("Upgrade More", "More", box=area)
     if not more:
+        bot.log.info("The wall for %s has no Upgrade More button, so it is skipped", f"{price:,}")
         bot.save_shot("wall-buttons")
         return fail
     spot = (more.cx, int(more.y - 45 * s))

@@ -23,10 +23,16 @@ SIDE_ORDER = ("top right", "top left", "bottom right", "bottom left")      # one
 
 # ---------------------------------------------------------------------- loot
 def read_loot(sc):
-    out, s = {}, sc.space.s
-    for y, v in sc.numbers(sc.space.box(74, 100, 250, 150, "l")):
-        name = "gold" if y < 148 * s else "elixir" if y < 196 * s else "dark"
-        out.setdefault(name, v)
+    """The rows sit lower when the player's name takes more room, so they are counted from the words above them."""
+    s, label = sc.space.s, sc.find("Available Loot:", box=sc.space.box(0, 40, 420, 130, "l"))
+    top = label.cy if label else 88 * s
+    rows = [(y, v) for y, v in sc.numbers(sc.space.box(74, 100, 250, 200, "l")) if y > top + 15 * s]
+    if len(rows) >= 3:
+        return dict(zip(LOOT, (v for _, v in rows)))
+    out = {}
+    for y, v in rows:
+        d = (y - top) / s
+        out.setdefault("gold" if d < 64 else "elixir" if d < 116 else "dark", v)
     return out
 
 
@@ -89,17 +95,25 @@ def side_points(space, side, n, out=1.05):
 
 
 STEPS = 72
+BB_MID_Y, BB_HALF = 600, (795, 590)                      # the Builder Base platform, fully zoomed out
+BATTLE_BUTTON = (105, 975)
 
 
 def ring(sc):
-    """72 evenly spaced points around a Builder Base, outside its red line (or a safe oval). None where a button is."""
-    sp, hull = sc.space, sc.deploy_line()
+    """72 evenly spaced points around a Builder Base, near the edge of its platform. None where a button is.
+    The red line is often only partly visible, so it can push a point further out but never pull it in."""
+    sp, hull, turn = sc.space, sc.deploy_line(), np.linspace(0, 2 * np.pi, 361)[:-1]
+    mid = np.array([sp.w / 2, BB_MID_Y * sp.s])
+    edge = sp.s / (np.abs(np.cos(turn)) / BB_HALF[0] + np.abs(np.sin(turn)) / BB_HALF[1])     # the diamond
+    far = edge * 0.94
     if hull is not None:
-        mid = hull.mean(axis=0)
-        loop = [mid + (p - mid) * (1 + 48 * sp.s / max(1.0, np.linalg.norm(p - mid))) for p in hull]
-    else:
-        loop = [(sp.w / 2 + 640 * sp.s * np.cos(a), (470 + 370 * np.sin(a)) * sp.s)
-                for a in np.linspace(0, 2 * np.pi, 181)[:-1]]
+        line = np.concatenate([a + (b - a) * np.linspace(0, 1, 60)[:, None]
+                               for a, b in zip(hull.astype(float), np.roll(hull, -1, axis=0))]) - mid
+        where = np.round(np.degrees(np.arctan2(line[:, 1], line[:, 0]))).astype(int) % 360
+        red = np.zeros(360)
+        np.maximum.at(red, where, np.linalg.norm(line, axis=1) + 40 * sp.s)
+        far = np.clip(red, far, edge * 0.99)
+    loop = [mid + r * np.array([np.cos(a), np.sin(a)]) for a, r in zip(turn, far)]
     loop = np.array([*loop, loop[0]])
     dist = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(loop, axis=0), axis=1))])
     pts = [(int(np.interp(d, dist, loop[:, 0])), int(np.interp(d, dist, loop[:, 1])))
@@ -183,6 +197,14 @@ def home_attack(bot, preset):
     return taken
 
 
+def open_menu(bot):
+    """Presses the village's Battle button."""
+    bot.village_zoom()
+    t = attack_button(bot.shot())
+    bot.tap_text(t) if t else bot.tap_ref(*BATTLE_BUTTON)
+    bot.sleep(1.2)
+
+
 def start_search(bot):
     from .bot import Fatal, Stuck
     bot.do("Opening the attack menu")
@@ -194,11 +216,7 @@ def start_search(bot):
             return True
         if state == "village":
             normal = False
-            bot.zoom_out()
-            t = attack_button(bot.shot())
-            if t:
-                bot.tap_text(t)
-            bot.sleep(1.2)
+            open_menu(bot)
         elif state == "attack_menu":
             t = normal_match(sc)
             if t:
@@ -243,6 +261,7 @@ def start_search(bot):
         elif sc.says("train an army", "army is empty", "no troops"):
             raise Fatal("Your army is empty. Load the preset's army on the Attacks page first.")
         elif state in ("unknown", "loading"):
+            bot.waiting("a base to show up", sc, state)
             bot.sleep(1.5)                               # clouds while searching
         else:
             bot.handle(state, sc)
@@ -330,7 +349,7 @@ def request_troops(bot, sc):
 
 def search(bot):
     from .bot import Fatal, Stuck
-    rules, skipped, blank, normal = bot.cfg["loot"], 0, bot.clock.time(), False
+    rules, skipped, blank, normal, fresh = bot.cfg["loot"], 0, bot.clock.time(), False, True
     while True:
         sc = bot.shot()
         next_btn = next((t for t in sc.region(sc.space.box(1500, 720, 420, 190, "r")) if t.key == "next"), None)
@@ -344,6 +363,7 @@ def search(bot):
                 if bot.clock.time() - blank > 60:
                     bot.save_shot("search")
                     raise Stuck("No base showed up")
+                bot.waiting("a base with a Next button and readable loot", sc, state)
                 bot.sleep(0.8)
                 continue
             if state == "village":
@@ -353,6 +373,10 @@ def search(bot):
             bot.handle(state, sc)
             continue
         normal = True                                    # only normal battles have a Next button
+        if fresh:                                        # a new base: all the way out before anything else
+            bot.zoom_out(quick=skipped > 0)
+            fresh = False
+            continue
         bot.sleep(0.4)
         again = read_loot(bot.shot())                    # numbers count up when a base appears
         if again != loot:
@@ -365,7 +389,7 @@ def search(bot):
             return loot
         skipped += 1
         bot.tap_text(next_btn)
-        blank = bot.clock.time()
+        blank, fresh = bot.clock.time(), True
         bot.sleep(1.8)
 
 
@@ -717,11 +741,7 @@ def builder_attack(bot, preset):
         if state == "village":
             if stage:
                 break
-            bot.zoom_out()
-            t = attack_button(bot.shot())
-            if t:
-                bot.tap_text(t)
-            bot.sleep(1.2)
+            open_menu(bot)
         elif state == "builder_menu":
             if not bot.bb_ready:
                 fill_builder_army(bot)
@@ -748,6 +768,7 @@ def builder_attack(bot, preset):
             bot.handle(state, sc)
             break
         elif state in ("unknown", "loading"):
+            bot.waiting("the Builder Base battle", sc, state)
             bot.sleep(1.5)
         else:
             bot.handle(state, sc)

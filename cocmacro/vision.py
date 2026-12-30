@@ -230,7 +230,8 @@ class Screen:
         s = self.space.s
         y0, y1 = int(945 * s), int(1060 * s)
         gray = cv2.cvtColor(self.img[y0:y1], cv2.COLOR_BGR2GRAY).astype(np.float32)
-        strong = (np.abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)) > 60).mean(axis=0) > 0.6
+        edge = (np.abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)) > 60).mean(axis=0)
+        strong = edge > 0.6
         edges, start = [], None
         for x, on in enumerate(np.append(strong, False)):
             if on and start is None:
@@ -248,7 +249,20 @@ class Screen:
             i = next(j for j, e in enumerate(edges) if e >= right - 1)
             if edges[i] == right and i + 1 < len(edges) and edges[i + 1] - right < 20 * s:
                 i += 1                                   # skip the gap to the next card
-        return out
+        for a, b in zip(out, out[1:]):                   # a hole as wide as one card: look again, less strictly
+            if 205 * s < b - a < 290 * s:
+                near = [x for x in range(int(a + 45 * s), int(b - 45 * s)) if edge[x] > 0.5]
+                pairs = [(x + y) / 2 for x in near for y in near if 98 * s <= y - x <= 122 * s]
+                if pairs:
+                    out.append(round(min(pairs, key=lambda c: abs(c - (a + b) / 2))))
+        return [x for x in sorted(out) if not self._empty_slot(x)]
+
+    def _empty_slot(self, cx):
+        """The dashed outlines after the last card: dark, with no picture inside."""
+        x0, y0, x1, y1 = self.card_box(cx)
+        dx, dy = (x1 - x0) // 5, (y1 - y0) // 5
+        p = self.patch((x0 + dx, y0 + dy, x1 - dx, y1 - dy))
+        return p.size > 0 and float(p.max(axis=2).mean()) < 75 and float(cv2.cvtColor(p, cv2.COLOR_BGR2GRAY).std()) < 16
 
     def card_box(self, cx):
         s = self.space.s

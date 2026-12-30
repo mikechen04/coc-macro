@@ -51,6 +51,7 @@ class FakeGame:
         self.saved, self.loaded, self.camp = {"Main": self.army}, "Main", ("280/280", "11/11")
         self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
         self.open = True
+        self.label = "Battle"                           # the village's button; "Attack!" before October 2026
         self.menu, self.ranked_started = "normal", 0    # attack menu: normal, swapped (Ranked on top) or ranked_only
         self.bb_army, self.bb_locked, self.second = None, False, "xxtt" + "tt"     # stage 2: x = dead in stage 1
 
@@ -74,7 +75,7 @@ class FakeGame:
     def stop_game(self):
         self.open, self.state = False, "closed"
 
-    def zoom_out(self):
+    def zoom_out(self, times=2):
         self.zooms += 1
         return self.zoom
 
@@ -415,7 +416,7 @@ class FakeGame:
         self.text("1 204", 1770, 48 + 62 * len(res), 34, dim=dim)
         self.rect(1665, 48 + 62 * len(res), 40, 40, (40, 180, 40))
         self.rect(105, 975, 150, 150, tuple(int(c * dim) for c in (190, 100, 30)))
-        self.text("Attack!", 105, 1025, 36, dim=dim)
+        self.text(self.label, 105, 1025, 36, dim=dim)
         self.rect(1815, 975, 116, 125, tuple(int(c * dim) for c in (240, 180, 30)))
         self.text("Build", 1815, 1018, 32, dim=dim)
         self.text(f"{self.builders}/5", 1776, 868, 30, dim=dim)
@@ -445,6 +446,9 @@ class FakeGame:
             elif s == "build":
                 self.rect(1665, 540, 510, 1080, (60, 55, 50), "r")
                 self.close(1888, 34, size=48)
+                self.rect(105, 975, 160, 170, (96, 140, 60))              # the panel hides the Battle button
+                self.text("Buildings & Heroes", 1665, 34, 30, anchor="r")
+                self.text("Suggested upgrades", 1665, 100, 26, anchor="r")
                 for i, (name, cost, _) in enumerate(self.rows()):
                     self.text(name, 1565, 180 + i * 110, 28, anchor="r")
                     self.text(f"{cost:,}".replace(",", " "), 1800, 180 + i * 110, 28, anchor="r")
@@ -553,13 +557,17 @@ class FakeGame:
             self.d.ellipse((x0, y0, x1, y1), outline=(150, 60, 50), width=max(2, round(4 * sp.s)))
         if self.state == "scout":
             self.text("Battle starts in:", 960, 32, 28)
-            self.button("End Battle", 115, 848, 175, 50, RED, size=28)
+            if self.place == "home" or self.stage == 2:
+                self.button("End Battle", 115, 848, 175, 50, RED, size=28)
         else:
             late = self.age() > 25
             self.button("End Battle" if late else "Surrender", 115, 848, 175, 50, RED, size=28)
         self.d.rectangle((0, int(905 * sp.s), w, h), fill=(40, 40, 45))
         colours = {"t": (200, 60, 60), "s": (190, 120, 40), "h": (60, 90, 220), "p": (150, 60, 210), "o": (60, 160, 90),
                    "x": (120, 120, 120)}
+        for i in range(len(self.cards), len(self.cards) + 3):        # empty slots: only an outline
+            x, s = self.card_x(i), sp.s
+            self.d.rectangle((x - 54 * s, 918 * s, x + 54 * s, 1068 * s), outline=(200, 200, 200), width=max(2, round(3 * s)))
         for i, (n, k, shown) in enumerate(self.cards):
             x, s = self.card_x(i), sp.s
             box = (x - 54 * s, 918 * s, x + 54 * s, 1068 * s)
