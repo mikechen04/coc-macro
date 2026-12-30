@@ -31,8 +31,12 @@ memory or network traffic.
    Do the same for the backup army with the name `Backup`. The macro loads it when the main one does badly.
 5. **Teach page:** press **Show what the macro sees**. If the numbers and buttons have boxes around
    them, reading works. Then teach it the boat if you want the macro to sail between villages, and
-   the Loot Cart, Elixir Cart and Clock Tower if you want those used.
+   the Loot Cart, Elixir Cart and Clock Tower if you want those used. Optional: an enemy Air Defense
+   and an Inferno Tower, so Lightning and Freeze aim at them instead of landing on fixed spots.
 6. Press **Start**, or F6.
+
+It stops by itself after 4 hours. The slider goes up to 8 hours, never longer. It never starts a Ranked
+battle: if it cannot tell the normal Find a Match button from the Ranked one, it stops and tells you.
 
 You can use other windows while it runs. Do not minimize LDPlayer if it pauses when minimized.
 
