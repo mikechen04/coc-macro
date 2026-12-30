@@ -109,6 +109,41 @@ def parse_list2(text):
     return out
 
 
+ADB_KEY = re.compile(rb'("basicSettings\.adbDebug"\s*:\s*)(\d+|true|false)')
+
+
+def ld_config(folder, index):
+    """LDPlayer's settings file of one copy, or "" if it is somewhere else."""
+    path = os.path.join(folder, "vms", "config", f"leidian{index}.config")
+    return path if os.path.isfile(path) else ""
+
+
+def adb_setting(path):
+    """0 = off (also when it was never set), 1 = local connection, 2 = remote connection."""
+    with open(path, "rb") as fh:
+        m = ADB_KEY.search(fh.read())
+    value = m.group(2) if m else b"0"
+    return int(value) if value.isdigit() else int(value == b"true")
+
+
+def turn_on_adb(path):
+    """Changes only that one setting. The original is kept next to it. LDPlayer must be closed."""
+    with open(path, "rb") as fh:
+        old = fh.read()
+    new, n = ADB_KEY.subn(rb"\g<1>1", old, count=1)
+    if not n:
+        at = old.find(b"{") + 1
+        if not at:
+            raise DeviceError("LDPlayer's settings file could not be read, so ADB could not be turned on.")
+        comma = b"" if old[at:].strip() == b"}" else b","
+        new = old[:at] + b'\n    "basicSettings.adbDebug": 1' + comma + old[at:]
+    if not os.path.exists(path + ".before-macro"):
+        shutil.copyfile(path, path + ".before-macro")
+    with open(path + ".new", "wb") as fh:
+        fh.write(new)
+    os.replace(path + ".new", path)
+
+
 def adb_devices(adb, state="device"):
     out = _run([adb, "devices"]).stdout
     return [ln.split("\t")[0] for ln in out.splitlines()[1:] if ln.rstrip().endswith("\t" + state)]
@@ -166,12 +201,47 @@ class Device:
             raise DeviceError(f"{self.serial} is not connected")
         return p.stdout + p.stderr
 
+    def _ld(self, *args):
+        return _run([os.path.join(self.ld_dir, "ldconsole.exe"), *args, "--index", str(self.ld_index)])
+
+    def _running(self):
+        return any(r["running"] and r["index"] == self.ld_index for r in ld_list(self.ld_dir))
+
     def launch(self):
-        """Opens this LDPlayer copy. False when it is not an LDPlayer or its folder is unknown."""
+        """Gets this LDPlayer copy open with ADB on. Returns what it did and how many seconds that can take, or
+        None when it is not an LDPlayer or its folder is unknown."""
         if self.ld_index is None or not self.ld_dir:
-            return False
-        _run([os.path.join(self.ld_dir, "ldconsole.exe"), "launch", "--index", str(self.ld_index)])
-        return True
+            return None
+        path, running = ld_config(self.ld_dir, self.ld_index), self._running()
+        if path and adb_setting(path) == 0:              # LDPlayer 14 can come with ADB off and the setting hidden
+            if running:
+                self._ld("quit")
+                for _ in range(30):
+                    time.sleep(1)
+                    if not self._running():
+                        break
+                else:
+                    raise DeviceError("ADB is off in LDPlayer and it could not be restarted. Close LDPlayer, then press Start.")
+                time.sleep(2)                            # it saves its settings while closing
+            turn_on_adb(path)
+            self._ld("launch")
+            return "Turned on ADB in LDPlayer, which needs a restart", 180
+        if running:
+            return "Connecting to LDPlayer", 45
+        self._ld("launch")
+        return "Opening LDPlayer", 150
+
+    def report(self):
+        """What the macro can see, for the log, when it cannot connect."""
+        path = ld_config(self.ld_dir, self.ld_index) if self.ld_dir and self.ld_index is not None else ""
+        try:
+            copies = ld_list(self.ld_dir) if self.ld_dir else []
+            seen = _run([self.adb, "devices"]).stdout.split("\n", 1)[-1].split()
+        except (DeviceError, OSError) as e:
+            copies, seen = [], [str(e)]
+        return (f"LDPlayer folder: {self.ld_dir or 'not found'}. Copy {self.ld_index}, open: "
+                f"{[r['index'] for r in copies if r['running']]}. ADB setting: {adb_setting(path) if path else 'not found'}. "
+                f"ADB sees: {' '.join(seen) or 'nothing'}")
 
     def booted(self):
         return self.shell("getprop sys.boot_completed").strip() == "1"
@@ -194,13 +264,20 @@ class Device:
                 _run([self.adb, "connect", n], timeout=8)
         if ready():
             return
-        if not set(names) & set(adb_devices(self.adb, "offline")):
-            raise DeviceError(f"{self.serial} is not connected. Start the emulator and turn on ADB debugging "
-                              "(LDPlayer: Settings > Other settings > ADB debugging > Open local connection).")
-        # Seen but "offline": it is still starting, or ADB is stuck. LDPlayer 14 is known for this.
+        lists = {state: set(names) & set(adb_devices(self.adb, state)) for state in ("offline", "unauthorized")}
+        if lists["unauthorized"]:
+            raise DeviceError("LDPlayer is asking for permission. Look inside LDPlayer for 'Allow USB debugging?', tick "
+                              "'Always allow' and tap Allow. Then press Start.")
+        if not lists["offline"]:
+            if self.ld_index is None:
+                raise DeviceError(f"{self.serial} is not connected. Start the emulator and turn on ADB debugging in its settings.")
+            raise DeviceError("LDPlayer does not answer on ADB. Close every LDPlayer window (also LDPlayer 9 if you have it), "
+                              "then press Start and the macro opens it again.")
+        # Seen but "offline": it is still starting, or USB debugging is off inside Android. LDPlayer 14 is known for this.
         self._offline += 1
+        self._usb_debugging()
         _run([self.adb, "reconnect", "offline"], timeout=8)
-        if self._offline == 6 and not adb_devices(self.adb):     # never while another copy is connected
+        if self._offline == 3 and not adb_devices(self.adb):     # never while another copy is connected
             _run([self.adb, "kill-server"])
             _run([self.adb, "start-server"], timeout=20)
         time.sleep(1)
@@ -208,6 +285,17 @@ class Device:
             raise DeviceError("LDPlayer is open but ADB says it is offline. Inside LDPlayer, open Android's Settings > "
                               "System > Developer options and turn on USB debugging. No Developer options? Tap About > "
                               "Build number 7 times first. LDPlayer 14 can forget this when it restarts.")
+
+    def _usb_debugging(self):
+        """Turns on USB debugging inside Android with LDPlayer's own ld.exe, which works without ADB."""
+        ld = os.path.join(self.ld_dir, "ld.exe")
+        if self.ld_index is None or not os.path.isfile(ld):
+            return
+        for name in ("development_settings_enabled", "adb_enabled"):
+            try:
+                _run([ld, "-s", str(self.ld_index), "settings", "put", "global", name, "1"], timeout=8)
+            except DeviceError:
+                return
 
     def screenshot(self):
         """The screen as a BGR picture."""

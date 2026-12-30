@@ -146,22 +146,57 @@ def test_ldplayer_14_next_to_9(tmp_path, monkeypatch):
     assert {r"C:\LDPlayer\LDPlayer14", r"E:\LDPlayer\LDPlayer9", r"D:\LDPlayer14"} <= set(REAL_FOLDERS)
 
 
-@pytest.mark.parametrize("cure", ["connect", "reconnect", "kill-server", None])
+@pytest.mark.parametrize("config,running,does", [
+    (b'{\r\n    "basicSettings.adbDebug": 0,\r\n    "x": "\xc3\xa9"\r\n}', True, ["quit", "launch"]),
+    (b'{"x": 1}', False, ["launch"]), (b'{"basicSettings.adbDebug": 1}', True, []),
+    (b'{"basicSettings.adbDebug": 2}', False, ["launch"]), (None, True, [])])
+def test_turns_on_hidden_adb(tmp_path, monkeypatch, config, running, does):
+    """LDPlayer 14 can have ADB off without showing the setting. Changed only while it is closed."""
+    for name in ("ldconsole.exe", "adb.exe"):
+        (tmp_path / name).write_text("")
+    path = tmp_path / "vms" / "config" / "leidian0.config"
+    path.parent.mkdir(parents=True)
+    if config:
+        path.write_bytes(config)
+    state, calls = [running], []
+
+    def run(cmd, timeout=15, text=True):
+        if cmd[1] in ("quit", "launch"):
+            calls.append(cmd[1])
+            state[0] = cmd[1] == "launch"
+            if cmd[1] == "quit":
+                assert path.read_bytes() == config
+        out = f"0,LDPlayer,1,2,{int(state[0])},3,4,1600,900,240" if cmd[1] == "list2" else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+    monkeypatch.setattr(adb, "_run", run)
+    monkeypatch.setattr(adb.time, "sleep", lambda s: None)
+    dev = adb.Device("emulator-5554", "", str(tmp_path), 0)
+    what, seconds = dev.launch()
+    assert calls == does and (seconds == 45) == (not does)
+    assert "LDPlayer folder" in dev.report()
+    if config and b"2}" not in config:
+        after = json.loads(path.read_bytes())
+        assert after == {**json.loads(config), "basicSettings.adbDebug": 1}
+
+
+@pytest.mark.parametrize("cure", ["connect", "ld.exe", "reconnect", "kill-server", None])
 def test_connects_when_adb_is_offline(tmp_path, monkeypatch, cure):
     """LDPlayer 14 can be listed as offline."""
     exe = tmp_path / "adb.exe"
     exe.write_text("")
+    for name in ("ld.exe", "ldconsole.exe"):
+        (tmp_path / name).write_text("")
     state, calls = ["offline"], []
 
     def run(cmd, timeout=15, text=True):
         calls.append(cmd[1])
-        if cmd[1] == cure:
+        if cmd[1] == cure or cure == "ld.exe" and "adb_enabled" in cmd:
             state[0] = "device"
         out = f"List of devices attached\nemulator-5554\t{state[0]}\n\n" if cmd[1] == "devices" else ""
         return subprocess.CompletedProcess(cmd, 0, out, "")
     monkeypatch.setattr(adb, "_run", run)
     monkeypatch.setattr(adb.time, "sleep", lambda s: None)
-    dev = adb.Device("127.0.0.1:5555", str(exe), ld_index=0)
+    dev = adb.Device("127.0.0.1:5555", str(exe), str(tmp_path), 0)
     for _ in range(8):
         try:
             dev.connect()
@@ -379,11 +414,12 @@ def test_start_opens_ldplayer(tmp_path, wakes):
         if not (opened and wakes and bot.clock.time() > opened[0] + 20):
             raise adb.DeviceError("not connected")
     game.connect, game.booted = connect, lambda: True
-    game.launch = lambda: opened.append(bot.clock.time()) or True
+    game.launch = lambda: opened.append(bot.clock.time()) or ("Opening LDPlayer", 150)
+    game.report = lambda: "report"
     if wakes:
         bot.open_emulator()
     else:
-        with pytest.raises(Fatal, match="could not connect to LDPlayer"):
+        with pytest.raises(Fatal, match="Could not connect to LDPlayer. not connected"):
             bot.open_emulator()
     assert len(opened) == 1
 

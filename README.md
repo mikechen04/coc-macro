@@ -20,7 +20,8 @@ memory or network traffic.
 
 ## Setup
 
-1. **LDPlayer:** Settings > Other settings > ADB debugging > Open local connection. Save and restart it.
+1. **LDPlayer:** nothing to set. The macro needs ADB debugging. If it is off, the first Start turns it on in
+   LDPlayer's settings file and restarts LDPlayer once. LDPlayer 14 can hide this setting. In other emulators, turn it on yourself.
    If the macro says LDPlayer is offline (LDPlayer 14 can do this), turn on USB debugging inside Android:
    Settings > System > Developer options.
 2. **The game:** set the language to English.

@@ -394,7 +394,7 @@ const PAGES = {dash, attacks, settings, emus, teach};
 function draw() {
   for (const b of document.querySelectorAll("nav button")) b.toggleAttribute("aria-current", b.dataset.page === page);
   const need = page !== "emus" && (!me() || !prof);
-  $("#page").replaceChildren(...(need ? [card("No emulator yet", el("p", {style: "margin-bottom:14px"}, "Open LDPlayer and turn on ADB debugging: Settings, Other settings, ADB debugging, Open local connection. Save and restart it. Then find it on the Emulators page."),
+  $("#page").replaceChildren(...(need ? [card("No emulator yet", el("p", {style: "margin-bottom:14px"}, "LDPlayer needs no setup: find it on the Emulators page and press Start. For another emulator, open it and turn on ADB debugging in its settings. Then find it on the Emulators page."),
     el("button", {class: "main", on: {click: () => go("emus")}}, "Go to Emulators"))] : PAGES[page]()));
   live();
 }

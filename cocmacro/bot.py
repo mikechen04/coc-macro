@@ -469,15 +469,17 @@ class Bot:
         return self.full_hits >= 2
 
     def open_emulator(self):
-        """Connects. An LDPlayer copy that is closed gets opened first."""
+        """Connects. An LDPlayer copy that is closed gets opened first. Gives up with the reason, never hangs."""
         try:
             return self.dev.connect()
-        except DeviceError:
-            if not self.dev.launch():
+        except DeviceError as e:
+            why, did = str(e), self.dev.launch()
+            if not did:
                 raise
-        self.do("Opening LDPlayer")
-        self.log.info("Opening LDPlayer")
-        end, why = self.clock.time() + 150, ""
+        what, seconds = did
+        self.do(what)
+        self.log.info("%s", what)
+        end = self.clock.time() + seconds
         while self.clock.time() < end:
             self.sleep(4)
             try:
@@ -485,9 +487,11 @@ class Bot:
                 if self.dev.booted():
                     self.sleep(8)
                     return None
+                why = "Android inside LDPlayer did not finish starting."
             except DeviceError as e:
                 why = str(e)
-        raise Fatal(f"The macro could not connect to LDPlayer. {why}")
+        self.log.warning("%s", self.dev.report())
+        raise Fatal(f"Could not connect to LDPlayer. {why}")
 
     def run(self):
         """Plays one village only. The two are never mixed in one session."""
