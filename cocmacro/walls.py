@@ -88,6 +88,8 @@ def upgrade(bot, where, res):
             failed.add((price, r))                       # after two times: not again in this run
             bot.wall_fails[(price, r)] = bot.wall_fails.get((price, r), 0) + 1
         bot.go_village()
+        if not n:                                        # it can have been paid after all: count again
+            money = budget(bot.cfg, bot.resources(where))
     return done
 
 

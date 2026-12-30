@@ -131,6 +131,8 @@ class Bot:
         self.told = self.clock.time()
         words = ", ".join(t.raw for t in sc.texts if len(t.key) > 2)[:200] or "nothing"
         self.log.info("Waiting for %s. The screen looks like: %s. Words on it: %s", what, state, words)
+        if self.dev.other_app():
+            raise Stuck("The game closed")
 
     def once(self, tag, text):
         if tag not in self.notes:

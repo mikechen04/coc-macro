@@ -201,6 +201,42 @@ def test_8_hours_also_when_the_clock_is_set_back(tmp_path):
     assert bot.time_left() <= 0
 
 
+@pytest.mark.parametrize("where", ["home", "builder"])
+def test_game_that_closes_in_a_battle(tmp_path, monkeypatch, where):
+    """The macro waited 5 to 8 minutes for the end of a battle that was gone."""
+    from cocmacro import battle
+    game, bot = make(tmp_path, {"place": where})
+    bot.shot()
+    monkeypatch.setattr(battle, "classify", lambda sc: "unknown")
+    game.stop_game()
+    start = bot.clock.time()
+    with pytest.raises(Stuck, match="closed"):
+        if where == "home":
+            battle.watch(bot, {"gold": 1, "elixir": 1, "dark": 1}, start, bot.preset_of("home"))
+        else:
+            battle.builder_attack(bot, bot.preset_of("builder"))
+    assert bot.clock.time() - start < 60
+
+
+def test_wall_that_was_paid_behind_a_popup(tmp_path, monkeypatch):
+    """A shop offer came up right after a wall was paid. It counted as not paid, so the next one was bought with
+    gold that was already gone or that should have been kept."""
+    from cocmacro import walls
+    game, bot = make(tmp_path, {"gold": 3_000_000}, walls={"pay": "gold", "keep_gold": 1_400_000, "start_at": 5})
+    gold, asked = [3_000_000], []
+    bot.resources, bot.go_village, bot.free_builders = lambda where: {"gold": gold[0]}, lambda: "home", lambda sc: 1
+
+    def batch(b, where, money, failed, full):
+        asked.append(money["gold"])
+        if money["gold"] < 1_500_000:
+            return 0, 0, None, 0
+        gold[0] -= 1_500_000
+        return 0, 0, "gold", 1_500_000                   # what a popup makes of it
+    monkeypatch.setattr(walls, "one_batch", batch)
+    walls.upgrade(bot, "home", {"gold": gold[0]})
+    assert asked == [1_600_000, 100_000]
+
+
 def test_problems_hours_apart_are_not_in_a_row(tmp_path):
     """With attacks off nothing ever reset the count, so the fourth hiccup of the night ended the run."""
     rounds = [adb.DeviceError("x"), False] * 6
