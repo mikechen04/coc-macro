@@ -22,6 +22,13 @@ NEVER = {"remove", "removeobstacle", "clear", "clearobstacle", "buy", "buynow", 
 TAP_WORDS = re.compile(r"tap(to(open|continue|claim|collect|reveal|close)|thechest.*|anywhere.*|chest.*)?")
 
 
+FULL_SCREENS = {
+    "update": ("new version", "update available", "update required", "please update"),
+    "maintenance": ("maintenance",),
+    "break": ("personal break", "take a break", "been online for too long", "been playing too long"),
+}
+
+
 def attack_button(sc: Screen):
     """The village's own button, bottom left, only if nothing dims it. Since October 2026 it says Battle."""
     t = sc.find("Battle", "Attack!", "Attack", box=sc.space.box(0, 860, 270, 220, "l"))
@@ -97,12 +104,9 @@ def classify(sc: Screen) -> str:
         return "exit"
     if says("upgrade walls") and find("Okay"):
         return "wall_question"
-    if says("new version", "update available", "update required", "please update"):
-        return "update"
-    if says("maintenance"):
-        return "maintenance"
-    if says("personal break", "take a break", "been online for too long", "been playing too long"):
-        return "break"
+    full = next((state for state, words in FULL_SCREENS.items() if says(*words)), None)
+    if full and not sc.close_button():                   # a news window can have the same words, but it has an X
+        return full
     if says("another device", "other device"):
         return "other_device"
     if says("anyone there") or find("Try again", "Reload game", "Reload"):

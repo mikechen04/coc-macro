@@ -3,6 +3,7 @@
 ADB talks to Android directly, so the PC mouse and keyboard stay free.
 """
 
+import glob
 import logging
 import os
 import re
@@ -27,6 +28,12 @@ OTHER_PORTS = {"BlueStacks": [5555, 5565, 5575], "MuMu": [7555, 16384, 16416], "
                "MEmu": [21503, 21513]}
 
 
+# The adb.exe that comes with them, for people without LDPlayer. The newest folder wins.
+OTHER_ADB = [os.path.join(f"{d}:\\", top, *p) for d in "CDEF" for top in ("Program Files", "Program Files (x86)", "") for p in (
+    ("BlueStacks_nxt", "HD-Adb.exe"), ("Netease", "MuMu*", "nx_main", "adb.exe"), ("Netease", "MuMu*", "nx_device", "*", "shell", "adb.exe"),
+    ("Netease", "MuMu*", "shell", "adb.exe"), ("Microvirt", "MEmu", "adb.exe"), ("Nox", "bin", "nox_adb.exe"))]
+
+
 class DeviceError(Exception):
     """The emulator is not reachable or refused a command."""
 
@@ -39,6 +46,8 @@ def _run(cmd, timeout=15, text=True):
         raise DeviceError(f"Program not found: {cmd[0]}") from e
     except subprocess.TimeoutExpired as e:
         raise DeviceError("The emulator did not answer in time") from e
+    except OSError as e:                                 # blocked, or it needs administrator rights
+        raise DeviceError(f"Windows did not start {os.path.basename(cmd[0])}: {e}") from e
     return p
 
 
@@ -88,7 +97,7 @@ def find_adb(preferred="", ld_dir=""):
     for p in (preferred, os.path.join(folder, "adb.exe") if folder else "", shutil.which("adb") or ""):
         if p and os.path.isfile(p):
             return p
-    return ""
+    return next((p for pattern in OTHER_ADB for p in sorted(glob.glob(pattern), reverse=True) if os.path.isfile(p)), "")
 
 
 def parse_list2(text):
@@ -172,14 +181,17 @@ def discover(adb="", ld_dir="", probe=False):
     if folder:
         for r in ld_list(folder):
             names = [f"emulator-{5554 + 2 * r['index']}", f"127.0.0.1:{5555 + 2 * r['index']}"]
-            serial = next((n for n in names if n in online), names[0])
-            used.update(names)
+            serial = next((n for n in names if n in online and r["running"]), names[0])
+            if r["running"]:                             # else another emulator, like BlueStacks, has these names
+                used.update(names)
             found.append({"id": f"ld{r['index']}", "kind": "LDPlayer", "serial": serial, "ld_index": r["index"],
-                          "name": r["name"], "online": serial in online, "running": r["running"],
+                          "name": r["name"], "online": r["running"] and serial in online, "running": r["running"],
                           "size": [r["w"], r["h"], r["dpi"]]})
     for serial in online:
-        if serial not in used:
-            found.append({"id": re.sub(r"\W", "_", serial), "kind": "Android", "serial": serial, "ld_index": None,
+        m = re.fullmatch(r"emulator-(\d+)", serial)      # ADB can list one emulator under two names
+        address = f"127.0.0.1:{int(m.group(1)) + 1}" if m else serial
+        if serial not in used and (address == serial or address not in online):
+            found.append({"id": re.sub(r"\W", "_", address), "kind": "Android", "serial": serial, "ld_index": None,
                           "name": serial, "online": True, "running": True, "size": None})
     return found
 
@@ -190,7 +202,7 @@ class Device:
         self.serial = serial
         self.ld_dir, self.ld_index = ld_folder(ld_dir), ld_index
         if not self.adb:
-            raise DeviceError("adb.exe was not found. Set your LDPlayer folder on the Emulators page.")
+            raise DeviceError("adb.exe was not found. Set your emulator's adb.exe or your LDPlayer folder on the Emulators page.")
         self._pinch, self._offline = None, 0
 
     # --- basics
@@ -206,6 +218,15 @@ class Device:
 
     def _ld(self, *args):
         return _run([os.path.join(self.ld_dir, "ldconsole.exe"), *args, "--index", str(self.ld_index)])
+
+    def _closed(self):
+        """LDPlayer itself says that this copy is not open. False when that is not known."""
+        if self.ld_index is None or not self.ld_dir:
+            return False
+        try:
+            return any(r["index"] == self.ld_index and not r["running"] for r in ld_list(self.ld_dir))
+        except DeviceError:
+            return False
 
     def _running(self):
         return any(r["running"] and r["index"] == self.ld_index for r in ld_list(self.ld_dir))
@@ -228,7 +249,13 @@ class Device:
                     raise DeviceError("LDPlayer needs a restart, but it did not close. Close it yourself, then press Start.")
                 time.sleep(2)                            # it saves its settings while closing
             if off:
-                turn_on_adb(path)
+                try:
+                    turn_on_adb(path)
+                except OSError as e:
+                    if running:
+                        self._ld("launch")
+                    raise DeviceError("The macro may not change LDPlayer's settings. Turn on ADB debugging yourself in LDPlayer: "
+                                      "Settings > Other settings > ADB debugging > Open local connection. Then press Start.") from e
             self._ld("launch")
             return ("Turned on ADB in LDPlayer, which needs a restart" if off else
                     "Restarting LDPlayer once, because it does not answer"), 180
@@ -256,6 +283,9 @@ class Device:
         names = [self.serial]
         if self.ld_index is not None:                    # LDPlayer shows up under one of two names
             names += [f"emulator-{5554 + 2 * self.ld_index}", f"127.0.0.1:{5555 + 2 * self.ld_index}"]
+
+        if self._closed():
+            raise DeviceError("LDPlayer is closed.")     # another emulator can answer under the same name
 
         def ready():
             online = adb_devices(self.adb)
@@ -389,6 +419,11 @@ class Device:
     def game_in_front(self):
         out = self.shell("dumpsys activity activities | grep -E 'ResumedActivity' | head -n 3")
         return PACKAGE in out
+
+    def other_app(self):
+        """True only when Android clearly says that another app is in front, like Google Play's payment window."""
+        out = self.shell("dumpsys activity activities | grep -E 'ResumedActivity' | head -n 3")
+        return "/" in out and PACKAGE not in out
 
     def start_game(self):
         out = self.shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")

@@ -1,0 +1,496 @@
+"""What goes wrong on other computers and at bad moments: stopping, lost connections, damaged files, other emulators."""
+
+import json
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import numpy as np
+import pytest
+
+from cocmacro import adb, config, manager, server
+from cocmacro.bot import Bot, Fatal, Stopped, Stuck
+from cocmacro.manager import Manager
+from cocmacro.profiles import Profiles, pack
+from cocmacro.screens import classify, village
+from cocmacro.vision import Screen, Text
+from fakegame import Clock, FakeGame
+from test_macro import make
+
+
+@pytest.fixture
+def data(tmp_path, monkeypatch):
+    monkeypatch.setenv("COCMACRO_DATA", str(tmp_path / "data"))
+    (tmp_path / "data").mkdir()
+    return tmp_path / "data"
+
+
+EMU = {"id": "ld0", "kind": "LDPlayer", "serial": "emulator-5554", "ld_index": 0, "name": "One", "online": True,
+       "running": True, "size": None}
+
+
+def until(what, seconds=5):
+    end = time.time() + seconds
+    while not what() and time.time() < end:
+        time.sleep(0.01)
+    return what()
+
+
+# ------------------------------------------------------------------ Stop, Pause and Start
+@pytest.fixture
+def slow_start(data, monkeypatch):
+    """A manager whose emulator takes a moment to be found, and bots that only wait for Stop."""
+    go, made = threading.Event(), []
+
+    class FakeBot(Bot):
+        def run(self):
+            made.append(self)
+            while True:
+                self.sleep(0.05)
+
+    def device(*a):
+        go.wait(5)
+        return FakeGame(Clock())
+    monkeypatch.setattr(manager, "Bot", FakeBot)
+    monkeypatch.setattr(manager, "notify", lambda *a: None)
+    m = Manager(device, lambda *a: [dict(EMU)])
+    m.scan()
+    yield m.worker("ld0"), go, made
+    go.set()
+    for b in made:
+        b.stop_flag = True
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_stop_right_after_start(slow_start, again):
+    """Stop was lost while the emulator was still being looked up: the macro then played on."""
+    w, go, made = slow_start
+    if again:                                            # the bot of the last run is still remembered
+        go.set()
+        w.start()
+        assert until(lambda: made)
+        w.stop()
+        assert until(lambda: w.state == "stopped")
+        go.clear()
+    w.start()
+    w.stop()
+    go.set()
+    assert until(lambda: w.state == "stopped" and not w.thread.is_alive())
+
+
+def test_pause_right_after_start(slow_start):
+    w, go, made = slow_start
+    w.start()
+    w.pause()
+    go.set()
+    assert until(lambda: made)
+    assert w.state == "paused" and made[0].pause_flag
+    w.start()
+    assert w.state == "running" and not made[0].pause_flag
+
+
+def test_two_starts_make_one_bot(slow_start):
+    """The hotkey and the button at the same moment."""
+    w, go, made = slow_start
+    go.set()
+    gate = threading.Barrier(8)
+    ts = [threading.Thread(target=lambda: (gate.wait(), w.start())) for _ in range(8)]
+    [t.start() for t in ts], [t.join() for t in ts]
+    time.sleep(0.3)
+    assert len(made) == 1
+
+
+def test_failed_start_does_not_count_the_last_run_again(slow_start):
+    w, go, made = slow_start
+    go.set()
+    w.start()
+    assert until(lambda: made)
+    made[0].stats["attacks"] = 5
+    w.stop()
+    assert until(lambda: not w.thread.is_alive())
+
+    def broken(*a):
+        raise adb.DeviceError("adb.exe was not found")
+    w.m.make_device = broken
+    w.start()
+    assert until(lambda: not w.thread.is_alive())
+    assert w.view()["total"]["attacks"] == 5 and "adb.exe" in w.error
+
+
+def test_quitting_keeps_the_totals(slow_start):
+    w, go, made = slow_start
+    go.set()
+    w.start()
+    assert until(lambda: made)
+    made[0].stats["attacks"] = 3
+    w.stop()
+    w.m.wait()
+    assert Manager(lambda *a: None, lambda *a: []).worker("ld0").view()["total"]["attacks"] == 3
+
+
+def test_stop_between_many_taps(tmp_path):
+    """A big army is dozens of taps. Stop must not wait for all of them."""
+    game, bot = make(tmp_path)
+    bot.shot()
+    seen = []
+
+    def taps(pts, gap=0):
+        seen.extend(pts)
+        bot.stop_flag = True
+    game.taps = taps
+    with pytest.raises(Stopped):
+        bot.taps([(900, 300)] * 60)
+    assert len(seen) <= 12
+
+
+# ------------------------------------------------------------------ the main loop
+def scripted(tmp_path, *rounds, **settings):
+    """A bot whose rounds are given: an exception to raise, or what the round returns."""
+    game, bot = make(tmp_path, **settings)
+    todo = list(rounds)
+
+    def one(where):
+        r = todo.pop(0) if todo else Stopped()
+        if isinstance(r, BaseException):
+            raise r
+        return r() if callable(r) else r
+    bot.travel, bot.round = lambda to: True, one
+    return game, bot, todo
+
+
+def test_connection_lost_while_restarting(tmp_path):
+    """Stuck, and then ADB does not answer the restart: that ended the run."""
+    game, bot, todo = scripted(tmp_path, Stuck("x"), False, False)
+    real, lost = game.stop_game, [1]
+
+    def stop_game():
+        if lost:
+            lost.pop()
+            raise adb.DeviceError("offline")
+        real()
+    game.stop_game = stop_game
+    with pytest.raises(Stopped):
+        bot.run()
+    assert not todo
+
+
+@pytest.mark.parametrize("why", [Stuck("x"), adb.DeviceError("x")])
+def test_time_up_while_recovering(tmp_path, why):
+    """The 8 hours end during a restart: a normal finish, not an "Unexpected error"."""
+    game, bot = make(tmp_path)
+
+    def one(where):
+        bot.clock.now = bot.stats["started"] + 480 * 60 - 1
+        raise why
+    bot.cfg["stop_after"] = 480
+    bot.travel, bot.round = lambda to: True, one
+    bot.run()
+    assert "auto-stop" in bot.action
+
+
+def test_8_hours_also_when_the_clock_is_set_back(tmp_path):
+    game, bot = make(tmp_path)
+    clock, steady = bot.clock, [0.0]
+    clock.monotonic = lambda: steady[0]
+    bot = Bot(game, {**bot.cfg, "stop_after": 480}, bot.preset_of, bot.taught, bot.log, None, clock)
+    steady[0] += 480 * 60 + 1
+    clock.now -= 3600                                    # an hour back, 8 hours after the start
+    assert bot.time_left() <= 0
+
+
+@pytest.mark.parametrize("where", ["home", "builder"])
+def test_game_that_closes_in_a_battle(tmp_path, monkeypatch, where):
+    """The macro waited 5 to 8 minutes for the end of a battle that was gone."""
+    from cocmacro import battle
+    game, bot = make(tmp_path, {"place": where})
+    bot.shot()
+    monkeypatch.setattr(battle, "classify", lambda sc: "unknown")
+    game.stop_game()
+    start = bot.clock.time()
+    with pytest.raises(Stuck, match="closed"):
+        if where == "home":
+            battle.watch(bot, {"gold": 1, "elixir": 1, "dark": 1}, start, bot.preset_of("home"))
+        else:
+            battle.builder_attack(bot, bot.preset_of("builder"))
+    assert bot.clock.time() - start < 60
+
+
+def test_wall_that_was_paid_behind_a_popup(tmp_path, monkeypatch):
+    """A shop offer came up right after a wall was paid. It counted as not paid, so the next one was bought with
+    gold that was already gone or that should have been kept."""
+    from cocmacro import walls
+    game, bot = make(tmp_path, {"gold": 3_000_000}, walls={"pay": "gold", "keep_gold": 1_400_000, "start_at": 5})
+    gold, asked = [3_000_000], []
+    bot.resources, bot.go_village, bot.free_builders = lambda where: {"gold": gold[0]}, lambda: "home", lambda sc: 1
+
+    def batch(b, where, money, failed, full):
+        asked.append(money["gold"])
+        if money["gold"] < 1_500_000:
+            return 0, 0, None, 0
+        gold[0] -= 1_500_000
+        return 0, 0, "gold", 1_500_000                   # what a popup makes of it
+    monkeypatch.setattr(walls, "one_batch", batch)
+    walls.upgrade(bot, "home", {"gold": gold[0]})
+    assert asked == [1_600_000, 100_000]
+
+
+def test_problems_hours_apart_are_not_in_a_row(tmp_path):
+    """With attacks off nothing ever reset the count, so the fourth hiccup of the night ended the run."""
+    rounds = [adb.DeviceError("x"), False] * 6
+    game, bot, todo = scripted(tmp_path, *rounds, attack={"home": False})
+    with pytest.raises(Stopped):
+        bot.run()
+    assert not todo
+
+
+def test_gives_up_when_no_battle_ever_starts(tmp_path, monkeypatch):
+    """The search ends in the village every time. It has to restart the game and stop in the end."""
+    from cocmacro import battle
+    game, bot = make(tmp_path, walls={"home": False})
+    bot.go_village, bot.resources = lambda: "home", lambda where: {}
+    bot.travel, bot.collect = lambda to: True, lambda where: bot.next_collect.update({where: 1e12})
+    bot.next_collect = {"home": bot.clock.time() + 1e4}
+    bot.is_full = lambda *a: None
+    tries = []
+    monkeypatch.setattr(battle, "home_attack", lambda *a: (tries.append(1), bot.sleep(5)) and None)
+    with pytest.raises(Fatal):
+        bot.run()
+    assert 6 <= len(tries) <= 20
+
+
+def test_never_taps_in_another_app(tmp_path):
+    """Google Play's payment window also has a Continue button."""
+    game, bot = make(tmp_path)
+    sc = bot.shot()
+    sc._texts, taps = [Text("Google Play", 700, 300, 200, 30), Text("Continue", 700, 560, 200, 30)], []
+    game.open = False
+    bot.tap = lambda pt, closing=False: taps.append(pt)
+    bot.handle("dialog", sc)
+    assert not taps and game.starts == 1
+    game.open = False
+    for tries in range(8):
+        bot.handle("unknown", sc, tries)
+        game.open = False
+    assert not taps
+
+
+def test_pictures_that_cannot_be_deleted(tmp_path, monkeypatch):
+    """Windows does not delete a file that is open in a viewer. That ended the run."""
+    game, bot = make(tmp_path)
+    bot.shots_dir = str(tmp_path / "shots")
+    bot.shot()
+
+    def locked(path):
+        raise PermissionError(13, "in use")
+    for i in range(45):
+        bot.clock.now += 1
+        bot.save_shot("x")
+    monkeypatch.setattr("cocmacro.bot.os.remove", locked)
+    bot.save_shot("x")
+    monkeypatch.setattr("cocmacro.bot.os.makedirs", lambda *a, **k: locked(a))
+    bot.save_shot("x")
+
+
+@pytest.mark.parametrize("size", [(960, 540), (1024, 576), (1280, 800), (2400, 1080), (1600, 900, 0.85)])
+def test_other_screen_sizes(size):
+    """960x540 is one of LDPlayer's own sizes. There a hero's card was read as one troop."""
+    game = FakeGame(Clock(), size=size)
+    ui = Screen(game.draw()).ui_size()
+    sc = Screen(game.draw(), ui=ui)
+    assert classify(sc) == "village" and village(sc) == "home" and set(sc.bubbles()) == {"gold", "elixir"}
+    game.start_base()
+    sc = Screen(game.draw(), ui=ui)
+    xs = sc.cards()
+    counts = sc.card_counts(xs, careful=True)
+    assert [counts.get(x) for x in xs] == [c[2] for c in game.cards]
+
+
+@pytest.mark.parametrize("words,state", [("After the maintenance break", "maintenance"), ("A new version is here", "update"),
+                                         ("Take a break with new skins", "break")])
+def test_news_is_not_the_real_thing(words, state):
+    """A news window with these words has an X. The real screens have none, and those stop the macro or make it wait."""
+    game = FakeGame(Clock(), popups=["news"])
+    sc = Screen(game.draw())
+    sc.add([Text(words, 500, 400, 400, 30)])
+    assert classify(sc) == "window"
+    sc = Screen(np.full((900, 1600, 3), 60, np.uint8), [Text(words, 500, 400, 400, 30)])
+    assert classify(sc) == state
+
+
+# ------------------------------------------------------------------ damaged files
+@pytest.mark.parametrize("text", ["null", "[]", '"x"', "{", "", "\0\0\0\0", '{"last": 5, "profiles": [], "app": null}', "{}",
+                                  '{"last": [{"name": "no id"}, 3], "app": {"hotkeys": {"start": "F99"}}}',
+                                  '{"app": {"hotkeys": 7, "adb": null}}', '{"accounts": 3, "uses": []}',
+                                  '{"accounts": {"p1": 4, "x": {"id": "x"}, "p2": {"id": "p2"}}, "uses": {"ld0": "p2"}}',
+                                  '{"accounts": {"p1": {"id": "p1", "name": 5, "names": 2, "home": 1, "settings": [], "builder": {"level": 9, "hall": "@@", "ok": true}, "stats": {"gold": "x"}, '
+                                  '"next_collect": {"home": "soon"}}}, "uses": {"ld0": "p1"}}',
+                                  '{"profiles": {"ld0": 3}, "next_collect": 4, "on_backup": []}'])
+@pytest.mark.parametrize("name", ["settings.json", "presets.json", "stats.json"])
+def test_opens_with_damaged_files(data, name, text):
+    (data / name).write_text(text)
+    m = Manager(lambda *a: FakeGame(Clock()), lambda *a: [dict(EMU)])
+    m.set_hotkeys()
+    m.scan()
+    m.view()
+    assert m.preset_for("ld0")("home")["id"] == "th12-main"
+    Manager(lambda *a: None, lambda *a: [])
+
+
+def test_good_profiles_survive_a_damaged_one(data):
+    m = Manager(lambda *a: None, lambda *a: [])
+    pid = m.profiles.add("Mike", {"mode": "builder"})
+    m.profiles.all[pid].update(tag="#2PYL", names=["mike"], stats={"gold": 5, "seconds": 1.5}, next_collect={"home": 9.5},
+                               home={"level": 12, "hall": pack(np.zeros((70, 95, 3), np.uint8)), "ok": True})
+    good = json.loads(json.dumps(m.profiles.all[pid]))
+    m.profiles.all["p9"] = 7
+    m.settings.save()
+    again = Manager(lambda *a: None, lambda *a: []).profiles
+    assert isinstance(again, Profiles) and list(again.all) == [pid] and again.all[pid] == good
+
+
+def test_settings_saved_by_notepad(data):
+    (data / "settings.json").write_bytes(b"\xef\xbb\xbf" + json.dumps(
+        {"app": {"adb": "", "ld_dir": "D:\\LD"}, "profiles": {"ld0": {"mode": "builder"}}, "last": []}).encode())
+    m = Manager(lambda *a: None, lambda *a: [])
+    assert m.settings.data["app"]["ld_dir"] == "D:\\LD" and m.profile("ld0")["mode"] == "builder"
+
+
+@pytest.mark.parametrize("bad", [{"th12-main": {"army": {"Moon Dragon": 3}}}, {"th12-main": 5},
+                                 {"th12-main": {"steps": [{"do": "deploy"}]}}, {"th12-main": {"army": None}}])
+def test_damaged_preset_edit_is_dropped(data, bad):
+    (data / "presets.json").write_text(json.dumps({**bad, "th13-main": {"name": "Mine"}}))
+    m = Manager(lambda *a: None, lambda *a: [])
+    assert m.preset_for("x")("home")["army"]["Dragon"] == 13
+    assert m.edits.data["th13-main"] == {"name": "Mine"}
+
+
+def test_saving_waits_for_a_locked_file(data, monkeypatch):
+    """Virus scanners and OneDrive hold a file for a moment. That ended the run."""
+    store, real, fails = config.Store("x.json", {"a": 1}), config.os.replace, [1, 1, 1]
+
+    def replace(a, b):
+        if fails:
+            fails.pop()
+            raise PermissionError(13, "in use")
+        real(a, b)
+    monkeypatch.setattr(config.os, "replace", replace)
+    store.save()
+    assert json.loads((data / "x.json").read_text()) == {"a": 1}
+    monkeypatch.setattr(config.time, "sleep", lambda s: None)
+    fails += [1] * 1000                                  # never free: keep playing, and say so
+    store.save()
+
+
+def test_program_folder_that_cannot_be_written(tmp_path, monkeypatch):
+    """Unzipped into Program Files: the settings go to the user's own folder."""
+    monkeypatch.delenv("COCMACRO_DATA", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "SakuraMacro.exe"))
+    assert config.data_dir() == str(tmp_path / "data")
+    monkeypatch.setattr(config, "writable", lambda d: False)
+    assert config.data_dir().startswith(str(tmp_path / "local"))
+
+
+def test_opened_twice(data):
+    """The window hides next to the clock, so people open the program again."""
+    ask = "from cocmacro import config; print(config.only_one(), flush=True); input()"
+    first = subprocess.Popen([sys.executable, "-c", ask], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert first.stdout.readline().strip() == "True"
+    second = subprocess.run([sys.executable, "-c", ask], input="\n", capture_output=True, text=True)
+    assert second.stdout.strip() == "False"
+    first.communicate("\n")
+    assert subprocess.run([sys.executable, "-c", ask], input="\n", capture_output=True, text=True).stdout.strip() == "True"
+
+
+# ------------------------------------------------------------------ Windows
+def test_no_notifications_do_not_stop_the_run(monkeypatch):
+    def popen(*a, **k):
+        raise PermissionError(5, "Access is denied")
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    manager.notify("a", "b")
+
+
+def test_program_that_windows_refuses(monkeypatch):
+    def run(*a, **k):
+        raise OSError(22, "The requested operation requires elevation")
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(adb.DeviceError, match="elevation"):
+        adb._run(["ldconsole.exe"])
+
+
+def test_ldplayer_settings_that_cannot_be_changed(tmp_path, monkeypatch):
+    for name in ("ldconsole.exe", "adb.exe"):
+        (tmp_path / name).write_text("")
+    path = tmp_path / "vms" / "config" / "leidian0.config"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"x": 1}')
+    monkeypatch.setattr(adb, "_run", lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, 0, "", ""))
+
+    def denied(*a):
+        raise PermissionError(13, "denied")
+    monkeypatch.setattr(adb, "turn_on_adb", denied)
+    with pytest.raises(adb.DeviceError, match="ADB debugging"):
+        adb.Device("emulator-5554", "", str(tmp_path), 0).launch()
+
+
+# ------------------------------------------------------------------ other emulators
+def fake_adb(monkeypatch, tmp_path, rows, online):
+    for name in ("ldconsole.exe", "adb.exe"):
+        (tmp_path / name).write_text("")
+
+    def run(cmd, timeout=15, text=True):
+        out = "".join(f"{i},LD{i},1,2,{int(on)},3,4,1600,900,240\n" for i, on in rows) if cmd[1] == "list2" else \
+            "List of devices attached\n" + "".join(f"{s}\tdevice\n" for s in online) if cmd[1] == "devices" else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+    monkeypatch.setattr(adb, "_run", run)
+
+
+def test_closed_ldplayer_is_not_mixed_up_with_bluestacks(tmp_path, monkeypatch):
+    """Both use port 5555. The macro played the BlueStacks account with LDPlayer's settings."""
+    fake_adb(monkeypatch, tmp_path, [(0, False)], ["127.0.0.1:5555"])
+    found = adb.discover("", str(tmp_path))
+    assert [(e["kind"], e["online"]) for e in found] == [("LDPlayer", False), ("Android", True)]
+    with pytest.raises(adb.DeviceError):
+        adb.Device("emulator-5554", "", str(tmp_path), 0).connect()
+    fake_adb(monkeypatch, tmp_path, [(0, True)], ["127.0.0.1:5555"])
+    assert [e["online"] for e in adb.discover("", str(tmp_path))] == [True]
+    adb.Device("emulator-5554", "", str(tmp_path), 0).connect()
+
+
+def test_one_emulator_is_listed_once(tmp_path, monkeypatch):
+    """ADB shows some emulators under two names, which made two tabs for one account."""
+    fake_adb(monkeypatch, tmp_path, [], ["emulator-5554", "127.0.0.1:5555", "127.0.0.1:21503"])
+    both = adb.discover("", str(tmp_path))
+    assert len(both) == 2
+    fake_adb(monkeypatch, tmp_path, [], ["emulator-5554"])
+    assert adb.discover("", str(tmp_path))[0]["id"] == both[0]["id"], "the same settings under either name"
+
+
+def test_finds_adb_without_ldplayer(tmp_path, monkeypatch):
+    monkeypatch.setattr(adb, "ld_folder", lambda preferred="": "")
+    monkeypatch.setattr(adb.shutil, "which", lambda name: None)
+    monkeypatch.setattr(adb, "OTHER_ADB", [str(tmp_path / "MuMu*" / "nx_main" / "adb.exe")])
+    assert adb.find_adb() == ""
+    exe = tmp_path / "MuMuPlayer-12.0" / "nx_main" / "adb.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    assert adb.find_adb() == str(exe)
+
+
+def test_server_answers_unexpected_errors(data, monkeypatch):
+    m = Manager(lambda *a: None, lambda *a: [])
+    srv = server.make_server(m)
+
+    def boom():
+        raise RuntimeError("boom")
+    m.view = boom
+    req = urllib.request.Request(f"http://127.0.0.1:{srv.server_port}/api/state", b"{}", {"X-Token": srv.token})
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(req, timeout=5)
+    assert "boom" in json.loads(e.value.read())["error"]
+    srv.shutdown()

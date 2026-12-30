@@ -805,6 +805,8 @@ def watch(bot, first, start, preset):
         if state not in ("battle", "prepare", "scouting", "unknown", "loading"):
             bot.handle(state, sc)
             continue
+        if state == "unknown":
+            bot.waiting("the battle to go on", sc, state)
         if state == "battle":
             seen = {r: v for r, v in read_loot(sc).items() if v <= left.get(r, 0)}      # loot only goes down
             if any(v < left[r] for r, v in seen.items()):

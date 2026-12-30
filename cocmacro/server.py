@@ -2,6 +2,7 @@
 that only the macro's own page knows, so other websites cannot control it."""
 
 import json
+import logging
 import mimetypes
 import os
 import secrets
@@ -143,6 +144,9 @@ def make_server(manager, port=0):
             except (ValueError, KeyError, TypeError, adb.DeviceError) as e:
                 msg = str(e) if not isinstance(e, (KeyError, TypeError)) else f"Bad request ({e})"
                 self._send(400, json.dumps({"error": msg}).encode())
+            except Exception as e:                       # a bug: the window shows it instead of a lost connection
+                logging.getLogger("coc").exception("Unexpected error")
+                self._send(500, json.dumps({"error": f"Unexpected error: {e}"}).encode())
 
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True

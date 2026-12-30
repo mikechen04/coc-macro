@@ -76,6 +76,9 @@ class FakeGame:
     def game_in_front(self):
         return self.open
 
+    def other_app(self):
+        return not self.open
+
     def start_game(self):
         self.open, self.state, self.t0 = True, "loading", self.clock.time()
         self.starts += 1

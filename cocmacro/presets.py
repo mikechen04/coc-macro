@@ -6,7 +6,10 @@ are stored in data/presets.json and never touch this file.
 """
 
 import copy
+import logging
 import re
+
+log = logging.getLogger("coc")
 
 # name: (housing space, id used in the game's army links)
 TROOPS = {
@@ -558,6 +561,19 @@ def army_link(army, clan=None):
         part = [f"{n}x{t[u][1]}" for u, n in units.items() for t in tables if u in t]
         code += letter + "-".join(part) if part else ""
     return f"https://link.clashofclans.com/en?action=CopyArmy&army={code}"
+
+
+def good_edits(edits):
+    """The saved edits without the damaged ones, so that one bad line does not break every army."""
+    out = {}
+    for pid, edit in edits.items():
+        base = original(pid)
+        try:
+            clean_edit(edit, base)
+            out[pid] = edit
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            log.warning("The changes to the army %s are damaged, so the built-in one is used", pid)
+    return out
 
 
 def clean_edit(edit, base):
