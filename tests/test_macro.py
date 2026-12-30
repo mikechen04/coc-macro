@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+import shutil
 import subprocess
 import urllib.error
 import urllib.request
@@ -715,6 +716,9 @@ def test_window_server(tmp_path, monkeypatch):
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{srv.server_port}/{path}") as r:
             return r.read()
     assert get("pictures/dragon.png") == b"picture" and b"<html" in get("")
+    assert b'data-theme="dark"' in get("")
+    assert call("app", {"set": {"theme": "light"}})["theme"] == "light" and b'data-theme="light"' in get("")
+    assert call("app", {"set": {"theme": "\"><script>"}})["theme"] == "light"
     for bad in ("pictures/../settings.json", "pictures/%2e%2e/settings.json", "pictures/%2Fetc%2Fpasswd"):
         with pytest.raises(urllib.error.HTTPError):
             get(bad)
@@ -830,6 +834,11 @@ def test_new_version_takes_over_the_settings(tmp_path):
     new = version("ClashMacro-windows (1)")
     assert config.carry_over(str(new)) == str(old)
     assert (new / "settings.json").read_text() == "main" and (new / "taught").is_dir() and old.is_dir()
+    renamed = tmp_path / "SakuraMacro-windows" / "data"      # the new name still finds a folder with the old one
+    renamed.parent.mkdir()
+    (renamed.parent / "SakuraMacro.exe").write_text("")
+    shutil.rmtree(new.parent)
+    assert config.carry_over(str(renamed)) == str(old) and (renamed / "settings.json").read_text() == "main"
     third = version("ClashMacro-windows (2)")            # two old folders can be two accounts: never guess
     assert config.carry_over(str(third)) is None and not third.exists()
 

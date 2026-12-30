@@ -2,6 +2,7 @@
 
 import ctypes
 import logging
+import os
 import sys
 import threading
 
@@ -89,14 +90,10 @@ def tray_icon(show, press, quit_app):
     """The icon next to the clock. Returns it, or None where trays do not exist."""
     try:
         import pystray
-        from PIL import Image, ImageDraw
-        im = Image.new("RGBA", (64, 64))
-        d = ImageDraw.Draw(im)
-        d.rounded_rectangle((2, 2, 62, 62), 16, fill="#2e3137")
-        d.rounded_rectangle((14, 14, 32, 50), 6, fill="#a6daf5")
-        d.rounded_rectangle((36, 26, 50, 50), 6, fill="#f7c1d5")
+        from PIL import Image
+        im = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "icon.ico"))
         item = pystray.MenuItem
-        icon = pystray.Icon("clash-macro", im, "Clash Macro", pystray.Menu(
+        icon = pystray.Icon("sakura-macro", im, "Sakura Macro", pystray.Menu(
             item("Show window", lambda *_: show(), default=True), item("Start", lambda *_: press("start")),
             item("Pause", lambda *_: press("pause")), item("Stop", lambda *_: press("stop")),
             pystray.Menu.SEPARATOR, item("Quit", lambda *_: quit_app())))
