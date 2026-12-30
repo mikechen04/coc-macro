@@ -75,7 +75,7 @@ const village = after => choice("mode", "Village", [["home", "Home Village"], ["
   if (me().state !== "stopped") toast("Applies the next time you press Start");
   after?.();
 });
-const head = (title, ...kids) => el("div", {class: "head"}, el("h2", {}, title), ...kids);
+const head = (title, ...kids) => el("div", {class: "head"}, el("h2", {}, title, /^(Attacks|Settings)$/.test(title) ? whose() : null), ...kids);
 function minmax(path, label, top, step) {
   const [lo0, hi0] = read(path);
   const lo = el("input", {type: "range", min: 0, max: top, step, value: lo0, "aria-label": label + " minimum"});
@@ -128,6 +128,7 @@ function live() {
     $("#picker").dataset.sig = sig;
     $("#picker").replaceChildren(...state.workers.map(x => el("button", {role: "tab", "aria-selected": String(x.id === cur),
       on: {click: () => pickWorker(x.id)}}, el("span", {class: "dot " + x.state}), x.name)));
+    if (page === "profiles" && !naming && $("#page").children.length) draw();      // its buttons depend on what is running
   }
   put($("#now"), !w ? "No emulator yet" : w.state === "paused" ? "Paused" : w.state === "stopping" ? "Stopping" : w.action || (w.state === "running" ? "Working" : w.online ? "Ready to start"
     : w.kind === "LDPlayer" ? "LDPlayer is closed. Start opens it." : "Not connected. Open the emulator first."));
@@ -366,6 +367,42 @@ function hotkeys() {
       "aria-label": "Keep running when closed", on: {change: act(async e => { app = await api("app", {set: {tray: e.target.checked}}); })}}))];
 }
 
+/* ---------- profiles: one per game account, with its own settings and armies ---------- */
+let using;                                                 // the profile whose settings are on the screen
+let naming = null;                                        // the row with a text box: {do, id}, or a delete to confirm
+const profileOf = w => state.profiles?.find(p => p.id === w?.profile);
+const whose = () => profileOf(me()) ? el("span", {class: "dim"}, profileOf(me()).name) : null;
+function profiles() {
+  const mine = me().profile, stopped = me().state === "stopped";
+  const change = act(async (what, profile, name) => {
+    state = await api("profiles", {id: cur, do: what, profile, name});
+    naming = null;
+    await pickWorker(cur);                                // another profile means other settings and armies
+  });
+  const ask = (what, id) => { naming = {do: what, id}; draw(); $("#pname")?.focus(); $("#pname")?.select(); };
+  const cancel = () => el("button", {on: {click: () => { naming = null; draw(); }}}, "Cancel");
+  const box = (what, id, value) => {
+    const go = () => { if (input.value.trim()) change(what, id, input.value.trim()); };
+    const input = el("input", {type: "text", id: "pname", value, maxLength: 30, placeholder: "Name", "aria-label": "Profile name",
+      on: {keydown: e => { if (e.key === "Enter") go(); if (e.key === "Escape") { naming = null; draw(); } }}});
+    return el("div", {class: "row naming"}, input, el("button", {class: "main", on: {click: go}}, "Save"), cancel());
+  };
+  const row = p => {
+    if (naming?.id === p.id && naming.do !== "delete") return el("div", {class: "field wide"}, el("div", {class: "ctl"}, box(naming.do, p.id, naming.do === "copy" ? (p.name + " copy").slice(0, 30) : p.name)));
+    const others = state.workers.filter(w => w.profile === p.id && w.id !== cur).map(w => w.name);
+    const about = [p.th && "TH" + p.th, p.bh && "BH" + p.bh, p.tag, others.length && "Also used by " + others.join(", ")].filter(Boolean).join(", ");
+    const used = p.id === mine || others.length;
+    return field(p.name, about, naming?.id === p.id
+      ? el("div", {class: "row"}, el("button", {class: "main", on: {click: () => change("delete", p.id)}}, "Delete for good"), cancel())
+      : el("div", {class: "row"}, p.id === mine ? el("span", {class: "tag"}, "In use") : el("button", {disabled: !stopped, title: stopped ? "" : "Press Stop first", "aria-label": "Use " + p.name, on: {click: () => change("pick", p.id)}}, "Use"),
+        el("button", {class: "link", "aria-label": "Rename " + p.name, on: {click: () => ask("rename", p.id)}}, "Rename"),
+        el("button", {class: "link", "aria-label": "Copy " + p.name, on: {click: () => ask("copy", p.id)}}, "Copy"),
+        used ? null : el("button", {class: "link", "aria-label": "Delete " + p.name, on: {click: () => ask("delete", p.id)}}, "Delete")));
+  };
+  return [head("Profiles", el("button", {class: "main", disabled: !stopped, title: stopped ? "" : "Press Stop first", on: {click: () => ask("new", "")}}, "New profile")),
+    naming?.do === "new" ? card("", box("new", "", "")) : null, card("", (state.profiles || []).map(row))].filter(Boolean);
+}
+
 /* ---------- emulators ---------- */
 function emus() {
   const refresh = probe => act(async () => { toast("Looking for emulators"); state = await api("scan", {probe}); if (!me()) await pickWorker(state.workers[0]?.id); draw(); });
@@ -426,7 +463,7 @@ function teach() {
 }
 
 /* ---------- shell ---------- */
-const PAGES = {dash, attacks, settings, emus, teach};
+const PAGES = {dash, attacks, settings, profiles, emus, teach};
 function draw() {
   for (const b of document.querySelectorAll("nav button")) b.toggleAttribute("aria-current", b.dataset.page === page);
   const need = page !== "emus" && (!me() || !prof);
@@ -434,10 +471,10 @@ function draw() {
     el("button", {class: "main", on: {click: () => go("emus")}}, "Go to Emulators"))] : PAGES[page]()));
   live();
 }
-function go(p) { page = p; editing = null; draw(); $("main").scrollTop = 0; }
+function go(p) { page = p; editing = naming = null; draw(); $("main").scrollTop = 0; }
 async function loadBook() { book = await api("presets", {id: cur}); }
 async function pickWorker(id) {
-  cur = id || null; prof = null; editing = null; shot = box = null; level = {home: null, builder: null};
+  cur = id || null; prof = null; editing = null; shot = box = null; level = {home: null, builder: null}; using = me()?.profile;
   if (cur) prof = await api("profile", {id: cur});
   await loadBook();
   draw();
@@ -459,6 +496,7 @@ for (const k of ["start", "pause", "stop"]) $("#" + k).onclick = act(async () =>
 async function poll() {
   state = await api("state");
   if (!me() && state.workers.length) await pickWorker(state.workers[0].id);
+  else if (me() && me().profile !== using) await pickWorker(cur);                 // the macro recognized another account
   else live();
 }
 (async () => {

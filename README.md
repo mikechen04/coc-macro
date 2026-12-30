@@ -56,6 +56,11 @@ You can use other windows while it runs. Do not minimize LDPlayer if it pauses w
 Change the keys under Settings > Hotkeys. Closing the window hides it next to the clock. Right-click that icon
 to quit.
 
+## Profiles
+
+Each game account has its own profile with its settings and armies. Add, copy, rename, switch and delete them on the
+**Profiles** page. A profile that is in use cannot be deleted.
+
 ## Two accounts at once
 
 Open **LDMultiPlayer** (it comes with LDPlayer) and add a new copy. Each copy is like a separate
