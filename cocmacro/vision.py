@@ -237,9 +237,8 @@ class Screen:
     def list_rows(self):
         """Middle heights of the rows in the resource list, and the distance between two rows, or None."""
         rows = [y for y, _ in self.numbers(self.space.box(1590, 20, 260, 240, "r"))]
-        for y in self.plus_buttons():
-            if all(abs(y - r) > 25 * self.space.map for r in rows):
-                rows.append(y)
+        for y in self.plus_buttons():                    # found to the pixel, a number is not
+            rows = [r for r in rows if abs(y - r) > 25 * self.space.map] + [y]
         rows.sort()
         gaps = [b - a for a, b in zip(rows, rows[1:]) if 47 * self.space.map < b - a < 92 * self.space.map]
         return rows, sum(gaps) / len(gaps) if gaps else None
@@ -247,9 +246,10 @@ class Screen:
     def ui_size(self):
         """How big the game draws its buttons, compared to the screen height, or None. Measured in the village
         from the resource list, whose rows are 62.4 apart on the reference screen."""
-        gap = self.list_rows()[1]
-        if gap:
-            ui = gap / (62.4 * self.space.map)
+        rows, gap = self.list_rows()
+        if gap:                                          # the first row's middle is 48 from the top: compare all of them
+            at = [48 + 62.4 * max(0, round(y / gap - 0.77)) for y in rows]
+            ui = sum(y * a for y, a in zip(rows, at)) / sum(a * a for a in at) / self.space.map
         else:                                            # or from how far Battle and Build are from their corners
             left = self.find("Battle", "Attack!", box=(0, int(self.h * 0.75), int(self.w * 0.2), self.h))
             right = self.find("Build", box=(int(self.w * 0.8), int(self.h * 0.75), self.w, self.h))
