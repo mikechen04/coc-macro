@@ -255,6 +255,37 @@ def test_popups_before_the_search(tmp_path, where, popup):
     assert not bot.failures                              # "Reload" can be unreadable, then it starts the game again
 
 
+def test_builder_troops_are_dropped_again_after_a_freeze(tmp_path):
+    """The game hung while the troops were dropped, and the macro then only watched an empty battle."""
+    from cocmacro import battle
+    game, bot = make(tmp_path, {"place": "builder"})
+    bot.bb_ready = bot.zoomed = True
+    tap, frozen = game.tap, []
+
+    def slow(x, y):
+        if game.state == "scout":
+            frozen[:] = frozen or [game.clock.time() + 12]
+        if not frozen or game.clock.time() > frozen[0]:
+            tap(x, y)
+    game.tap = slow
+    battle.builder_attack(bot, bot.preset_of("builder"))
+    assert game.attacks == 1 and not game.deployed_bad
+    assert len(game.deployed) > len(game.camps)          # both stages
+
+
+def test_a_hang_on_the_army_screen_does_not_end_the_night(tmp_path):
+    from cocmacro import battle
+    game, bot = make(tmp_path)
+    bot.zoomed = True
+    tap = game.tap
+    game.tap = lambda x, y: None if game.state == "army" else tap(x, y)
+    with pytest.raises(Stuck, match="would not start"):
+        battle.start_search(bot)
+    game.go("village")
+    with pytest.raises(Fatal, match="army is full"):     # after a restart it is the army
+        battle.start_search(bot)
+
+
 def test_problems_hours_apart_are_not_in_a_row(tmp_path):
     """With attacks off nothing ever reset the count, so the fourth hiccup of the night ended the run."""
     rounds = [adb.DeviceError("x"), False] * 6
