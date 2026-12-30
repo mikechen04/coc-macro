@@ -1,6 +1,6 @@
 # Clash Macro
 
-Farms Clash of Clans on LDPlayer 9 (or another Android emulator) while you do something else. It
+Farms Clash of Clans on LDPlayer 14 or 9 (or another Android emulator) while you do something else. It
 looks at the emulator's screen and taps, like a person would. It never touches the game's files,
 memory or network traffic.
 
@@ -21,6 +21,8 @@ memory or network traffic.
 ## Setup
 
 1. **LDPlayer:** Settings > Other settings > ADB debugging > Open local connection. Save and restart it.
+   If the macro says LDPlayer is offline (LDPlayer 14 can do this), turn on USB debugging inside Android:
+   Settings > System > Developer options.
 2. **The game:** set the language to English.
 3. **The macro:** open the [Actions tab](../../actions), click the newest green run, download
    `ClashMacro-windows`, unzip it and run `ClashMacro.exe`. Windows may warn you because the file is

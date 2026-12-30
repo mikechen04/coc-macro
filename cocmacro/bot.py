@@ -477,7 +477,7 @@ class Bot:
                 raise
         self.do("Opening LDPlayer")
         self.log.info("Opening LDPlayer")
-        end = self.clock.time() + 150
+        end, why = self.clock.time() + 150, ""
         while self.clock.time() < end:
             self.sleep(4)
             try:
@@ -485,10 +485,9 @@ class Bot:
                 if self.dev.booted():
                     self.sleep(8)
                     return None
-            except DeviceError:
-                pass
-        raise Fatal("LDPlayer was opened, but the macro cannot connect to it. Turn on ADB debugging "
-                    "(LDPlayer: Settings > Other settings), then restart LDPlayer.")
+            except DeviceError as e:
+                why = str(e)
+        raise Fatal(f"The macro could not connect to LDPlayer. {why}")
 
     def run(self):
         """Plays one village only. The two are never mixed in one session."""
