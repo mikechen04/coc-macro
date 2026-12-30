@@ -35,9 +35,9 @@ def _letters(light, level):
     return count, np.where(np.isin(marks, keep), 0, 255).astype(np.uint8)
 
 
-def numbers(sc, spots):
+def numbers(sc, spots, s=None):
     """The x14 kind of numbers that stand in the top left corner of the tiles at these spots: [14, 3, ...]."""
-    s, tiles = sc.space.s, []
+    s, tiles = s or sc.space.s, []
     for x, y in spots:
         tile = sc.patch((round(x), round(y), round(x + 58 * s), round(y + 33 * s)))
         if tile.size == 0:
@@ -69,23 +69,28 @@ def fit(seen, army):
         return None
     left, hits = list(seen), []
     for size, n in plan:
-        near = min((k for k in left if abs(k - n) <= max(1, n // 5)), key=lambda k: abs(k - n), default=None)
+        near = min((k for k in left if abs(k - n) <= n // 5), key=lambda k: abs(k - n), default=None)
         if near is not None:
             left.remove(near)
-            hits.append((size, 1 if near == n else 0.8))
-    return 0.6 * sum(s for s, _ in hits) / sum(s for s, _ in plan) + 0.4 * sum(h for _, h in hits) / max(len(plan), len(seen))
+            hits.append((size, 1 - abs(near - n) / n))
+    return 0.6 * sum(s * h for s, h in hits) / sum(s for s, _ in plan) + 0.4 * sum(h for _, h in hits) / max(len(plan), len(seen))
 
 
 def loaded(sc):
     """The numbers of the army on the My Army tab, without the siege machine and the Clan Castle."""
-    sp = sc.space
-    return numbers(sc, [(sp.x(858 + 130.5 * i, "c"), sp.y(332, "cc")) for i in range(7)]) + \
-        numbers(sc, [(sp.x(858 + 130.5 * i, "c"), sp.y(560, "cc")) for i in range(4)])
+    first, last = sc.find("My Army"), sc.find("Cookbook")       # the size of the buttons, exactly, from the tabs
+    s = (last.cx - first.cx) / 943 if first and last else 0
+    if not 0.9 < s / sc.space.s < 1.1:
+        s = sc.space.s
+
+    def row(y, n):
+        return numbers(sc, [(sc.w / 2 + (858 + 130.5 * i - 960) * s, sc.h / 2 + (y - 540) * s) for i in range(n)], s)
+    return row(332, 7) + row(560, 4)
 
 
 def heroes(sc):
     """(picked, places) of the heroes on the My Army tab, or None."""
-    box = sc.space.box(200, 265, 85, 50, "cc")
+    box = sc.space.box(180, 252, 125, 76, "cc")
     m = next((m for t in sc.region(box, max(1.5, 1620 / sc.h)) if (m := re.search(r"(\d)\s*/\s*(\d)", t.raw))), None)
     return (int(m.group(1)), int(m.group(2))) if m else None
 
@@ -95,10 +100,16 @@ class Card:
 
     def __init__(self, sc, use):
         sp, y = sc.space, use.cy
-        box = (sp.x(274, "c"), max(0, round(y - 76 * sp.s)), sp.x(1040, "c"), max(1, round(y - 30 * sp.s)))
+        s = (use.cx - sc.w / 2) / 682                    # the size of the buttons, exactly
+        s = s if 0.9 < s / sp.s < 1.1 else sp.s
+
+        def x(ref):
+            return round(sc.w / 2 + (ref - 960) * s)
+        box = (x(274), max(0, round(y - 76 * s)), x(1040), max(1, round(y - 30 * s)))
         words = sorted((t for t in sc.region(box, max(1.5, 2160 / sc.h)) if t.key and not re.search(r"\d/\d", t.raw)), key=lambda t: t.x)
         self.name = " ".join(t.raw.strip() for t in words)
-        self.numbers = numbers(sc, [(sp.x(234 + 93.6 * i, "c"), y - 22 * sp.s) for i in range(13)])
+        self.numbers = numbers(sc, [(x(234 + 93.6 * i), y - 22 * s) for i in range(13)], s)
+        self.pencil = x(258), round(y - 53 * s)
         self.use = use
         self.id = (tuple(self.numbers), key(self.name) if y > sp.y(300, "cc") else "")     # the top one's name can be cut off
 
@@ -156,7 +167,9 @@ def use_saved(bot, sc, name, army):
         bot.save_shot("saved-armies")
         return False
     bot.do(f"Loading your saved army {card.name}")
-    bot.tap((card.use.cx, card.use.cy), closing=True)    # the list lies over the place of the resources, so this is no + button
+    if not bot.tap((card.use.cx, card.use.cy), closing=True):
+        return False
+      # the list lies over the place of the resources, so this is no + button
     for _ in range(6):
         bot.sleep(1.0)
         sc = bot.shot()
@@ -325,8 +338,7 @@ def rename(bot, name, army):
         scroll(bot, True)
     if not now or (fit(now[-1].numbers, army) or 0) < FITS or not key(now[-1].name).startswith("army"):
         return False                                     # not surely the new one
-    s = sc.space
-    bot.tap((s.x(258, "c"), round(now[-1].use.cy - 53 * s.s)))
+    bot.tap(now[-1].pencil)
     bot.sleep(1.5)
     sc = bot.shot()
     bot.save_shot("rename")

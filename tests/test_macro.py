@@ -827,7 +827,7 @@ def test_zooms_out_first_everywhere(tmp_path):
     with pytest.raises(Stopped):
         bot.run()
     assert did[0][:2] == ("zoom", "village")
-    card = next(i for i, d in enumerate(did) if d[1] == "scout" and d[2] > 960)       # and before the first troop too
+    card = next(i for i, d in enumerate(did) if d[1] == "scout" and d[2] > 765)       # and before the first troop too
     assert ("zoom", "scout", 0) in did[:card]
 
 
