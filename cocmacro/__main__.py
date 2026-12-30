@@ -81,7 +81,7 @@ def window(m, url):
         w.stop()
     if icon:
         icon.stop()
-    time.sleep(1)
+    m.wait()
 
 
 def self_test():

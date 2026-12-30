@@ -225,6 +225,13 @@ class Manager:
             raise ValueError("That emulator is not in the list. Press Refresh on the Emulators page.")
         return w
 
+    def wait(self, seconds=5):
+        """Before quitting: lets stopped runs save their totals."""
+        end = time.time() + seconds
+        for w in list(self.workers.values()):
+            if w.thread:
+                w.thread.join(max(0, end - time.time()))
+
     # --- hotkeys and the tray menu
     def set_hotkeys(self, new=None):
         app = self.settings.data["app"]

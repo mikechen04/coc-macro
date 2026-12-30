@@ -393,6 +393,8 @@ class Screen:
                     top = self.region((max(0, int(x - 58 * s)), self.space.y(908), int(x + 62 * s), self.space.y(966)),
                                       max(2.5, 2700 / self.h))
                     take(t for t in top if re.match(r"[x×X*]", t.raw.strip()))
+            if self.h < 700:                             # so small that a card's edge can look like a 1
+                out = {x: n for x, n in out.items() if n > 1 or self.count_of(x) == 1}
         return out
 
     def count_of(self, x):

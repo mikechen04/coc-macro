@@ -15,7 +15,8 @@ from cocmacro import adb, config, manager, server
 from cocmacro.bot import Bot, Fatal, Stopped, Stuck
 from cocmacro.manager import Manager
 from cocmacro.profiles import Profiles, pack
-from cocmacro.vision import Text
+from cocmacro.screens import classify, village
+from cocmacro.vision import Screen, Text
 from fakegame import Clock, FakeGame
 from test_macro import make
 
@@ -117,6 +118,17 @@ def test_failed_start_does_not_count_the_last_run_again(slow_start):
     w.start()
     assert until(lambda: not w.thread.is_alive())
     assert w.view()["total"]["attacks"] == 5 and "adb.exe" in w.error
+
+
+def test_quitting_keeps_the_totals(slow_start):
+    w, go, made = slow_start
+    go.set()
+    w.start()
+    assert until(lambda: made)
+    made[0].stats["attacks"] = 3
+    w.stop()
+    w.m.wait()
+    assert Manager(lambda *a: None, lambda *a: []).worker("ld0").view()["total"]["attacks"] == 3
 
 
 def test_stop_between_many_taps(tmp_path):
@@ -244,6 +256,20 @@ def test_pictures_that_cannot_be_deleted(tmp_path, monkeypatch):
     bot.save_shot("x")
     monkeypatch.setattr("cocmacro.bot.os.makedirs", lambda *a, **k: locked(a))
     bot.save_shot("x")
+
+
+@pytest.mark.parametrize("size", [(960, 540), (1024, 576), (1280, 800), (2400, 1080), (1600, 900, 0.85)])
+def test_other_screen_sizes(size):
+    """960x540 is one of LDPlayer's own sizes. There a hero's card was read as one troop."""
+    game = FakeGame(Clock(), size=size)
+    ui = Screen(game.draw()).ui_size()
+    sc = Screen(game.draw(), ui=ui)
+    assert classify(sc) == "village" and village(sc) == "home" and set(sc.bubbles()) == {"gold", "elixir"}
+    game.start_base()
+    sc = Screen(game.draw(), ui=ui)
+    xs = sc.cards()
+    counts = sc.card_counts(xs, careful=True)
+    assert [counts.get(x) for x in xs] == [c[2] for c in game.cards]
 
 
 # ------------------------------------------------------------------ damaged files
