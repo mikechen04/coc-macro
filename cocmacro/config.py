@@ -111,7 +111,7 @@ def carry_over(new):
         return None
     old = [d for d in old if os.path.normcase(os.path.dirname(d)) != os.path.normcase(here)
            and os.path.isfile(os.path.join(d, "settings.json"))
-           and os.path.isfile(os.path.join(os.path.dirname(d), "ClashMacro.exe"))]
+           and any(os.path.isfile(os.path.join(os.path.dirname(d), n + ".exe")) for n in ("SakuraMacro", "ClashMacro"))]
     if len(old) != 1:
         return None
     part = new + ".copying"

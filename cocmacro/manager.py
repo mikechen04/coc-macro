@@ -78,17 +78,17 @@ class Worker:
             self.bot.next_collect = self.m.settings.data.setdefault("next_collect", {}).setdefault(self.emu["id"], {})
             self.bot.collected = self.m.settings.save
             self.bot.run()
-            notify("Clash macro finished", f"{name}: {self.bot.action}")
+            notify("Sakura Macro finished", f"{name}: {self.bot.action}")
         except Stopped:
             self.log.info("Stopped")
         except (Fatal, adb.DeviceError) as e:
             self.error = str(e)
             self.log.error("%s", e)
-            notify("Clash macro stopped", f"{name}: {e}")
+            notify("Sakura Macro stopped", f"{name}: {e}")
         except Exception as e:                        # a bug: say so instead of dying silently
             self.error = f"Unexpected error: {e}"
             self.log.exception("Unexpected error")
-            notify("Clash macro stopped", f"{name}: {self.error}")
+            notify("Sakura Macro stopped", f"{name}: {self.error}")
         finally:
             self.state = "stopped"
             if self.bot:
@@ -99,7 +99,7 @@ class Worker:
 
     def alert(self, text):
         self.log.warning("%s", text)
-        notify("Clash macro", f"{self.emu['name']}: {text}")
+        notify("Sakura Macro", f"{self.emu['name']}: {text}")
 
     def pause(self):
         if self.bot and self.state == "running":

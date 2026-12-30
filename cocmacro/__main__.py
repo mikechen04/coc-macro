@@ -46,8 +46,8 @@ def main():
 def window(m, url):
     """Its own window. Closing it hides it next to the clock, so the macro keeps going."""
     import webview
-    win = webview.create_window("Clash Macro", url, width=1180, height=820, min_size=(900, 620),
-                                background_color="#fff6f9")
+    win = webview.create_window("Sakura Macro", url, width=1180, height=820, min_size=(900, 620),
+                                background_color="#fff6f9" if m.settings.data["app"].get("theme") == "light" else "#211f24")
     state = {"quit": False, "told": False}
 
     def show():
@@ -68,7 +68,7 @@ def window(m, url):
         win.hide()
         if not state["told"]:
             state["told"] = True
-            notify("Clash Macro is still open", "Find it next to the clock. Right-click it to quit.")
+            notify("Sakura Macro is still open", "Find it next to the clock. Right-click it to quit.")
         return False
 
     win.events.closing += closing
