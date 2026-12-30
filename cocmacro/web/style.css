@@ -88,6 +88,9 @@ details summary{cursor:pointer;color:var(--blue);margin-top:8px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .ticks{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 12px;margin-top:12px}
 .ticks label{display:flex;gap:10px;align-items:center;min-height:34px;cursor:pointer}
+.ticks label:has(img){flex-direction:column;gap:6px;text-align:center;padding:10px 6px;position:relative}
+.ticks label:has(img) input{position:absolute;top:8px;left:8px}
+.ticks img{width:72px;height:72px;object-fit:contain}
 .ticks input{accent-color:var(--blue);width:18px;height:18px;margin:0}
 .spaces{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:0 32px;margin-top:8px}
 .spaces .field{border-top:0;border-bottom:1px solid var(--line)}

@@ -196,7 +196,11 @@ function unlocks(shown) {
     document.getElementById("u-" + u)?.focus();
   });
   const list = el("div", {class: "ticks"}, Object.keys(all).filter(u => inUse.has(u)).map(u => el("label", {},
-    el("input", {type: "checkbox", id: "u-" + u, checked: !locked.has(u), on: {change: e => set(u, e.target.checked)}}), u)));
+    el("input", {type: "checkbox", id: "u-" + u, checked: !locked.has(u), on: {change: e => set(u, e.target.checked)}}),
+    book.pictures?.[u] ? el("img", {src: "pictures/" + encodeURIComponent(book.pictures[u]), alt: "", loading: "lazy"}) : null, el("span", {}, u))));
+  const own = el("div", {class: "row", style: "margin-top:12px"},
+    el("button", {on: {click: act(async () => { const r = await api("pictures", {}); toast("Put pictures named like dragon.png or rage.png in " + r.folder); })}}, "Open pictures folder"),
+    el("button", {on: {click: act(async () => { await loadBook(); draw(); })}}, "Refresh pictures"));
   const recalc = el("button", {class: prof.setup_done ? "main" : "", on: {click: act(async () => {
     await save({built: true, setup_done: true});
     await loadBook(); draw();
@@ -206,9 +210,9 @@ function unlocks(shown) {
   })}}, "Recalculate armies");
   if (prof.setup_done) return card("", el("div", {class: "row", style: "justify-content:space-between"},
     el("details", {open: unlocks.open, style: "flex:1 1 300px", on: {toggle: e => unlocks.open = e.target.open}},
-      el("summary", {}, `What you have unlocked${locked.size ? ` (${locked.size} missing)` : ""}`), list), recalc));
+      el("summary", {}, `What you have unlocked${locked.size ? ` (${locked.size} missing)` : ""}`), list, own), recalc));
   return card("What have you unlocked?", el("p", {class: "dim"}, "Untick anything you do not have yet. The armies swap those for something you do have."),
-    list, el("div", {class: "row", style: "margin-top:14px"}, el("button", {class: "main", on: {click: async () => {
+    list, own, el("div", {class: "row", style: "margin-top:14px"}, el("button", {class: "main", on: {click: async () => {
       const now = book.presets.find(p => p.id === prof.preset.home);     // start with the best army of the level on screen
       await save({setup_done: true, ...(now?.level === level.home ? {} : {preset: {home: shown[0].id}})}); draw();
     }}}, "Done"), recalc));

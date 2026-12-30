@@ -84,6 +84,22 @@ def data_dir():
     return d
 
 
+def pictures(units):
+    """Finds your own troop pictures in data/pictures. "Rage Spell" matches rage.png, Rage_Spell_info.png and so
+    on. The macro ships without any: the game's art belongs to Supercell. Returns {unit: file name}."""
+    def key(name):
+        return "".join(c for c in name.lower() if c.isalnum())
+    folder = os.path.join(data_dir(), "pictures")
+    os.makedirs(folder, exist_ok=True)
+    files = {}
+    for f in sorted(os.listdir(folder)):
+        stem, ext = os.path.splitext(f)
+        if ext.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+            words = [w for w in stem.replace("_", " ").replace("-", " ").split() if w.lower() not in ("avatar", "info", "icon")]
+            files.setdefault(key(" ".join(words)).removesuffix("spell"), f)
+    return {u: files[k] for u in units if (k := key(u).removesuffix("spell")) in files}
+
+
 def carry_over(new):
     """A new version was unzipped into its own folder: copies the settings of the old one next to it. Only when
     there is exactly one old folder, so the settings of two separate copies are never mixed. Returns its path."""

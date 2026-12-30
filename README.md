@@ -34,6 +34,8 @@ memory or network traffic.
 4. **Attacks page:** pick your Town Hall, set the sliders to your camp, spell and Clan Castle space, untick what you have not unlocked, choose an army, press
    **Send army to game**, and save it in the game with the name `Main`.
    Do the same for the backup army with the name `Backup`. The macro loads it when the main one does badly.
+   To see pictures of the troops, press **Open pictures folder** and save them there with the troop's name, like
+   `dragon.png` or `rage.png`. The macro comes without pictures, because the game's art belongs to Supercell.
 5. **Teach page:** press **Show what the macro sees**. If the numbers and buttons have boxes around
    them, reading works. Then teach it the boat if you want the macro to sail between villages, and
    the Loot Cart, Elixir Cart and Clock Tower if you want those used. Optional: an enemy Air Defense

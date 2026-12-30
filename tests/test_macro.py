@@ -696,6 +696,16 @@ def test_window_server(tmp_path, monkeypatch):
     call("profile", {"id": "a", "set": {"preset": {"home": "th16-built-dragon"}, "locked": {"home": ["Dragon"]}}})
     assert m.preset_for("a")("home")["id"] == "th16-dragons", "an army that is gone falls back within its level"
     call("preset", {"id": "th16-built-edrag", "edit": {"sides": 2}})
+    (tmp_path / "pictures" / "dragon.png").write_bytes(b"picture")
+    assert call("presets", {"id": "a"})["pictures"] == {"Dragon": "dragon.png"}
+
+    def get(path):
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{srv.server_port}/{path}") as r:
+            return r.read()
+    assert get("pictures/dragon.png") == b"picture" and b"<html" in get("")
+    for bad in ("pictures/../settings.json", "pictures/%2e%2e/settings.json", "pictures/%2Fetc%2Fpasswd"):
+        with pytest.raises(urllib.error.HTTPError):
+            get(bad)
     for kw in ({"token": "wrong"}, {"host": "evil.example"}):
         with pytest.raises(urllib.error.HTTPError):
             call("state", {}, **kw)
@@ -850,3 +860,46 @@ def test_opens_the_multiplayer_tab_when_another_one_is_open(tmp_path):
     game.tap = press
     assert battle.start_search(bot) and pressed
     safe(game)
+
+
+def test_skips_a_base_whose_loot_cannot_be_read(tmp_path, monkeypatch):
+    game, bot = make(tmp_path, {"bases": [{"gold": 9_000_000, "elixir": 9_000_000, "dark": 90_000},
+                                          {"gold": 1_400_000, "elixir": 1_250_000, "dark": 12_000}]})
+    game.go("clouds")
+    real = battle.read_loot
+    monkeypatch.setattr(battle, "read_loot", lambda sc: {} if game.base_i < 2 else real(sc))
+    assert battle.search(bot)["gold"] == 1_400_000 and game.base_i == 2 and not game.deployed
+
+
+def test_leaves_early_when_end_battle_is_read_as_two_words(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    game, bot = make(tmp_path, walls={"home": False}, loot={"need_star": True})
+    button, leave, tries = game.button, battle.leave, []
+
+    def split(text, x, y, w, h, *a, **k):
+        button("" if text == "End Battle" else text, x, y, w, h, *a, **k)
+        if text == "End Battle":
+            game.text("End", x - 60, y, 26)
+            game.text("Battle", x + 70, y, 26)
+    game.button = split
+
+    def flaky(b, sc):                                    # the first try does not work
+        tries.append(1)
+        return leave(b, sc) if len(tries) > 1 else False
+    monkeypatch.setattr(battle, "leave", flaky)
+    bot.go_village()
+    battle.home_attack(bot, bot.preset_of("home"))
+    assert len(tries) == 2 and "so the battle ends here" in caplog.text
+    safe(game)
+
+
+def test_own_troop_pictures(tmp_path, monkeypatch):
+    from cocmacro import config
+    monkeypatch.setenv("COCMACRO_DATA", str(tmp_path))
+    d = tmp_path / "pictures"
+    d.mkdir()
+    for f in ("Avatar_Dragon.png", "rage.png", "P.E.K.K.A.png", "Freeze_Spell_info.webp", "notes.txt", "baby-dragon.JPG"):
+        (d / f).write_bytes(b"x")
+    assert config.pictures([*presets.TROOPS, *presets.SPELLS]) == {
+        "Dragon": "Avatar_Dragon.png", "P.E.K.K.A": "P.E.K.K.A.png", "Baby Dragon": "baby-dragon.JPG",
+        "Rage Spell": "rage.png", "Freeze Spell": "Freeze_Spell_info.webp"}

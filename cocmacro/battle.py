@@ -361,6 +361,14 @@ def search(bot):
         sc = bot.shot()
         next_btn = next((t for t in sc.region(sc.space.box(1500, 720, 420, 190, "r")) if t.key == "next"), None)
         loot = read_loot(sc)
+        if next_btn and "gold" not in loot and bot.clock.time() - blank > 10:
+            bot.log.info("Could not read this base's loot, so it is skipped")
+            bot.save_shot("loot")
+            skipped += 1
+            bot.tap_text(next_btn)
+            blank, fresh = bot.clock.time(), True
+            bot.sleep(1.8)
+            continue
         if not next_btn or "gold" not in loot:
             state = classify(sc)
             if state == "prepare" and loot and bot.clock.time() - blank > 12:
@@ -624,16 +632,17 @@ def watch(bot, first, start, preset):
                 for c in d.heroes():
                     if c["x"] not in d.moved | d.used:
                         d.ability(c)
-        has_star = sc.find("End Battle", box=sc.space.box(0, 700, 420, 220)) is not None
+        end = end_button(sc)                             # it says Surrender until you have a star
+        has_star = end is not None and not sc.find("Surrender", box=sc.space.box(0, 700, 420, 220))
         may_leave = rules["leave_early"] and (has_star or not rules["need_star"])
         if state == "battle" and may_leave:
+            why = ""
             if share <= limit:
-                bot.log.info("Only %.0f%% of the loot is left, so the battle ends here", share * 100)
-                leave(bot, sc)
-                break
-            if rules["stall_seconds"] and now - last_change > rules["stall_seconds"]:
-                bot.log.info("No new loot for %d seconds, so the battle ends here", rules["stall_seconds"])
-                leave(bot, sc)
+                why = f"Only {share:.0%} of the loot is left"
+            elif rules["stall_seconds"] and now - last_change > rules["stall_seconds"]:
+                why = f"No new loot for {rules['stall_seconds']} seconds"
+            if why and leave(bot, sc):                   # not left: keep watching and try again
+                bot.log.info("%s, so the battle ends here", why)
                 break
         if now - start > 300:
             raise Stuck("The battle did not end")
@@ -648,11 +657,12 @@ def watch(bot, first, start, preset):
 
 
 def leave(bot, sc):
-    """Surrender or End Battle, then its Okay. This Okay is only pressed right after that button."""
+    """Surrender or End Battle, then its Okay. This Okay is only pressed right after that button.
+    Returns True once the battle is left."""
     t = end_button(sc)
     if not t:
         bot.sleep(1)
-        return
+        return False
     bot.tap_text(t)
     for _ in range(4):
         bot.sleep(0.8)
@@ -661,9 +671,10 @@ def leave(bot, sc):
         if ok and not sc.says("gems"):
             bot.tap_text(ok)
             bot.sleep(1.5)
-            return
+            return True
         if classify(sc) in ("results", "village"):
-            return
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------- Builder Base
