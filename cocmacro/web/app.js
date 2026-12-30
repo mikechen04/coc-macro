@@ -413,7 +413,11 @@ function profiles() {
   const ask = (what, id) => { naming = {do: what, id}; draw(); $("#pname")?.focus(); $("#pname")?.select(); };
   const cancel = () => el("button", {on: {click: () => { naming = null; draw(); }}}, "Cancel");
   const box = (what, id, value) => {
-    const go = () => { if (input.value.trim()) change(what, id, input.value.trim()); };
+    const go = () => {
+      const name = input.value.trim();
+      if (state.profiles.some(p => p.name === name && !(what === "rename" && p.id === id))) toast("Another profile has that name");
+      else if (name) change(what, id, name);
+    };
     const input = el("input", {type: "text", id: "pname", value, maxLength: 30, placeholder: "Name", "aria-label": "Profile name",
       on: {keydown: e => { if (e.key === "Enter") go(); if (e.key === "Escape") { naming = null; draw(); } }}});
     return el("div", {class: "row naming"}, input, el("button", {class: "main", on: {click: go}}, "Save"), cancel());
@@ -421,7 +425,7 @@ function profiles() {
   const row = p => {
     if (naming?.id === p.id && naming.do !== "delete") return el("div", {class: "field wide"}, el("div", {class: "ctl"}, box(naming.do, p.id, naming.do === "copy" ? (p.name + " copy").slice(0, 30) : p.name)));
     const others = state.workers.filter(w => w.profile === p.id && w.id !== cur).map(w => w.name);
-    const about = [p.th && "TH" + p.th, p.bh && "BH" + p.bh, p.tag, others.length && "Also used by " + others.join(", ")].filter(Boolean).join(", ");
+    const about = [p.th && "TH" + p.th, p.bh && "BH" + p.bh, p.tag, others.length && (p.id === mine ? "Also used by " : "Used by ") + others.join(", ")].filter(Boolean).join(", ");
     const used = p.id === mine || others.length;
     return field(p.name, about, naming?.id === p.id
       ? el("div", {class: "row"}, el("button", {class: "main", on: {click: () => change("delete", p.id)}}, "Delete for good"), cancel())
