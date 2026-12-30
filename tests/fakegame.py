@@ -47,6 +47,7 @@ class FakeGame:
         self.walls_done, self.wall_spent, self.collected = 0, 0, 0
         self.abilities, self.shots, self.links, self.used_kinds = 0, 0, [], set()
         self.health_bars = True
+        self.slid = 0                                   # the troop bar, when it is wider than the screen
         self.camps = "htttttt"                          # Builder Base: hero and six camps
         self.saved, self.loaded, self.camp = {"Main": self.army}, "Main", ("280/280", "11/11")
         self.clan = "30/45"                             # Clan Castle
@@ -102,6 +103,8 @@ class FakeGame:
         return False
 
     def swipe(self, a, b, ms=0):
+        if self.state in ("scout", "battle") and a[1] > self.sp.y(905):
+            self.slid = max(0, min(self.bar_room(), self.slid + a[0] - b[0]))
         if self.state == "build":
             self.scroll = max(0, min(1, self.scroll + (1 if b[1] < a[1] else -1)))
 
@@ -161,6 +164,7 @@ class FakeGame:
 
     def start_base(self):
         self.go("scout")
+        self.slid = 0
         self.order = []                                 # (card, when, zoom) of everything dropped on this base
         self.sel, self.swapping, self.level = None, False, self.base_level if self.place == "home" else 0
         if self.place == "home":
@@ -451,7 +455,11 @@ class FakeGame:
 
     # ---------------------------------------------------------------- drawing
     def card_x(self, i):
-        return self.sp.x(330, "l") + round(i * 116 * self.sp.s)
+        return self.sp.x(330, "l") + round(i * 116 * self.sp.s) - self.slid
+
+    def bar_room(self):
+        """How far the troop bar can slide: the cards past the right edge."""
+        return max(0, self.sp.x(330, "l") + round((len(self.cards) * 116 - 58) * self.sp.s) + 8 - self.sp.w)
 
     def text(self, t, x, y, size=34, fill=WHITE, anchor=None, dim=1.0):
         px, py = self.sp.pt(x, y, anchor)

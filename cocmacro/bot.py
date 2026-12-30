@@ -56,7 +56,7 @@ class Bot:
         self.stop_flag = self.pause_flag = False
         self.action = "Starting"
         self.screen = None
-        self.failures = self.refused = 0
+        self.failures = self.refused = self.backed = 0
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
         self.switch_failed = False                       # a saved army could not be loaded at the first try
         self.lost = 0                                    # connection problems since the last attack
@@ -222,8 +222,12 @@ class Bot:
         elif t:
             self.tap_text(t)
         else:
-            self.dev.back()
+            self.back()
         self.sleep(0.9)
+
+    def back(self):
+        self.backed = self.clock.time()
+        self.dev.back()
 
     def handle(self, state, sc, tries=0):
         """Deals with any screen that is in the way."""
@@ -302,6 +306,12 @@ class Bot:
             self.close_window(sc)
             return
         t = sc.find(*SAFE_BUTTONS, box=sc.space.box(330, 380, 1260, 660, "cc"))
+        if t and self.clock.time() - self.backed < 15:   # Back can open the quit question, and its title can be missed
+            self.backed = 0
+            no = sc.find("Cancel", "No")
+            self.tap_text(no) if no else self.dev.back()
+            self.sleep(1.0)
+            return
         if t and costs(sc, t):
             self.log.info('Closed a window because its "%s" button shows a price', t.raw)
             t = None
@@ -321,7 +331,7 @@ class Bot:
             self.tap_ref(*SAFE_SPOT[None])
             self.sleep(1)
         elif tries % 3 == 1:
-            self.dev.back()
+            self.back()
             self.sleep(1)
         else:
             self.sleep(2)
@@ -350,7 +360,7 @@ class Bot:
             if tries in (4, 14):
                 self.save_shot(state)
             if tries > 5 and state in ("window", "dialog", "gem_offer", "exit"):
-                self.dev.back()                      # its button does nothing: try the Back key
+                self.back()                      # its button does nothing: try the Back key
                 self.sleep(1)
                 continue
             self.handle(state, sc, tries)

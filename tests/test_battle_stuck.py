@@ -132,3 +132,38 @@ def test_loot_that_was_not_readable_at_the_start(tmp_path, monkeypatch):
     taken = battle.watch(bot, {}, bot.clock.time(), presets.get({}, "th12-main"))
     assert taken["elixir"] == 500_000 and taken["gold"] == 0 and not left
     assert said[-1].startswith("Fighting: 44%")
+
+
+@pytest.mark.parametrize("size", [(1440, 1080), (1594, 900, 1.18), (1920, 1080)])
+@pytest.mark.parametrize("pid", ["th17-main", "th12-built-witch"])
+def test_troop_bar_wider_than_the_screen(tmp_path, size, pid):
+    """Many kinds of troops: the last cards are past the right edge until the bar is dragged."""
+    kind = {"troop": "t", "spell": "p", "siege": "s"}
+    preset = presets.get({}, pid)
+    cards = [(n, kind[presets.kind_of(u)]) for u, n in preset["army"].items()]
+    army = [c for c in cards if c[1] == "t"] + [(None, "s")] * any(c[1] == "s" for c in cards) + [(None, "h")] * 4 + \
+        [c for c in cards if c[1] == "p"]
+    game, bot = make(tmp_path, {"size": size, "army": army}, preset={"home": pid}, loot={"leave_early": False})
+    bot.ui = game.sp.ui
+    siege = next((u for u in preset["army"] if u in presets.SIEGES), None)
+    game.start_base()
+    game.level = 0
+    assert bool(game.bar_room()) == (size != (1920, 1080) or pid == "th17-main")
+    if siege:
+        game.slid = game.bar_room()
+        know_siege(game, bot, siege)
+        game.slid = 0
+    battle.drop_army(bot, preset)
+    assert [c for c in game.cards if c[0]] == [], (game.cards, bot.drop.cards)
+    battle.watch(bot, dict(game.first), bot.clock.time(), preset)
+    assert bot.stats["heroes"] == 4 and game.abilities >= 4 and game.used_kinds == {"h"}
+
+
+def test_quit_question_with_an_unread_title(tmp_path, monkeypatch):
+    game, bot = make(tmp_path)
+    find = Screen.says
+    monkeypatch.setattr(Screen, "says", lambda self, *w: False if "confirm exit" in w else find(self, *w))
+    bot.back()
+    assert game.popups == ["exit"]
+    bot.go_village()
+    assert game.quits == 0 and not game.popups

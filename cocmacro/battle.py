@@ -187,6 +187,44 @@ def name_cards(xs, counts, army, sieges=None):
 
 
 # ---------------------------------------------------------------------- is it the right army?
+def slide(bot, sc, right):
+    """Drags the troop bar to its right or left end. Many kinds of troops do not fit on a narrow screen."""
+    y, a, b = sc.space.y(1000), int(sc.w * 0.88), int(sc.w * 0.12)
+    bot.check()
+    bot.dev.swipe((a, y) if right else (b, y), (b, y) if right else (a, y), 500)
+    bot.sleep(0.5)
+
+
+def shifted(sc, xs, far):
+    """How far the bar moved between two pictures, 0 if that is not clear. Compares everything that both of them
+    show, with the numbers, because single cards can look the same."""
+    s = sc.space.s
+    left, right, y0, y1 = int(xs[0] - 50 * s), sc.w, sc.space.y(915), sc.space.y(1060)
+    a, b = (cv2.resize(p.img[y0:y1], (sc.w, 24), interpolation=cv2.INTER_AREA).astype(np.int16) for p in (sc, far))
+    least, best = int(3 * 116 * s), (14, 0)              # at least three cards must be in both
+    for m in range(0, right - left - least):
+        off = float(np.abs(a[:, left + m:right] - b[:, left:right - m]).mean())
+        best = min(best, (off, m))
+    return best[1]
+
+
+def hidden_cards(bot, sc, xs):
+    """The cards past the right edge, as ([x], {x: number}, {siege x}, {x: picture}, how far the bar moves). Their x
+    goes on counting to the right of the screen."""
+    s = sc.space.s
+    if len(xs) < 7 or xs[-1] + 170 * s < sc.w:           # there would have been room for one more
+        return [], {}, set(), {}, 0
+    slide(bot, sc, True)
+    far = bot.shot()
+    move = shifted(sc, xs, far)
+    new = [x for x in far.cards() if x + move > xs[-1] + 60 * s] if move > 20 * s else []
+    counts = far.card_counts(new, careful=True) if new else {}
+    out = ([x + move for x in new], {x + move: n for x, n in counts.items()}, {x + move for x in new if far.is_siege(x)},
+           {x + move: far.patch(far.card_box(x)).copy() for x in new}, move if new else 0)
+    slide(bot, sc, False)
+    return out
+
+
 def read_bar(bot, preset, again=False):
     """The cards on the troop bar, named after the preset. Reading the small numbers is slow, and the bar stays the
     same from base to base, so it is only read again when it looks different."""
@@ -198,8 +236,10 @@ def read_bar(bot, preset, again=False):
             all(abs(a - b) < 6 for a, b in zip(old["xs"], xs)) and \
             all(np.abs(a - b).mean() < 14 for a, b in zip(old["looks"], looks)):
         return sc, [dict(c) for c in old["cards"]]
-    cards = name_cards(xs, sc.card_counts(xs, careful=True), preset["army"], {x for x in xs if sc.is_siege(x)})
-    bot.bar = {"plan": plan, "xs": xs, "looks": looks, "cards": [dict(c) for c in cards]}
+    more, numbers, sieges, pictures, move = hidden_cards(bot, sc, xs)
+    cards = name_cards(xs + more, sc.card_counts(xs, careful=True) | numbers, preset["army"],
+                       {x for x in xs if sc.is_siege(x)} | sieges)
+    bot.bar = {"plan": plan, "xs": xs, "looks": looks, "cards": [dict(c) for c in cards], "pictures": pictures, "move": move}
     bot.log.debug("Cards: %s", [(c["unit"] or c["kind"], c["count"]) for c in cards])
     return sc, cards
 
@@ -228,17 +268,29 @@ def mismatch(cards, army):
 def check_siege(bot, sc, cards, army):
     """Makes sure that the siege machine is the planned one. Its card has no words, so its picture is confirmed
     once by you and compared from then on."""
-    from .bot import WrongArmy
     want = next((u for u in army if kind_of(u) == "siege"), None)
     card = next((c for c in cards if c["kind"] == "siege"), None)
     if not want or not card:
         return
-    picture = sc.siege_picture(card["x"])
+    x, away = card["x"], card["x"] + 54 * sc.space.s > sc.w
+    if away:
+        slide(bot, sc, True)
+        sc, x = bot.shot(), x - bot.bar["move"]
+    try:
+        siege_right(bot, sc, x, want)
+    finally:
+        if away:
+            slide(bot, sc, False)
+
+
+def siege_right(bot, sc, x, want):
+    from .bot import WrongArmy
+    picture = sc.siege_picture(x)
     got = bot.taught.which_siege(picture, want)
     if got == want:
         return
-    button = sc.swap_button(card["x"])                   # yours or the clan's: pick the right one, which is free
-    if button and swap_siege(bot, button, want, card["x"]):
+    button = sc.swap_button(x)                           # yours or the clan's: pick the right one, which is free
+    if button and swap_siege(bot, button, want, x):
         bot.log.info("Switched the siege machine to %s", want)
         bot.bar = None
         return
@@ -597,7 +649,9 @@ class Drop:
         self.cards = check_army(bot, preset)
         sc = bot.screen
         self.space = sc.space
-        self.start = {c["x"]: sc.patch(sc.card_box(c["x"])).copy() for c in self.cards}
+        bar = bot.bar or {"pictures": {}, "move": 0}
+        self.move, self.at = bar["move"], 0              # how far the bar can slide, and where it is now
+        self.start = {c["x"]: bar["pictures"].get(c["x"], sc.patch(sc.card_box(c["x"]))).copy() for c in self.cards}
         self.sides = SIDE_ORDER[:preset["sides"]]
         self.out, self.proved, self.over = 1.05, False, False      # how far out, does that work, did the battle end
         self.bars, self.used, self.down, self.moved = {}, set(), set(), set()     # hero cards: health bars, abilities used, dropped
@@ -610,15 +664,29 @@ class Drop:
         """The heroes that came along. One that is upgrading is simply not on the troop bar."""
         return [c for c in self.plain() if c["x"] in self.bars] or [c for c in self.cards if c["kind"] == "hero"]
 
+    def seen(self, card):
+        """Where a card is on the screen now, or None if it is past an edge."""
+        x, half = card["x"] - self.at, 50 * self.space.s
+        return x if half < x < self.space.w - half else None
+
+    def show(self, card):
+        """Slides the bar when this card is past an edge. Returns its place on the screen."""
+        if self.seen(card) is None and self.move:
+            slide(self.bot, self.bot.screen, not self.at)
+            self.at = 0 if self.at else self.move
+        return card["x"] - self.at
+
     def check_heroes(self, sc):
         """Uses a hero's ability when its health gets low."""
+        if self.at != self.move:                         # their health bars are remembered where they end up
+            return
         low = self.bot.cfg["hero_low"] / 100
         for c in self.plain():
             x = c["x"]
             if x not in self.down or x in self.used:
                 continue
             if x not in self.bars:
-                bar = sc.health_bar(x)
+                bar = sc.health_bar(self.seen(c)) if self.seen(c) else None
                 if bar:
                     self.bars[x] = bar
                     self.agree()
@@ -648,7 +716,7 @@ class Drop:
             self.bot.sleep(max(0.05, min(0.7, end - self.bot.clock.time())))
 
     def select(self, card):
-        self.bot.tap((card["x"], self.space.y(1000)))
+        self.bot.tap(self.spot(card))
 
     def points(self, how, n, out):
         per = [max(1, n // len(self.sides) + (i < n % len(self.sides))) for i in range(len(self.sides))]
@@ -672,7 +740,7 @@ class Drop:
         for _ in range(3):
             sc = self.bot.shot()
             seen = sc.cards()
-            if any(abs(x - c["x"]) < 12 * self.space.s for x in seen for c in self.cards):
+            if any(abs(x - c["x"] + self.at) < 12 * self.space.s for x in seen for c in self.cards):
                 return sc
             self.bot.sleep(0.3)
         self.over = True
@@ -680,7 +748,12 @@ class Drop:
         return None
 
     def spot(self, card):
-        return card["x"], self.space.y(1000)
+        return self.show(card), self.space.y(1000)
+
+    def out_now(self, sc, card):
+        """True if a card without a number looks used or different than before the battle."""
+        x = card["x"] - self.at
+        return sc.card_used(x) or _changed(self.start[card["x"]], sc.patch(sc.card_box(x)))
 
     def drop(self, card, how, count=None):
         """Drops `count` (or all) of a card. If nothing comes out, moves further out and retries."""
@@ -699,18 +772,18 @@ class Drop:
             sc = self.look()
             if not sc:
                 return False
-            if sc.card_used(card["x"]):
+            if sc.card_used(card["x"] - self.at):
                 card["count"] = 0
                 self.down.add(card["x"])
                 self.out, self.proved = out, True
                 return True
             if card["kind"] in ("hero", "siege"):
                 self.down.add(card["x"])
-                if _changed(self.start[card["x"]], sc.patch(sc.card_box(card["x"]))):
+                if self.out_now(sc, card):
                     card["count"] = 0
                     return True
                 continue
-            now = sc.count_of(card["x"])
+            now = sc.count_of(card["x"] - self.at)
             if now is not None and now < card["count"]:
                 left_of_want = want - (card["count"] - now)
                 card["count"] = now
@@ -725,6 +798,12 @@ class Drop:
         todo = [c for c in self.cards if c["kind"] in ("siege", "hero") and c["count"]]
         todo.sort(key=lambda c: c["kind"] == "hero")
         taps = []
+        if todo:
+            self.show(todo[-1])
+        if any(self.seen(c) is None for c in todo):      # not all on the screen together: one by one
+            for c in todo:
+                self.drop(c, "line" if c["kind"] == "hero" else "middle")
+            return
         for c in todo:
             pts = self.points("line" if c["kind"] == "hero" else "middle", 1, self.out)
             taps += [self.spot(c), *pts] if pts else []
@@ -735,7 +814,7 @@ class Drop:
         sc = self.look()
         for c in todo if sc else ():
             self.down.add(c["x"])
-            if sc.card_used(c["x"]) or _changed(self.start[c["x"]], sc.patch(sc.card_box(c["x"]))):
+            if self.out_now(sc, c):
                 c["count"] = 0
         for c in todo:
             if c["count"] and not self.over:
@@ -792,6 +871,9 @@ class Drop:
             self.rest()                                  # nothing stays behind (bonus and event troops too)
         if not self.over:
             self.drop_heroes()
+        if not self.over and self.at != self.move:       # where the heroes and their health bars are
+            slide(self.bot, self.bot.screen, True)
+            self.at = self.move
 
 
 def drop_army(bot, preset):
