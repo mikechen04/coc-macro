@@ -14,7 +14,7 @@ memory or network traffic.
 
 - Home Village (TH12 to TH19) or Builder Base (BH4 to BH10). One per session.
 - Collects resources, finds bases with enough loot, attacks, and leaves when the loot is gone.
-- Upgrades walls, cheapest first, with gold and elixir.
+- Upgrades walls, cheapest first, with gold and elixir. In the Builder Base only with gold.
 - Closes popups, opens chests, claims free rewards, and restarts the game if it gets stuck.
 - Never spends gems and never clears obstacles.
 
@@ -32,11 +32,11 @@ memory or network traffic.
    your settings by itself. Otherwise, copy the old `data` folder next to the new `SakuraMacro.exe`.
    To run from source instead, install Python 3.10 or newer and double-click `start.bat`.
 4. **Attacks page:** pick your Town Hall, untick what you have not unlocked, set your camps under **Army space** and press
-   **Use** on an army. Press **Send army to game**, and save it in the game with the name `Main`.
-   Do the same for the backup army with the name `Backup`. The macro loads it when the main one does badly.
-   Each run starts by loading `Main`. Before anything is dropped, the numbers on the troop bar and the siege machine must
-   match the army you picked. If they do not, it loads the army again or stops and tells you. The first time it sees a
-   siege machine, it shows you the picture and asks if it is the right one.
+   **Use** on an army. The macro loads that army in the game by itself: it looks through your saved armies for
+   the one with the same troops, and if there is none, it opens the army's own link in the game. It never overwrites a
+   saved army. If the main army does badly, it switches to the backup army.
+   If the troops on the troop bar are clearly another army, it leaves before dropping anything. Siege machines and the
+   Clan Castle do not matter for this.
    The macro also remembers which account and Town Hall your settings are for. If it sees another one, it asks you a few
    questions first and keeps separate settings for each account.
    Each troop has a small drawing. To use your own pictures, press **Open pictures folder** and save them there with

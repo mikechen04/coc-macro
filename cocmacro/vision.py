@@ -4,18 +4,22 @@ Buttons are found by their words, not by saved pictures, so any screen size work
 visual changes in the game do not break it. The game must be set to English.
 """
 
+import collections
 import difflib
+import hashlib
 import os
 import re
 import threading
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
 
 from .space import Space
 
-OCR_THREADS = 2
+OCR_THREADS = min(4, max(2, (os.cpu_count() or 4) // 3))      # leaves the PC usable
+SMALLEST = 64                                            # smaller pieces are enlarged before looking for words
 _LOOKALIKE = str.maketrans({"O": "0", "o": "0", "Q": "0", "D": "0", "l": "1", "I": "1", "|": "1", "i": "1",
                             "S": "5", "s": "5", "B": "8", "Z": "2", "z": "2", "G": "6", "g": "9"})
 
@@ -59,20 +63,52 @@ class Reader:
     """One shared OCR engine (loading it takes a second or two, so it is loaded once)."""
 
     _engine, _lock = None, threading.Lock()
+    _seen = collections.OrderedDict()                    # the last pictures: windows stand still
+    spent = [0, 0.0]                                     # how many pictures were read, and the seconds that took
 
-    def read(self, img):
+    def read(self, img, shrink=1.0):
+        """The words on a picture. shrink: finding words is the slow part, and works as well on a smaller copy. What
+        they say is always read from the full picture."""
+        begin = time.perf_counter()
+        name = hashlib.blake2b(np.ascontiguousarray(img), digest_size=16).digest(), img.shape, shrink
         with Reader._lock:
-            if Reader._engine is None:
-                from rapidocr import RapidOCR
-                Reader._engine = RapidOCR(params={
-                    "Global.log_level": "critical",
-                    "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS})   # leaves the PC usable
-            r = Reader._engine(img, use_cls=False)
+            if name in Reader._seen:
+                Reader._seen.move_to_end(name)
+            else:
+                Reader._seen[name] = self._read(img, shrink)
+                if len(Reader._seen) > 60:
+                    Reader._seen.popitem(last=False)
+            out = Reader._seen[name]
+        Reader.spent[0] += 1
+        Reader.spent[1] += time.perf_counter() - begin
+        return [replace(t) for t in out]
+
+    def _read(self, img, shrink):
+        from rapidocr.ch_ppocr_rec import TextRecInput
+        if Reader._engine is None:
+            from rapidocr import RapidOCR
+            e = RapidOCR(params={"Global.log_level": "critical", "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS})
+            find, spell = e._load_det_model(), e._load_rec_model()
+            find.limit_side_len = 1                      # else every small piece is blown up to 736 pixels first
+            Reader._engine = find, spell, e.crop_text_regions
+        find, spell, cut = Reader._engine
+        h, w = img.shape[:2]
+        if min(h, w) < 4:
+            return []
+        if w > 9 * h:                                    # a thin strip needs some room around it
+            img = cv2.copyMakeBorder(img, 0, w // 9 + 1 - h, 0, 0, cv2.BORDER_REPLICATE)
+        f = max(shrink, SMALLEST / min(img.shape[:2]))
+        small = img if f == 1 else cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA if f < 1 else cv2.INTER_LINEAR)
+        found = find(small)
+        if found.boxes is None or not len(found.boxes):
+            return []
+        boxes = (np.asarray(found.boxes) / f).astype(np.float32)
+        said = spell(TextRecInput(img=cut(img, boxes)))
         out = []
-        for box, txt, score in zip(r.boxes if r.boxes is not None else [], r.txts or [], r.scores or []):
-            xs, ys = [p[0] for p in box], [p[1] for p in box]
-            out.append(Text(txt, int(min(xs)), int(min(ys)), int(max(xs) - min(xs)), int(max(ys) - min(ys)),
-                            float(score)))
+        for box, txt, score in zip(boxes, said.txts or [], said.scores or []):
+            if score >= 0.5 and txt.strip():
+                (x0, y0), (x1, y1) = box.min(axis=0), box.max(axis=0)
+                out.append(Text(txt, int(x0), int(y0), int(x1 - x0), int(y1 - y0), float(score)))
         return out
 
 
@@ -82,21 +118,18 @@ reader = Reader()
 class Screen:
     """One screenshot with its text. Positions are real pixels."""
 
-    OCR_HEIGHT = 810
+    FIND_HEIGHT = 576                                    # words are looked for on a copy of this height
 
-    def __init__(self, img, texts=None, ui=1.0):
-        self.img = img
+    def __init__(self, img, texts=None, ui=1.0, known=None):
+        self.img, self.known = img, known                # known: buttons seen before, see Known
         self.h, self.w = img.shape[:2]
         self.space = Space(self.w, self.h, ui)
-        self._texts = texts
+        self._texts, self._parts = texts, {}
 
     @property
     def texts(self):
         if self._texts is None:
-            f = min(1.0, self.OCR_HEIGHT / self.h)
-            small = self.img if f == 1 else cv2.resize(self.img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
-            self._texts = [Text(t.raw, int(t.x / f), int(t.y / f), int(t.w / f), int(t.h / f), t.score)
-                           for t in reader.read(small)]
+            self._texts = reader.read(self.img, min(1.0, self.FIND_HEIGHT / self.h))
         return self._texts
 
     def add(self, texts):
@@ -106,13 +139,25 @@ class Screen:
     # --- words
     def find(self, *labels, box=None):
         """First text matching any label. Short labels must match exactly, long ones may be a bit off."""
+        texts = self.near(box) if box else self.texts
         for label in labels:
-            for t in self.texts:
+            for t in texts:
                 if box and not (box[0] <= t.cx <= box[2] and box[1] <= t.cy <= box[3]):
                     continue
                 if self.same(t, label):
                     return t
         return None
+
+    def near(self, box):
+        """The words in and around a box. Reads only that piece, unless the whole screen was read already."""
+        x0, y0, x1, y1 = box
+        if self._texts is not None or (x1 - x0) * (y1 - y0) > 0.4 * self.w * self.h:
+            return self.texts
+        if box not in self._parts:
+            m = int(40 * self.space.s)                   # room for words that stick out
+            self._parts[box] = self.region((max(0, x0 - m), max(0, y0 - m), min(self.w, x1 + m), min(self.h, y1 + m)),
+                                           max(1.0, 1080 / self.h))
+        return self._parts[box]
 
     @staticmethod
     def same(t, label):
@@ -137,12 +182,12 @@ class Screen:
         return [Text(t.raw, int(t.x / scale) + x0, int(t.y / scale) + y0, int(t.w / scale), int(t.h / scale), t.score)
                 for t in reader.read(crop)]
 
-    def numbers(self, box):
+    def numbers(self, box, texts=None):
         """Numbers inside a box, top to bottom: [(y, value)]. Pieces on one line are joined, starting at the
         right. A piece far to the left is something else, like the level sign of a building behind the counter."""
         scale = max(1.0, 1080 / self.h)
         lines = []
-        for t in sorted(self.region(box, scale), key=lambda t: t.cy):
+        for t in sorted(self.region(box, scale) if texts is None else texts, key=lambda t: t.cy):
             if lines and abs(lines[-1][0].cy - t.cy) < 14 * self.space.s:
                 lines[-1].append(t)
             else:
@@ -192,9 +237,8 @@ class Screen:
     def list_rows(self):
         """Middle heights of the rows in the resource list, and the distance between two rows, or None."""
         rows = [y for y, _ in self.numbers(self.space.box(1590, 20, 260, 240, "r"))]
-        for y in self.plus_buttons():
-            if all(abs(y - r) > 25 * self.space.map for r in rows):
-                rows.append(y)
+        for y in self.plus_buttons():                    # found to the pixel, a number is not
+            rows = [r for r in rows if abs(y - r) > 25 * self.space.map] + [y]
         rows.sort()
         gaps = [b - a for a, b in zip(rows, rows[1:]) if 47 * self.space.map < b - a < 92 * self.space.map]
         return rows, sum(gaps) / len(gaps) if gaps else None
@@ -202,9 +246,10 @@ class Screen:
     def ui_size(self):
         """How big the game draws its buttons, compared to the screen height, or None. Measured in the village
         from the resource list, whose rows are 62.4 apart on the reference screen."""
-        gap = self.list_rows()[1]
-        if gap:
-            ui = gap / (62.4 * self.space.map)
+        rows, gap = self.list_rows()
+        if gap:                                          # the first row's middle is 48 from the top: compare all of them
+            at = [48 + 62.4 * max(0, round(y / gap - 0.77)) for y in rows]
+            ui = sum(y * a for y, a in zip(rows, at)) / sum(a * a for a in at) / self.space.map
         else:                                            # or from how far Battle and Build are from their corners
             left = self.find("Battle", "Attack!", box=(0, int(self.h * 0.75), int(self.w * 0.2), self.h))
             right = self.find("Build", box=(int(self.w * 0.8), int(self.h * 0.75), self.w, self.h))
@@ -315,7 +360,11 @@ class Screen:
         return [x for x in sorted(out) if not self._empty_slot(x)]
 
     def _empty_slot(self, cx):
-        """The dashed outlines after the last card: dark, with no picture inside."""
+        """The dashed outlines after the last card: no coloured rim at the bottom, or dark with no picture inside."""
+        s = self.space.s
+        rim = self.patch((int(cx - 40 * s), self.space.y(1064), int(cx + 40 * s), self.space.y(1070)))
+        if rim.size and float(rim.max(axis=2).mean()) < 90 and not self.card_used(cx):       # no card here: the map shows through
+            return True
         x0, y0, x1, y1 = self.card_box(cx)
         dx, dy = (x1 - x0) // 5, (y1 - y0) // 5
         p = self.patch((x0 + dx, y0 + dy, x1 - dx, y1 - dy))
@@ -380,19 +429,19 @@ class Screen:
 
         def take(texts):
             for t in texts:
-                m = re.fullmatch(r"[x×X*]?\s*([0-9OoIlSB]{1,3})", t.raw.strip())
+                m = re.fullmatch(r"[x×X*]?\s*([0-9OoIlSB]{1,3})", t.raw.strip()) or re.fullmatch(r"(\d{1,3})\s*[x×X]", t.raw.strip())
                 n = to_number(m.group(1)) if m else None
                 cx = min(xs, key=lambda c: abs(c - t.cx))
                 if n and abs(cx - t.cx) < 62 * s:
                     out.setdefault(cx, n)
         take(texts)
         if careful:
-            take(t for t in self.texts if self.space.y(900) < t.cy < self.space.y(965) and re.match(r"[x×X*]", t.raw.strip()))
+            take(t for t in self.texts if self.space.y(900) < t.cy < self.space.y(965) and re.search(r"^[x×X*]|\d\s*[x×X]$", t.raw.strip()))
             for x in xs:
                 if x not in out:
                     top = self.region((max(0, int(x - 58 * s)), self.space.y(908), int(x + 62 * s), self.space.y(966)),
                                       max(2.5, 2700 / self.h))
-                    take(t for t in top if re.match(r"[x×X*]", t.raw.strip()))
+                    take(t for t in top if re.search(r"^[x×X*]|\d\s*[x×X]$", t.raw.strip()))
             if self.h < 700:                             # so small that a card's edge can look like a 1
                 out = {x: n for x, n in out.items() if n > 1 or self.count_of(x) == 1}
         return out
@@ -403,7 +452,7 @@ class Screen:
         top = self.region((max(0, int(x - 58 * s)), self.space.y(908), int(x + 62 * s), self.space.y(966)),
                           max(2.5, 2700 / self.h))
         for t in top:
-            m = re.fullmatch(r"[x×X*]\s*([0-9OoIlSB]{1,3})", t.raw.strip())
+            m = re.fullmatch(r"[x×X*]\s*([0-9OoIlSB]{1,3})", t.raw.strip()) or re.fullmatch(r"(\d{1,3})\s*[x×X]", t.raw.strip())
             if m:
                 return to_number(m.group(1))
         return None
@@ -416,21 +465,6 @@ class Screen:
             return False
         hsv = cv2.cvtColor(p, cv2.COLOR_BGR2HSV)
         return float(((hsv[..., 0] > 84) & (hsv[..., 0] < 101) & (hsv[..., 1] > 100)).mean()) > 0.4
-
-    def siege_picture(self, cx):
-        """The drawing on a siege card, always the same size, without its level and swap button."""
-        s = self.space.s
-        return cv2.resize(self.patch((int(cx - 40 * s), self.space.y(940), int(cx + 40 * s), self.space.y(1015))), (80, 75))
-
-    def swap_button(self, cx):
-        """The green arrows on a card with a choice, for example your siege machine or the clan's. None if not there."""
-        s, y = self.space.s, self.space.y(1047)
-        p = self.patch((int(cx + 2 * s), int(y - 12 * s), int(cx + 44 * s), int(y + 12 * s)))
-        if p.size == 0:
-            return None
-        hsv = cv2.cvtColor(p, cv2.COLOR_BGR2HSV)
-        green = (hsv[..., 0] > 33) & (hsv[..., 0] < 70) & (hsv[..., 1] > 80) & (hsv[..., 2] > 110)
-        return (int(cx + 24 * s), y) if float(green.mean()) > 0.4 else None
 
     # --- collectors
     def bubbles(self):
@@ -490,6 +524,27 @@ class Screen:
         return cv2.convexHull(pts).reshape(-1, 2)
 
 
+class Known:
+    """Buttons that were read once. They always look the same and never move, so the next time a look at those few pixels
+    is enough. Any window on top darkens or covers them, and then the words are read as usual."""
+
+    def __init__(self):
+        self.size, self.looks = None, {}
+        self.last = None                                 # what the screen before this one was
+
+    def learn(self, name, sc, t):
+        if self.size != (sc.w, sc.h):
+            self.size, self.looks = (sc.w, sc.h), {}
+        m = t.h // 2
+        box = (max(0, t.x - m), max(0, t.y - m), t.x + t.w + m, t.y + t.h + m)
+        if not self.sees(name, sc):
+            self.looks[name] = [*self.looks.get(name, []), (box, sc.patch(box).copy())][-4:]
+
+    def sees(self, name, sc):
+        return self.size == (sc.w, sc.h) and any(float(cv2.absdiff(sc.patch(box), look).mean()) < 9
+                                                 for box, look in self.looks.get(name, []))
+
+
 # --- pictures taught by the user -------------------------------------------------------------
 
 TEACHABLE = {
@@ -525,31 +580,6 @@ class Taught:
         crop = cv2.resize(img[y0:y1, x0:x1], None, fx=f, fy=f)
         with open(self.path(name), "wb") as fh:            # cv2.imwrite fails on some Windows paths
             fh.write(cv2.imencode(".png", crop)[1].tobytes())
-
-    # Siege machine cards, confirmed once by the person. "other" holds the ones they said no to.
-    def sieges(self):
-        """[(name, picture)] of every confirmed card."""
-        out = []
-        for f in sorted(os.listdir(self.folder)):
-            m = re.fullmatch(r"siege-(.+)-\d+\.png", f)
-            if m:
-                out.append((m.group(1), cv2.imdecode(np.fromfile(os.path.join(self.folder, f), np.uint8), cv2.IMREAD_COLOR)))
-        return out
-
-    def add_siege(self, name, picture):
-        same = [f for f in os.listdir(self.folder) if f.startswith("siege-")]
-        n = max([int(re.search(r"(\d+)\.png$", f).group(1)) for f in same] or [0]) + 1
-        with open(os.path.join(self.folder, f"siege-{name}-{n}.png"), "wb") as fh:
-            fh.write(cv2.imencode(".png", picture)[1].tobytes())
-
-    def which_siege(self, picture, wanted=None):
-        """The name of the siege machine on this picture, or None if it was never confirmed."""
-        best = (0.75, None)
-        for name, known in self.sieges():
-            score = float(cv2.matchTemplate(known, picture[7:-7, 7:-7], cv2.TM_CCOEFF_NORMED).max())
-            if score > best[0] or score == best[0] and name == wanted:
-                best = (score, name)
-        return best[1]
 
     def have(self):
         return [n for n in TEACHABLE if os.path.isfile(self.path(n))]

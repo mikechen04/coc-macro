@@ -21,6 +21,8 @@ DEFAULTS = {
         "relax_after": 30,                           # minimums drop 10% after this many skips, 0 = never
         "leave_early": True, "end_percent": 10, "stall_seconds": 45, "need_star": False,
     },
+    "simple": True,                                  # weaker attacks: one plain line, and they leave earlier
+    "drop_siege": True,                              # False keeps the siege machine and the clan's troops in it
     "hero_low": 40,                                  # percent health at which a hero uses its ability
     "stop_after": 240,                               # minutes. 8 hours is the hard maximum
     "walls": {"home": True, "builder": True, "pay": "both", "keep_gold": 0, "keep_elixir": 0, "max_batch": 20,
@@ -28,8 +30,8 @@ DEFAULTS = {
               "min_spend_home": 1_000_000, "min_spend_builder": 200_000},
     "setup_done": False,                             # the "what have you unlocked" list was answered
     "built": False,                                  # show the armies calculated from the ticks
-    # The names of your two saved armies in the game. The second one is tried when the first does badly.
-    "armies": {"main": "Main", "backup": "Backup", "backup_preset": ""},       # "" = calculated, of the other kind
+    # The names that armies get when the macro saves them in the game. Which one is used depends on the troops, not the name.
+    "armies": {"main": "Sakura 1", "backup": "Sakura 2", "backup_preset": ""},       # "" = calculated, of the other kind
     "locked": {"home": [], "builder": []},           # units you do not have yet
     # Space this account has at home. -1 = everything its Town Hall allows.
     "space": {"troops": -1, "spells": -1, "cc_troops": -1, "cc_spells": -1, "cc_sieges": -1},

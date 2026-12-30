@@ -26,7 +26,7 @@ SIZES = [(1600, 900), (1280, 720), (1920, 1080), (2160, 1080), (1594, 900, 1.18)
 def make(tmp_path, game_args=None, stop=None, **settings):
     clock = Clock()
     game = FakeGame(clock, **(game_args or {}))
-    cfg = config.merge(config.DEFAULTS, settings)
+    cfg = config.merge(config.merge(config.DEFAULTS, {"simple": False}), settings)
     bot = Bot(game, cfg, lambda w: presets.get({}, cfg["preset"][w]), Taught(str(tmp_path / "t")),
               logging.getLogger("test"), None, clock)
     if game.state != "village":                          # it is measured in the village
@@ -44,11 +44,13 @@ def make(tmp_path, game_args=None, stop=None, **settings):
     return game, bot
 
 
-def know_siege(game, bot, name):
-    """The siege machine on the bar is `name`, and it was confirmed before."""
-    game.siege, game.level = name, 0
-    sc = Screen(game.draw(), ui=game.sp.ui)
-    bot.taught.add_siege(name, sc.siege_picture(next(x for x in sc.cards() if sc.is_siege(x))))
+def load(game, bot):
+    """Loads bot.want, like start_search does it."""
+    for _ in range(4):
+        game.go("army")
+        battle.switch_army(bot, bot.shot())
+        if not bot.want:
+            return
 
 
 def safe(game):
@@ -109,7 +111,7 @@ def test_armies_fit_any_space():
                 assert all(n > 0 for n in p["army"].values())
     p = presets.get({}, "th12-main", None, {"cc_troops": 25, "cc_spells": 0, "troops": 9999})
     assert p["castle"] == {"Dragon": 1, "Balloon": 1} and p["army"]["Dragon"] == 13
-    assert "army=i1x8-1x5u13x8" in p["link"]
+    assert "i1x8-1x5u13x8" in p["link"]
     assert "i2x8d1x2u13x8" in presets.get({}, "th12-main")["link"]
 
 
@@ -378,29 +380,27 @@ def test_loads_the_backup_army(tmp_path, size, saved):
     game, bot = make(tmp_path, {"size": size})
     bot.ui = game.sp.ui
     if saved:
-        game.saved["Backup"] = [(14, "t")]
+        game.saved["Sakura 2"] = [(14, "t")]
     game.go("army")
     bot.want = "backup"
     if not saved:
-        battle.switch_army(bot, bot.shot())              # looks a second time before it gives up
-        game.go("army")
-        with pytest.raises(Fatal, match='"Backup" could not be loaded'):
-            battle.switch_army(bot, bot.shot())
+        with pytest.raises(Fatal, match='"Sakura 2" could not be loaded'):
+            load(game, bot)
         return
-    battle.switch_army(bot, bot.shot())
-    assert game.loaded == "Backup" and bot.on_backup and bot.want is None
-    bot.want = "main"
-    battle.switch_army(bot, bot.shot())
-    assert game.loaded == "Main" and not bot.on_backup
+    load(game, bot)
+    assert game.loaded == "Sakura 2" and bot.on_backup
+    bot.want, game.army = "main", [(30, "t"), (2, "p")]
+    load(game, bot)
+    assert game.loaded == "Sakura 1" and not bot.on_backup
     safe(game)
 
 
 def test_bad_attacks_switch_then_stop(tmp_path):
     game, bot = make(tmp_path, walls={"home": False}, safety={"max_bad": 1}, loot={"stall_seconds": 5})
     second = presets.get({}, "th12-built-witch")
-    game.saved["Backup"] = [(n, "t") for u, n in second["army"].items() if u in presets.TROOPS] + [(None, "s"), (None, "h")] + \
+    game.saved["Sakura 2"] = [(n, "t") for u, n in second["army"].items() if u in presets.TROOPS] + [(None, "s"), (None, "h")] + \
         [(n, "p") for u, n in second["army"].items() if u in presets.SPELLS]
-    game.saved_siege = {"Main": "Battle Blimp", "Backup": "Wall Wrecker"}
+    game.saved_siege = {"Sakura 1": "Battle Blimp", "Sakura 2": "Wall Wrecker"}
     bot.backup_of = lambda: second
     said = []
     bot.alert = said.append
@@ -413,7 +413,7 @@ def test_bad_attacks_switch_then_stop(tmp_path):
     game.tick = little_loot
     with pytest.raises(Fatal, match="with the backup army too"):
         bot.run()
-    assert bot.stats["attacks"] == 4 and game.loaded == "Backup" and len(said) == 1
+    assert bot.stats["attacks"] == 4 and game.loaded == "Sakura 2" and len(said) == 1
     safe(game)
 
 
@@ -537,7 +537,7 @@ def test_hero_abilities_when_low(tmp_path, monkeypatch, size):
     monkeypatch.setattr(battle, "read_loot", lambda sc: dict(game.loot))
     monkeypatch.setattr(Screen, "find", lambda *a, **k: None)
     preset, start = presets.get({}, "th12-main"), bot.clock.time()
-    know_siege(game, bot, "Battle Blimp")
+    game.siege, game.level = "Battle Blimp", 0
     battle.drop_army(bot, preset)
     battle.watch(bot, dict(game.first), start, preset)
     assert len(game.ability_health) == bot.stats["heroes"] == 3
@@ -594,7 +594,7 @@ def test_builder_army_swap(tmp_path, size, army, locked):
     game.go("builder_menu")
     bot.shot()
     battle.fill_builder_army(bot)
-    assert game.state == "builder_menu" and bool(said) == locked
+    assert game.state == "builder_menu" and not said
     hero = [army[0]] if army[0][0] == 0 else [(0, 0)]
     assert game.bb_army == (army if locked else hero + [(3, 1)] * 6)
 
@@ -650,7 +650,7 @@ def test_drops_top_right_and_aims_spells(tmp_path):
     game.start_base()
     spot = (800, 400)
     bot.taught.find = lambda name, sc: spot if name == "air_defense" else None
-    know_siege(game, bot, "Siege Barracks")
+    game.siege, game.level = "Siege Barracks", 0
     battle.drop_army(bot, presets.get({}, "th16-dragons"))
     assert game.deployed_bad == 0 and all(x > 800 and y < 460 for x, y in game.deployed)
     xs = [x for x, _ in game.deployed]
@@ -676,6 +676,28 @@ def test_builder_shapes(tmp_path, size):
         # Evenly spread, except that the troop bar hides the platform's bottom corner (about 90 degrees, more with a bigger bar).
         assert min(gaps) > (0.5 if len(size) > 2 else 0.6) * 360 / n and max(gaps) < (145 if len(size) > 2 else 115), (n, gaps)
         assert sorted(gaps)[-2] < 1.35 * 360 / n, (n, gaps)
+
+
+@pytest.mark.parametrize("floor", [(568, 690), (610, 795), (568, 640)])
+def test_builder_drops_whatever_is_on_the_bar(tmp_path, floor):
+    """Barbarians for two camps and three dragons, on platforms of any size. Every troop gets its own spot."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18), "place": "builder"})
+    bot.ui, game.camps, game.floor = 1.18, "ottt", floor
+    game.start_base()
+    assert battle.drop_builder(bot, 1) is None, "the odd card is no hero"
+    assert all(c[0] == 0 for c in game.cards) and len(game.deployed) == 5 and not game.abilities
+    spots = {game.order[i][0]: p for i, p in enumerate(game.deployed)}
+    assert min(math.dist(a, b) for i, a in spots.items() for j, b in spots.items() if i < j) > 250
+
+
+def test_learns_how_far_out_troops_land(tmp_path):
+    """A screen that shows a smaller map: the first drop is refused, and the next base already starts at the right spot."""
+    game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 2, walls={"home": False})
+    game.map_size, bad, finish = 0.87, [], game.finish
+    game.finish = lambda: (bad.append(game.deployed_bad), finish())
+    with pytest.raises(Stopped):
+        bot.run()
+    assert bot.drop_out == 0.97 and bad[0] > 0 and bad[1] == bad[0]
 
 
 def test_never_switches_village_mid_session(tmp_path):
@@ -810,14 +832,13 @@ def test_wall_without_upgrade_more_is_skipped(tmp_path):
 def test_zooms_out_first_everywhere(tmp_path):
     game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1)
     did, zoom, tap = [], game.zoom_out, game.tap
-    game.zoom_out = lambda times=2: (did.append(("zoom", game.state)), zoom(times))[1]
-    game.tap = lambda x, y: (did.append(("tap", game.state)), tap(x, y))
+    game.zoom_out = lambda times=2: (did.append(("zoom", game.state, 0)), zoom(times))[1]
+    game.tap = lambda x, y: (did.append(("tap", game.state, y)), tap(x, y))
     with pytest.raises(Stopped):
         bot.run()
-    assert did[0] == ("zoom", "village")
-    for i, d in enumerate(did):                          # the first thing on every base is the zoom
-        if d[1] == "scout" and did[i - 1][1] != "scout":
-            assert d[0] == "zoom"
+    assert did[0][:2] == ("zoom", "village")
+    card = next(i for i, d in enumerate(did) if d[1] == "scout" and d[2] > 765)       # and before the first troop too
+    assert ("zoom", "scout", 0) in did[:card]
 
 
 def test_zoom_tries_other_ways(tmp_path, monkeypatch):
@@ -836,6 +857,7 @@ def test_zoom_tries_other_ways(tmp_path, monkeypatch):
     monkeypatch.setattr(adb.time, "sleep", lambda s: None)
     dev = adb.Device.__new__(adb.Device)
     dev.adb, dev.serial, dev.ld_dir, dev.ld_index, dev._pinch = "adb", "emulator-5554", str(tmp_path), 0, None
+    dev._touch, dev._sent = {}, set()
     assert dev.zoom_out() and dev._pinch == "ld"
     assert "ld.exe -s 0 sh /data/local/tmp/pinch.sh" in ran[-1]
     dev.ld_dir, dev._pinch = "", None
@@ -931,7 +953,7 @@ def test_leaves_early_when_end_battle_is_read_as_two_words(tmp_path, monkeypatch
     monkeypatch.setattr(battle, "leave", flaky)
     bot.go_village()
     battle.home_attack(bot, bot.preset_of("home"))
-    assert len(tries) == 3 and "so the battle ends here" in caplog.text      # the first base is left to ask about the siege
+    assert len(tries) == 2 and "so the battle ends here" in caplog.text
     safe(game)
 
 
@@ -963,7 +985,7 @@ def test_unclear_village_goes_by_the_picked_mode(tmp_path, monkeypatch, hidden):
     game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
     seen, numbers = dragged(game), Screen.numbers
     if hidden == "gems":
-        monkeypatch.setattr(Screen, "numbers", lambda self, box: numbers(self, box)[:3])
+        monkeypatch.setattr(Screen, "numbers", lambda self, box, *a: numbers(self, box, *a)[:3])
     else:
         monkeypatch.setattr(Screen, "list_rows", lambda self: ([], None))
     with pytest.raises(Stopped):
@@ -1010,39 +1032,49 @@ WITCHES = [(14, "t"), (6, "t"), (3, "t"), (None, "s"), (None, "h"), (2, "p"), (4
 
 @pytest.mark.parametrize("size", [(1920, 1080), (1594, 900, 1.18)])
 def test_loads_its_own_army_before_the_first_attack(tmp_path, size, caplog):
-    """The game still has another army loaded. The chosen one is loaded first, and its siege machine asked once."""
+    """The game still has another army loaded. The chosen one is loaded first, and nothing is asked."""
     caplog.set_level(logging.INFO)
     game, bot = make(tmp_path, {"size": size}, stop=lambda g, b: g.attacks >= 3, walls={"home": False})
     game.army, game.loaded = WITCHES, "?"
     with pytest.raises(Stopped):
         bot.run()
-    assert game.loaded == "Main" and len(bot.asked) == 1 and "Battle Blimp" in bot.asked[0]
+    assert game.loaded == "Sakura 1" and bot.asked == []
     assert "Lined up in" in caplog.text
     safe(game)
 
 
-@pytest.mark.parametrize("army,siege,why", [
-    (WITCHES, "Battle Blimp", "spells on the bar are 2, 4"), (None, "Wall Wrecker", "siege machine"),
-    ([(13, "t"), (2, "t"), (1, "t"), (None, "h"), (1, "p"), (3, "p")], None, "no siege machine")])
-def test_never_attacks_with_the_wrong_army(tmp_path, army, siege, why):
+def test_never_attacks_with_the_wrong_army(tmp_path):
     game, bot = make(tmp_path, walls={"home": False})
-    game.army, game.saved = army or game.army, {}
-    game.siege = siege or game.siege
-    bot.confirm = lambda text, picture: False            # "Is this your Battle Blimp?" No
-    with pytest.raises(Fatal, match=why):
+    game.army, game.saved = [(40, "t"), (3, "t"), (None, "h"), (2, "p")], {}
+    with pytest.raises(Fatal, match="none of the armies"):
         bot.run()
     assert game.deployed == game.spells == [] and "CopyArmy" in game.links[-1]
     safe(game)
 
 
-def test_picks_the_right_siege_machine_of_two(tmp_path):
-    """Yours and the clan's are on one card. The green arrows change it, for free."""
+@pytest.mark.parametrize("army", [
+    [(13, "t"), (2, "t"), (1, "t"), (None, "s"), (None, "h"), (1, "p"), (3, "p")],      # another siege machine
+    [(13, "t"), (2, "t"), (1, "t"), (None, "h"), (1, "p"), (3, "p")],                   # none at all
+    [(12, "t"), (1, "t"), (1, "t"), (None, "s"), (None, "h"), (5, "p")]])               # a bit off, other spells
+def test_small_differences_do_not_stop_the_attack(tmp_path, army):
+    game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    game.army, game.siege, game.saved = army, "Wall Wrecker", {}
+    with pytest.raises(Stopped):
+        bot.run()
+    assert bot.asked == []
+    safe(game)
+
+
+def test_button_size_settles(tmp_path, monkeypatch):
+    """1.17 before zooming out and 1.21 after it is the same size."""
     game, bot = make(tmp_path)
-    game.start_base()
-    know_siege(game, bot, "Battle Blimp")
-    game.siege, game.other_siege = "Log Launcher", "Battle Blimp"
-    battle.check_army(bot, bot.preset_of("home"))
-    assert game.siege == "Battle Blimp" and game.deployed == [] and bot.asked == []
+    bot.ui, left = 1.0, iter([1.17, 1.21, 1.18, 1.21, 1.17, 1.4, 1.4])
+    monkeypatch.setattr(Screen, "ui_size", lambda self: next(left))
+    seen = []
+    for _ in range(9):
+        bot.measure(bot.shot())
+        seen.append(bot.ui)
+    assert set(seen) == {1.17}
 
 
 def test_tanks_go_first_whatever_the_bar_order_is(tmp_path):
@@ -1100,7 +1132,7 @@ def test_stops_dropping_when_the_battle_is_gone(tmp_path):
     """The game can throw you back to the village in the middle of a drop. Nothing is tapped there."""
     game, bot = make(tmp_path)
     game.start_base()
-    know_siege(game, bot, "Battle Blimp")
+    game.siege, game.level = "Battle Blimp", 0
     game.trees, real, taps = True, game.tap, []
 
     def tap(x, y):
@@ -1192,18 +1224,40 @@ def test_setup_asks_once_for_each_account(tmp_path, monkeypatch, size):
     assert m.profiles.view() == [{"id": "p1", "name": "Chief", "tag": "#2PYLQG8R", "th": 12, "bh": 0}]
     m.set_profile("a", {"loot": {"gold": [777, 0]}, "locked": {"home": ["Dragon Rider"]}})
     assert run() == [] and game.windows == 1             # known: straight on
-    m.profiles.taught("a").add_siege("Battle Blimp", np.zeros((75, 80, 3), np.uint8))
+    m.profiles.taught("a").save("loot_cart", np.zeros((75, 80, 3), np.uint8), (0, 0, 60, 60))
     game.name, game.tag, game.hall, game.camp = "Other One", "#PQ0LYRC2", 16, ("320/320", "11/11")
     answers["level"] = 16                                # 320 fits 15 and 16, so nothing is suggested
     assert run() == ["level", "attacks", "army"]
     prof = m.profile("a")
     assert presets.get({}, prof["preset"]["home"])["level"] == 16 and prof["locked"]["home"] == []
-    assert prof["loot"] == config.DEFAULTS["loot"] and m.profiles.taught("a").sieges() == []
+    assert prof["loot"] == config.DEFAULTS["loot"] and m.profiles.taught("a").have() == []
     game.name, game.hall = "Chief", 12                   # and back: its own settings return by themselves
     assert run() == []
     prof = m.profile("a")
     assert prof["preset"]["home"] == "th12-main" and prof["loot"]["gold"] == [777, 0] and prof["locked"]["home"] == ["Dragon Rider"]
     safe(game)
+
+
+def test_a_misread_name_is_still_the_same_account(tmp_path, monkeypatch):
+    """The reader made CHINA of a name that it had read right before."""
+    m, game, run = setup_world(tmp_path, monkeypatch, {})
+    game.name = "aheriez"
+    run()
+    real, wrong = account.Seen.__init__, ["CHINA"]
+
+    def misread(self, sc):
+        real(self, sc)
+        self.name = wrong[0]
+    monkeypatch.setattr(account.Seen, "__init__", misread)
+    game.tag = ""                                        # not even the tag can be read
+    assert run() == [] and len(m.profiles.all) == 1 and game.windows == 1
+    game.name, wrong[0], game.tag = "aheriex", "aheriez", "#PQ0LYRC2"     # another account that is read as the first one
+    assert "level" in run() and len(m.profiles.all) == 2
+    game.name, wrong[0] = "aheriez", "aheriex"
+    assert run() == [] and m.profiles.uses["a"] == "p1"
+    m.profiles.all["p1"]["pictures"].clear()             # saved by an older version: it asks before it makes a new one
+    game.name, game.tag, wrong[0] = "aheriez", "", "XQZ"
+    assert run() == ["yesno"] and len(m.profiles.all) == 2 and m.profiles.uses["a"] == "p1"
 
 
 def test_setup_after_a_town_hall_upgrade(tmp_path, monkeypatch):

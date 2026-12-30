@@ -1,6 +1,8 @@
 """What goes wrong on other computers and at bad moments: stopping, lost connections, damaged files, other emulators."""
 
 import json
+import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -16,7 +18,7 @@ from cocmacro.bot import Bot, Fatal, Stopped, Stuck
 from cocmacro.manager import Manager
 from cocmacro.profiles import Profiles, pack
 from cocmacro.screens import classify, village
-from cocmacro.vision import Screen, Text
+from cocmacro.vision import Known, Screen, Text
 from fakegame import Clock, FakeGame
 from test_macro import make
 
@@ -557,3 +559,110 @@ def test_server_answers_unexpected_errors(data, monkeypatch):
         urllib.request.urlopen(req, timeout=5)
     assert "boom" in json.loads(e.value.read())["error"]
     srv.shutdown()
+
+
+# ------------------------------------------------------------------ speed
+class AdbServer:
+    """The part of a real ADB server that the macro talks to."""
+
+    def __init__(self, answers):
+        self.answers, self.asked = answers, []
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            with c:
+                for _ in range(2):
+                    want = c.recv(int(c.recv(4), 16)).decode()
+                    self.asked.append(want)
+                    answer = self.answers.get(want, b"")
+                    if answer is None:
+                        c.sendall(b"FAIL000edevice offline")
+                        break
+                    c.sendall(b"OKAY" + answer)
+
+
+def test_talks_to_the_adb_server_itself(tmp_path, monkeypatch):
+    (tmp_path / "adb.exe").write_text("")
+    picture = np.random.default_rng(1).integers(0, 255, (90, 160, 4), np.uint8)
+    server = AdbServer({"exec:screencap": struct.pack("<IIII", 160, 90, 1, 0) + picture.tobytes(), "shell:wm size": b"Physical size: 160x90\r\n"})
+    started = []
+    monkeypatch.setattr(adb, "_run", lambda cmd, *a, **k: started.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))
+    monkeypatch.setattr(adb.Device, "direct", adb.Direct(server.port))
+    dev = adb.Device("emulator-5554", str(tmp_path / "adb.exe"))
+    assert (dev.screenshot() == picture[..., 2::-1]).all() and dev.size() == (160, 90)
+    dev.tap(5, 6)
+    assert server.asked[-2:] == ["host:transport:emulator-5554", "shell:input tap 5 6"] and not started
+    server.answers["host:transport:emulator-5554"] = None
+    with pytest.raises(adb.DeviceError, match="was lost"):
+        dev.tap(5, 6)
+    monkeypatch.setattr(adb.Device, "direct", adb.Direct(1))       # no server: adb.exe does it, and starts one
+    dev.tap(7, 8)
+    assert started[-1][-1] == "input tap 7 8"
+
+    def slow(*a, **k):
+        raise TimeoutError("timed out")                  # what Windows says when nothing listens
+    monkeypatch.setattr(adb.socket, "create_connection", slow)
+    monkeypatch.setattr(adb.Device, "direct", adb.Direct(1))
+    dev.tap(9, 9)
+    assert started[-1][-1] == "input tap 9 9"
+
+
+def test_a_tap_is_never_sent_twice(tmp_path, monkeypatch):
+    """The connection breaks after Android has the tap already."""
+    (tmp_path / "adb.exe").write_text("")
+    started = []
+    monkeypatch.setattr(adb, "_run", lambda cmd, *a, **k: started.append(cmd))
+
+    class Broken:
+        sent = [b"OKAY", b"OKAY"]
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def settimeout(self, s): pass
+        def sendall(self, b): pass
+        def recv(self, n):
+            if self.sent:
+                return self.sent.pop(0)
+            raise ConnectionResetError("reset")
+    monkeypatch.setattr(adb.socket, "create_connection", lambda *a, **k: Broken())
+    monkeypatch.setattr(adb.Device, "direct", adb.Direct(1))
+    with pytest.raises(adb.DeviceError, match="was lost"):
+        adb.Device("emulator-5554", str(tmp_path / "adb.exe")).tap(1, 2)
+    assert not started
+
+
+def test_known_buttons_are_not_read_again():
+    game, known = FakeGame(Clock()), Known()
+    first = Screen(game.draw(), known=known)
+    assert classify(first) == "village"
+    again = Screen(game.draw(), known=known)
+    assert classify(again) == "village" and again._texts is None, "nothing was read the second time"
+    game.popups = ["exit"]
+    assert classify(Screen(game.draw(), known=known)) == "exit", "a window on top is still seen"
+    game.popups, game.state = [], "build"
+    assert classify(Screen(game.draw(), known=known)) == "build_panel"
+
+
+@pytest.mark.parametrize("ui", [1.0, 1.1, 1.18, 1.25])
+@pytest.mark.parametrize("size", [(1594, 900), (1280, 720)])
+def test_button_size_is_exact(size, ui):
+    """A few percent off, and the spots far from the middle of the screen are already missed."""
+    assert abs(Screen(FakeGame(Clock(), size=(*size, ui)).draw()).ui_size() - ui) < 0.015
+
+
+def test_the_clock_tells_a_battle_without_its_red_button():
+    game, known = FakeGame(Clock(), place="builder"), Known()
+    game.button = lambda *a, **k: None                   # no Surrender, like the start of a Builder Base battle
+    game.stage = 1
+    game.state = "battle"
+    assert classify(Screen(game.draw(), known=known)) == "battle"
+    again = Screen(game.draw(), known=known)
+    assert classify(again) == "battle" and again._texts is None, "only the clock was read the second time"
+    dark = Screen(game.draw() // 3, known=known)
+    assert classify(dark) != "battle", "a window on top is still seen"

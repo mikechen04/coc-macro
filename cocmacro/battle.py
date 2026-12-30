@@ -5,10 +5,9 @@ import re
 import cv2
 import numpy as np
 
-from . import account
+from . import account, presets, recipes
 from .presets import SPELL_SPACE, TROOP_SPACE, TROOPS, in_order, kind_of, role
 from .screens import attack_button, blue_button, classify, end_button, normal_match
-from .vision import key
 
 LONG_WAITS = ("maintenance", "break", "other_device", "under_attack")      # they do not count as being stuck
 LOOT = ("gold", "elixir", "dark")
@@ -25,10 +24,14 @@ SIDE_ORDER = ("top right", "top left", "bottom right", "bottom left")      # one
 
 # ---------------------------------------------------------------------- loot
 def read_loot(sc):
-    """The rows sit lower when the player's name takes more room, so they are counted from the words above them."""
-    s, label = sc.space.s, sc.find("Available Loot:", box=sc.space.box(0, 40, 420, 130, "l"))
+    """The three numbers in the top left corner. The rows sit lower when the player's name takes more room, so they are
+    counted from the words above them."""
+    s = sc.space.s
+    texts = sc.region(sc.space.box(0, 40, 330, 262, "l"), max(1.0, 1080 / sc.h))
+    label = next((t for t in texts if "loot" in t.key), None)
     top = label.cy if label else 88 * s
-    rows = [(y, v) for y, v in sc.numbers(sc.space.box(74, 100, 250, 200, "l")) if y > top + 15 * s]
+    x0, _, x1, _ = sc.space.box(74, 100, 250, 200, "l")
+    rows = [(y, v) for y, v in sc.numbers(None, [t for t in texts if x0 - 4 * s <= t.x and t.cx < x1 and t.y > top + 6 * s]) if y > top + 15 * s]
     if len(rows) >= 3:
         return dict(zip(LOOT, (v for _, v in rows)))
     out = {}
@@ -93,24 +96,51 @@ def side_points(space, side, n, out=1.05):
 
 
 STEPS = 72
-BB_MID_Y, BB_HALF = 600, (795, 590)                      # the Builder Base platform, fully zoomed out
+BB_MID_Y, BB_HALF = 568, (690, 514)                      # the Builder Base platform, if it cannot be measured
+BB_SLOPE = 0.742
+BB_FLOORS = (((72, 50, 70), (92, 135, 140)), ((100, 20, 70), (150, 135, 170)))      # green in stage 1, purple in stage 2
 BATTLE_BUTTON = (105, 975)
+
+
+def platform(sc):
+    """(middle x, middle y, half width, half height) in real pixels of the floor of a Builder Base. Troops can only
+    be dropped on it, and how big it is on the screen differs."""
+    sp, z = sc.space, 540 / sc.h
+    hsv = cv2.cvtColor(cv2.GaussianBlur(cv2.resize(sc.img, None, fx=z, fy=z, interpolation=cv2.INTER_AREA), (0, 0), 2.4), cv2.COLOR_BGR2HSV)
+    best = None
+    for low, high in BB_FLOORS:
+        mask = cv2.morphologyEx(cv2.inRange(hsv, low, high), cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+        _, marks, st, _ = cv2.connectedComponentsWithStats(mask)
+        if len(st) < 2:
+            continue
+        i = 1 + int(st[1:, 4].argmax())
+        ys, xs = np.nonzero(marks == i)
+        br, tr, bl, tl = (float(np.percentile(v, 99.8)) for v in (BB_SLOPE * xs + ys, BB_SLOPE * xs - ys, ys - BB_SLOPE * xs, -BB_SLOPE * xs - ys))
+        left, right = -(bl + tl) / 2 / BB_SLOPE / z, (br + tr) / 2 / BB_SLOPE / z       # where its four sides meet
+        ly, ry = (bl - tl) / 2 / z, (br - tr) / 2 / z
+        half, mid = (right - left) / 2, (left + right) / 2
+        real = abs(mid - sp.w / 2) < 60 * sp.map and abs(ly - ry) < 40 * sp.map and 560 < half / sp.map < 960 \
+            and st[i, 4] / z / z > 0.3 * 2 * half * half * BB_SLOPE
+        if real and (best is None or st[i, 4] > best[0]):
+            best = (st[i, 4], (mid, (ly + ry) / 2, half, half * BB_SLOPE))
+    return best[1] if best else (sp.w / 2, BB_MID_Y * sp.map, BB_HALF[0] * sp.map, BB_HALF[1] * sp.map)
 
 
 def ring(sc):
     """72 evenly spaced points around a Builder Base, near the edge of its platform. None where a button is.
     The red line is often only partly visible, so it can push a point further out but never pull it in."""
     sp, hull, turn = sc.space, sc.deploy_line(), np.linspace(0, 2 * np.pi, 361)[:-1]
-    mid = np.array([sp.w / 2, BB_MID_Y * sp.map])
-    edge = sp.map / (np.abs(np.cos(turn)) / BB_HALF[0] + np.abs(np.sin(turn)) / BB_HALF[1])     # the diamond
-    far = edge * 0.94
+    x, y, half_w, half_h = platform(sc)
+    mid = np.array([x, y])
+    edge = 1 / (np.abs(np.cos(turn)) / half_w + np.abs(np.sin(turn)) / half_h)       # the diamond
+    far = edge * 0.91
     if hull is not None:
         line = np.concatenate([a + (b - a) * np.linspace(0, 1, 60)[:, None]
                                for a, b in zip(hull.astype(float), np.roll(hull, -1, axis=0))]) - mid
         where = np.round(np.degrees(np.arctan2(line[:, 1], line[:, 0]))).astype(int) % 360
         red = np.zeros(360)
         np.maximum.at(red, where, np.linalg.norm(line, axis=1) + 40 * sp.map)
-        far = np.clip(red, far, edge * 0.99)
+        far = np.clip(red, far, edge * 0.96)
     loop = [mid + r * np.array([np.cos(a), np.sin(a)]) for a, r in zip(turn, far)]
     loop = np.array([*loop, loop[0]])
     dist = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(loop, axis=0), axis=1))])
@@ -245,79 +275,21 @@ def read_bar(bot, preset, again=False):
 
 
 def mismatch(cards, army):
-    """Why these cards are not this army, or "". Compares the numbers on the cards with the plan's."""
-    for kind, share in (("troop", 0.75), ("spell", 0.5)):
-        plan = {u: n for u, n in army.items() if kind_of(u) == kind}
-        seen = [c["count"] for c in cards if c["kind"] == kind]
-        left, right = list(seen), 0
-        size = {u: n * (TROOPS[u][0] if kind == "troop" else 1) for u, n in plan.items()}
-        for u in sorted(plan, key=lambda u: -size[u]):
-            hit = next((n for n in left if abs(n - plan[u]) <= plan[u] // 10), None)
-            if hit is not None:
-                left.remove(hit)
-                right += size[u]
-        if plan and (right < share * sum(size.values()) or len(left) > 3):      # the clan's troops add a card or so
-            return f"the {kind}s on the bar are {', '.join(map(str, seen)) or 'missing'}, " \
-                   f"but it needs {', '.join(f'{n} {u}' for u, n in plan.items())}"
-    siege = next((u for u in army if kind_of(u) == "siege"), None)
-    if siege and not any(c["kind"] == "siege" for c in cards):
-        return f"there is no siege machine on the bar, but it needs a {siege}"
-    return ""
-
-
-def check_siege(bot, sc, cards, army):
-    """Makes sure that the siege machine is the planned one. Its card has no words, so its picture is confirmed
-    once by you and compared from then on."""
-    want = next((u for u in army if kind_of(u) == "siege"), None)
-    card = next((c for c in cards if c["kind"] == "siege"), None)
-    if not want or not card:
-        return
-    x, away = card["x"], card["x"] + 54 * sc.space.s > sc.w
-    if away:
-        slide(bot, sc, True)
-        sc, x = bot.shot(), x - bot.bar["move"]
-    try:
-        siege_right(bot, sc, x, want)
-    finally:
-        if away:
-            slide(bot, sc, False)
-
-
-def siege_right(bot, sc, x, want):
-    from .bot import WrongArmy
-    picture = sc.siege_picture(x)
-    got = bot.taught.which_siege(picture, want)
-    if got == want:
-        return
-    button = sc.swap_button(x)                           # yours or the clan's: pick the right one, which is free
-    if button and swap_siege(bot, button, want, x):
-        bot.log.info("Switched the siege machine to %s", want)
-        bot.bar = None
-        return
-    if got:
-        raise WrongArmy(f"the siege machine is {'another one' if got == 'other' else 'a ' + got}, but it needs a {want}")
-    raise WrongArmy(f"it is not sure that the siege machine is a {want}", picture)
-
-
-def swap_siege(bot, button, want, x):
-    """Opens the choice on the siege card and picks the wanted one by its confirmed picture."""
-    known = [p for n, p in bot.taught.sieges() if n == want]
-    if not known:
-        return False
-    bot.tap(button)
-    bot.sleep(0.6)
-    sc = bot.shot()
-    x0, y0, x1, y1 = sc.space.box(0, 560, 1920, 335)
-    area, best = sc.img[y0:y1, x0:x1], (0.7, None)
-    for p in known:
-        for zoom in (0.7, 0.8, 0.9, 1.0, 1.15, 1.3):
-            t = cv2.resize(p[7:-7, 7:-7], None, fx=zoom * sc.space.s, fy=zoom * sc.space.s)
-            _, score, _, (px, py) = cv2.minMaxLoc(cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED))
-            if score > best[0]:
-                best = (score, (x0 + px + t.shape[1] // 2, y0 + py + t.shape[0] // 2))
-    bot.tap(best[1] or button)                           # not there: the same button closes the choice again
-    bot.sleep(0.6)
-    return bool(best[1]) and bot.taught.which_siege(bot.shot().siege_picture(x), want) == want
+    """Why these cards are clearly another army, or "". Only your own troops count. Spells, the siege machine and the Clan
+    Castle never stop an attack, and neither does a small difference."""
+    plan = {u: n for u, n in army.items() if kind_of(u) == "troop"}
+    seen = [c["count"] for c in cards if c["kind"] == "troop"]
+    left, right = list(seen), 0
+    size = {u: n * TROOPS[u][0] for u, n in plan.items()}
+    for u in sorted(plan, key=lambda u: -size[u]):
+        hit = min((n for n in left if abs(n - plan[u]) <= max(1, plan[u] // 5)), key=lambda n: abs(n - plan[u]), default=None)
+        if hit is not None:
+            left.remove(hit)
+            right += size[u]
+    if right >= 0.5 * sum(size.values()):
+        return ""
+    return f"the troops on the bar are {', '.join(map(str, seen)) or 'missing'}, but it needs " \
+           f"{', '.join(f'{n} {u}' for u, n in plan.items())}"
 
 
 def check_army(bot, preset):
@@ -336,7 +308,6 @@ def check_army(bot, preset):
         raise Stuck("The troop bar could not be read")
     if why:
         raise WrongArmy(why)
-    check_siege(bot, sc, cards, preset["army"])
     return cards
 
 
@@ -347,20 +318,14 @@ def fix_army(bot, preset, problem):
     bot.log.info("Not attacking with %s: %s", preset["name"], problem)
     bot.go_village()
     bot.bar = None
-    siege = next((u for u in preset["army"] if kind_of(u) == "siege"), "")
-    if problem.picture is not None:
-        yes = bot.confirm(f"Is this your {siege}? The macro checks it before every attack.", problem.picture)
-        bot.taught.add_siege(siege if yes else "other", problem.picture)
-        if yes:
-            return
-    if not bot.reloaded:
-        bot.reloaded, bot.want = True, "backup" if bot.on_backup else "main"
+    if not bot.reloaded:                                 # another saved army, or the link, can bring the right one
+        bot.reloaded, bot.listed = True, False
+        bot.want = "backup" if bot.on_backup else "main"
         return
-    name = bot.cfg["armies"]["backup" if bot.on_backup else "main"]
-    if preset["link"]:
+    if bot.imported and preset["link"]:
         bot.dev.open_link(preset["link"])
     raise Fatal(f"Stopped before attacking: {preset['name']} is not the army in the game, because {problem}. The macro "
-                f'opened the right army in the game. Save it there as "{name}", then press Start.')
+                "opened the right army in the game. Load it there, then press Start.")
 
 
 # ---------------------------------------------------------------------- home village
@@ -371,17 +336,18 @@ def home_attack(bot, preset):
         plan = bot.army("home")
         if bot.loaded_for not in (None, (plan["id"], plan["army"])) and not bot.want:
             bot.want = "backup" if bot.on_backup else "main"     # you picked or edited another army in between
+            bot.reloaded = bot.imported = bot.listed = False
         if not start_search(bot):
             return None
         preset = bot.army("home")                        # it can have changed on the army screen
         bot.loaded_for = (preset["id"], preset["army"])
         try:
-            loot = search(bot, preset)
+            loot = search(bot)
             if loot is None:
                 return None
             start = bot.clock.time()
             drop_army(bot, preset)
-            bot.reloaded = False
+            bot.reloaded = bot.imported = bot.listed = False
             break
         except WrongArmy as e:
             fix_army(bot, preset, e)
@@ -493,11 +459,7 @@ def check_full(bot, sc):
         raise Fatal(f"Stopped: your camps hold {camps} troops, but the army is for Town Hall {level}. Pick your Town Hall's army "
                     "on the Attacks page.")
     short = []
-    for t in sc.texts:
-        m = re.search(r"(\d{1,3})\s*/\s*(\d{1,3})(?!\d)", t.raw)
-        if not m:
-            continue
-        have, top = int(m.group(1)), int(m.group(2))
+    for have, top in account.counters(sc):
         name = "troops" if top == camps > 0 else "spells" if top == SPELL_SPACE[level] else ""
         if name and have < top:
             short.append(f"{name} {have} of {top}")
@@ -507,50 +469,50 @@ def check_full(bot, sc):
 
 
 def switch_army(bot, sc):
-    """Loads one of your saved armies: Saved Recipes arrow, its name, then the game's Okay. Loading an army is
-    free, so any window that talks about gems, buying or boosting is closed instead."""
+    """Makes sure that the right army is loaded, from the army screen: the one that is there, one of your saved ones, or
+    else the army's own link. Loading an army is free."""
     from .bot import Fatal
-    name, back = bot.cfg["armies"][bot.want], bot.want == "main"
-    bot.do(f"Loading your saved army {name}")
-    bot.tap_ref(1140, 155, "cc")
-    bot.sleep(1.0)
-    sc = bot.shot()
-    row = next((t for t in sc.region(sc.space.box(865, 210, 550, 560, "cc"), max(1.0, 1080 / sc.h))
-                if key(name) and key(t.raw) == key(name)), None)
-    done = False
-    if row:
-        bot.tap_text(row)
-        for _ in range(5):
-            bot.sleep(1.0)
-            sc = bot.shot()
-            ok, title = sc.find("Okay"), sc.find("My Army")
-            if not ok and title and not sc.dimmed(title) and classify(sc) == "army":
-                done = True
-                break
-            if sc.says("gems", "buy", "boost", "not enough", "shop"):
-                bot.close_window(sc)
-                break
-            if ok and sc.says("recipe", "army"):
-                bot.tap_text(ok)
-    if not done and not bot.switch_failed:               # one bad look at the list is not a missing army
-        bot.switch_failed = True
-        bot.go_village()
+    back = bot.want == "main"
+    name, plan = bot.cfg["armies"][bot.want], bot.preset_of("home") if back else bot.backup_of() if bot.backup_of else None
+    army = plan["army"] if plan else None
+    share = recipes.fit(recipes.loaded(sc), army) if army else None
+    ready = share is not None and share >= recipes.FITS
+    team = recipes.heroes(sc) if ready else None
+    link = plan and plan["link"] and not bot.imported
+    if ready and team and not team[0] and "=h" in plan["link"]:
+        if link:                                         # saved armies can have no heroes, the link brings them
+            bot.log.info("The army has no heroes")
+            bot.imported = True
+            recipes.import_army(bot, plan)
+            return
+        bot.alert("No heroes are picked in the game. Add them on the army screen. The macro attacks without them until then.")
+    if ready and bot.imported and name not in bot.saved_as:      # it came from the link: saved under its own name, once
+        bot.saved_as.add(name)
+        recipes.keep(bot, name, army)
         return
-    bot.switch_failed, bot.reloaded = False, True        # loading it again would not change anything
-    if done:
-        bot.want, bot.on_backup = None, not back
-        bot.log.info("Loaded your saved army %s", name)
+    if ready and not bot.reloaded:
+        bot.log.info("%s is loaded in the game", plan["name"])
+    elif not bot.listed:
+        bot.listed = True
+        bot.do("Looking through your saved armies")
+        if recipes.use_saved(bot, sc, name, army):
+            return bot.go_village() if army else loaded_now(bot, back)
+        return bot.go_village()
+    elif link:
+        bot.imported, bot.listed = True, False           # some screens only save it, so then it is on the list
+        recipes.import_army(bot, plan)
         return
-    bot.save_shot("saved-armies")
-    if back:                                             # what is loaded now is checked on the troop bar
-        bot.want = None
-        bot.log.info('There is no saved army called "%s" in the game, so the army that is loaded now gets checked', name)
-        if bot.on_backup:
-            bot.alert(f'Could not load a saved army called "{name}", so the backup army stays in use.')
-        bot.go_village()
-        return
-    raise Fatal(f'Stopped: the attacks took too little loot, and a saved army called "{name}" could not be loaded. '
-                "Save your second army in the game under that name.")
+    elif not back and not ready:
+        raise Fatal(f'Stopped: the attacks took too little loot, and a saved army called "{name}" could not be loaded. '
+                    "Save your second army in the game under that name.")
+    elif back and share is not None and not ready:
+        raise Fatal(f"Stopped before attacking: none of the armies in the game is {plan['name']}, and it could not be imported. "
+                    "Press Send army to game on the Attacks page, load that army in the game, then press Start.")
+    loaded_now(bot, back)                                # the troop bar is checked before the attack as well
+
+
+def loaded_now(bot, back):
+    bot.want, bot.on_backup, bot.listed = None, not back, False
 
 
 def request_troops(bot, sc):
@@ -576,69 +538,95 @@ def request_troops(bot, sc):
         bot.close_window(sc)
 
 
-def search(bot, preset=None):
+def next_button(bot, sc, spot):
+    """The middle of the Next button, or None. Its words are read once. After that, looking the same is enough."""
+    if spot and np.abs(sc.patch(spot["box"]).astype(np.int16) - spot["looks"]).mean() < 12:
+        return spot
+    t = next((t for t in sc.region(sc.space.box(1500, 720, 420, 190, "r")) if t.key == "next"), None)
+    if not t:
+        return None
+    box = (t.x, t.y, t.x + t.w, t.y + t.h)
+    return {"text": t, "box": box, "looks": sc.patch(box).astype(np.int16)}
+
+
+def search(bot):
+    """Presses Next until a base has enough loot. Before that decision, only the three loot numbers are read."""
     from .bot import Fatal, Stuck
-    checked = preset is None
-    rules, skipped, blank, normal, fresh = bot.cfg["loot"], 0, bot.clock.time(), False, True
+    rules, skipped, blank, spot, last, tapped = bot.cfg["loot"], 0, bot.clock.time(), None, None, -99
+
+    def skip():
+        nonlocal skipped, blank, last, tapped
+        skipped += 1
+        bot.tap_text(button["text"])
+        blank = tapped = bot.clock.time()
+        last = loot
+        bot.sleep(0.5)
     while True:
         sc = bot.shot()
-        next_btn = next((t for t in sc.region(sc.space.box(1500, 720, 420, 190, "r")) if t.key == "next"), None)
-        if next_btn and fresh:                           # a new base: all the way out before anything else
-            bot.zoom_out(quick=True)
-            fresh = False
-            if not checked:                              # the troop bar is already there, so check the army right away
-                check_army(bot, preset)
-                checked = True
+        button, now = next_button(bot, sc, spot), bot.clock.time()
+        loot = read_loot(sc) if button else {}
+        if now - tapped < 5 and (not button or "gold" not in loot or loot == last):
+            bot.sleep(0.15)                              # the clouds, or still the base before
             continue
-        loot = read_loot(sc)
-        if next_btn and "gold" not in loot and bot.clock.time() - blank > 10:
+        if button and "gold" not in loot and now - blank > 10:
             bot.log.info("Could not read this base's loot, so it is skipped")
             bot.save_shot("loot")
-            skipped += 1
-            bot.tap_text(next_btn)
-            blank, fresh = bot.clock.time(), True
-            bot.sleep(1.8)
+            skip()
             continue
-        if not next_btn or "gold" not in loot:
+        if not button or "gold" not in loot:
             state = classify(sc)
-            if state == "prepare" and loot and bot.clock.time() - blank > 18:
+            loot = loot or read_loot(sc)
+            if state == "prepare" and loot and now - blank > 18:
                 bot.save_shot("no-next")
                 raise Fatal("Stopped: this battle has no Next button, so it may not be a normal one. Nothing was dropped.")
             if state in ("unknown", "loading", "scouting", "prepare"):
-                if bot.clock.time() - blank > 60:
+                if now - blank > 60:
                     bot.save_shot("search")
                     raise Stuck("No base showed up")
                 bot.waiting("a base with a Next button and readable loot", sc, state)
-                bot.sleep(0.8)
+                bot.sleep(0.4)
                 continue
             if state == "village":
                 return None
             if state == "battle":                        # the 30 seconds ran out
-                return loot if loot and normal else None
-            if bot.clock.time() - blank > 90:
+                return loot if loot and spot else None
+            if now - blank > 90:
                 bot.save_shot("search")
                 raise Stuck("Something stays open in front of the bases")
             bot.handle(state, sc)
             continue
-        normal = True                                    # only normal battles have a Next button
-        bot.sleep(0.3)
-        again = read_loot(bot.shot())                    # numbers count up when a base appears
-        if again != loot:
-            continue
+        spot = button                                    # only normal battles have a Next button
+        good = loot_ok(loot, rules, skipped)
+        if not good or any(rules[r][1] for r in LOOT):   # numbers count up when a base appears, so a no is read twice
+            again = read_loot(bot.shot())
+            if again != loot:
+                continue
         bot.stats["searches"] += 1
-        bot.do(f"Looking at base {skipped + 1}: {loot.get('gold', 0):,} gold, {loot.get('elixir', 0):,} elixir")
-        if loot_ok(loot, rules, skipped):
+        bot.do(f"Looking at base {skipped + 1}: {loot.get('gold', 0):,} gold, {loot.get('elixir', 0):,} elixir, "
+               f"{loot.get('dark', 0):,} dark elixir")
+        if good:
             bot.log.info("Attacking a base with %s gold, %s elixir, %s dark elixir",
                          *(f"{loot.get(r, 0):,}" for r in LOOT))
+            bot.zoom_out(quick=True)
             return loot
-        skipped += 1
-        bot.tap_text(next_btn)
-        blank, fresh = bot.clock.time(), True
-        bot.sleep(1.8)
+        skip()
 
 
 def _changed(a, b):
     return a.shape != b.shape or float(np.abs(a.astype(np.int16) - b).mean()) > 7
+
+
+def _new_bar(before, sc, x):
+    """Did this card get a health bar, or another picture? A card that is only selected moves up a little."""
+    s, core = sc.space.s, before[2:-2, 2:-2]
+    x0, y0, x1, y1 = sc.card_box(x)
+    after = sc.patch((max(0, int(x0 - 5 * s)), int(y0 - 16 * s), int(x1 + 5 * s), min(sc.h, int(y1 + 8 * s))))
+    if after.shape[0] < core.shape[0] or after.shape[1] < core.shape[1]:
+        return True
+    _, _, (dx, dy), _ = cv2.minMaxLoc(cv2.matchTemplate(after, core, cv2.TM_SQDIFF))
+    rows = np.abs(after[dy:dy + core.shape[0], dx:dx + core.shape[1]].astype(np.int16) - core).mean(axis=(1, 2))
+    k = max(3, int(6 * s))                               # a bar is a few rows that changed a lot
+    return float(np.convolve(rows, np.ones(k) / k, "valid").max()) > 28
 
 
 class Drop:
@@ -649,11 +637,13 @@ class Drop:
         self.cards = check_army(bot, preset)
         sc = bot.screen
         self.space = sc.space
+        if not bot.cfg["drop_siege"]:                    # its card stays on the bar
+            self.cards = [c for c in self.cards if c["kind"] != "siege"]
         bar = bot.bar or {"pictures": {}, "move": 0}
         self.move, self.at = bar["move"], 0              # how far the bar can slide, and where it is now
         self.start = {c["x"]: bar["pictures"].get(c["x"], sc.patch(sc.card_box(c["x"]))).copy() for c in self.cards}
         self.sides = SIDE_ORDER[:preset["sides"]]
-        self.out, self.proved, self.over = 1.05, False, False      # how far out, does that work, did the battle end
+        self.out, self.proved, self.over = bot.drop_out, False, False      # how far out, does that work, did the battle end
         self.bars, self.used, self.down, self.moved = {}, set(), set(), set()     # hero cards: health bars, abilities used, dropped
 
     def plain(self):
@@ -753,13 +743,13 @@ class Drop:
     def out_now(self, sc, card):
         """True if a card without a number looks used or different than before the battle."""
         x = card["x"] - self.at
-        return sc.card_used(x) or _changed(self.start[card["x"]], sc.patch(sc.card_box(x)))
+        return sc.card_used(x) or _new_bar(self.start[card["x"]], sc, x)
 
     def drop(self, card, how, count=None):
         """Drops `count` (or all) of a card. If nothing comes out, moves further out and retries."""
         bot = self.bot
         want = min(count or card["count"], card["count"])
-        for out in (self.out, 1.12, 0.97, 1.2):
+        for out in dict.fromkeys((self.out, 1.05, 1.12, 0.97, 0.9, 1.2)):      # maps are not the same size on every screen
             pts = self.points(how, want, out)
             bot.check()
             if not pts:
@@ -775,7 +765,8 @@ class Drop:
             if sc.card_used(card["x"] - self.at):
                 card["count"] = 0
                 self.down.add(card["x"])
-                self.out, self.proved = out, True
+                self.out = bot.drop_out = out                # the next base is the same size
+                self.proved = True
                 return True
             if card["kind"] in ("hero", "siege"):
                 self.down.add(card["x"])
@@ -787,7 +778,8 @@ class Drop:
             if now is not None and now < card["count"]:
                 left_of_want = want - (card["count"] - now)
                 card["count"] = now
-                self.out, self.proved = out, True
+                self.out = bot.drop_out = out                # the next base is the same size
+                self.proved = True
                 if left_of_want <= 0:
                     return True
                 want = left_of_want                      # some landed on a bad spot: do the rest again
@@ -879,6 +871,8 @@ class Drop:
 def drop_army(bot, preset):
     t = bot.clock.time()
     bot.do("Dropping the army")
+    if bot.cfg["simple"]:
+        preset = {**preset, "steps": presets.plain_steps(preset["army"])}
     d = Drop(bot, preset)
     bot.log.info("Lined up in %.1f seconds", bot.clock.time() - t)
     bot.drop = d
@@ -893,7 +887,7 @@ def watch(bot, first, start, preset):
     rules = bot.cfg["loot"]
     first = dict(first)
     left, last_change = dict(first), bot.clock.time()
-    limit = rules["end_percent"] / 100
+    limit = max(rules["end_percent"], 30 if bot.cfg["simple"] else 0) / 100
     timer_done = False
     while True:
         sc = bot.shot()
@@ -980,7 +974,7 @@ MOST_CORNERS = 8
 # "Choose Army" window: heroes in the first column, then the troops in two rows, always in the same place.
 # Locked ones are grey. The chosen army is in a row of slots above them.
 TILE_X, TILE_Y, TILE_COLUMNS = 389, (697, 825), 7
-HERO_TILES, BABY_TILE = ((0, 0), (0, 1)), (3, 1)
+HERO_TILES = ((0, 0), (0, 1))
 SLOTS = (310, 330, 1300, 190)
 
 
@@ -1007,41 +1001,61 @@ def _in_slots(sc, picture):
         score[max(0, y - h):y + h, max(0, x - w):x + w] = -1
 
 
+def baby_green(p):
+    """How much of a picture is the green of a Baby Dragon. No other Builder Base troop is green."""
+    if p is None or p.size == 0:
+        return 0.0
+    hsv = cv2.cvtColor(p, cv2.COLOR_BGR2HSV)
+    return float(((hsv[..., 0] > 44) & (hsv[..., 0] < 76) & (hsv[..., 1] > 110) & (hsv[..., 2] > 70)).mean())
+
+
 def fill_builder_army(bot):
-    """Makes every camp a Baby Dragon and keeps the chosen hero. Changing this army is free. Starts at the
-    Start Attack window and ends wherever closing the army window leads."""
+    """Makes every camp a Baby Dragon and keeps the chosen hero. Changing this army is free. It only touches anything
+    if it is sure which picture is the Baby Dragon. Starts at the Start Attack window."""
     bot.do("Checking the Builder Base army")
     bot.bb_ready = True                                  # once per run is enough
     t = bot.screen.find("Edit Army")
-    bot.tap_text(t) if t else bot.tap_ref(633, 852, "cc")
+    if not t:                                            # never tap where the button only might be
+        bot.log.info("No Edit Army button here, so the Builder Base army stays as it is")
+        return
+    bot.tap_text(t)
     bot.sleep(1.5)
     sc = bot.shot()
     if not sc.says("choose army"):
         bot.save_shot("builder-army")
-        bot.alert("Could not open the Builder Base army, so it is used as it is.")
+        bot.log.info("Could not open the Builder Base army, so it stays as it is")
         return
-    baby = _tile(sc, *BABY_TILE)
-    if baby is None:
-        bot.alert("Baby Dragon is not unlocked in your Builder Base yet, so your army is used as it is.")
-    else:
-        others = [_tile(sc, c, r) for c in range(1, TILE_COLUMNS) for r in (0, 1) if (c, r) != BABY_TILE]
-        if any(_in_slots(sc, p) for p in others):
-            heroes = [h for h in HERO_TILES if _tile(sc, *h) is not None]
-            hero = next((h for h in heroes if _in_slots(sc, _tile(sc, *h))), heroes[0] if heroes else None)
-            bot.tap_ref(1493, 575, "cc")                  # empties the army
-            bot.sleep(0.8)
+    tiles = {(c, r): p for c in range(1, TILE_COLUMNS) for r in (0, 1) if (p := _tile(sc, c, r)) is not None}
+    green = sorted(tiles, key=lambda k: -baby_green(tiles[k]))
+    sure = green and baby_green(tiles[green[0]]) > 0.15 and (len(green) < 2 or baby_green(tiles[green[0]]) > 3 * baby_green(tiles[green[1]]))
+    if not sure:
+        bot.save_shot("builder-army")
+        bot.log.info("Not sure which card is the Baby Dragon, so the Builder Base army stays as it is")
+    elif any(_in_slots(sc, p) for k, p in tiles.items() if k != green[0]):
+        col, row = green[0]
+        heroes = [h for h in HERO_TILES if _tile(sc, *h) is not None]
+        hero = next((h for h in heroes if _in_slots(sc, _tile(sc, *h))), heroes[0] if heroes else None)
+        slots = sc.patch(sc.space.box(*SLOTS, "cc")).copy()
+        bot.tap_ref(1493, 575, "cc")                      # empties the army
+        bot.sleep(0.8)
+        sc = bot.shot()
+        if sc.says("choose army") and _changed(slots, sc.patch(sc.space.box(*SLOTS, "cc"))):
             if hero:
                 bot.tap_ref(TILE_X + 126.5 * hero[0], TILE_Y[hero[1]], "cc")
                 bot.sleep(0.4)
-            bot.log.info("Put Baby Dragons in your Builder Base army")
-        for _ in range(8):                               # each tap fills one empty slot, a full army ignores it
-            bot.tap_ref(TILE_X + 126.5 * BABY_TILE[0], TILE_Y[BABY_TILE[1]], "cc")
-            bot.sleep(0.3)
-        sc = bot.shot()
-        if sc.says("choose army") and not _in_slots(sc, baby):
+            for _ in range(8):                           # each tap fills one empty slot, a full army ignores it
+                bot.tap_ref(TILE_X + 126.5 * col, TILE_Y[row], "cc")
+                bot.sleep(0.3)
+            sc = bot.shot()
+            bot.log.info("Put %d Baby Dragons in your Builder Base army", _in_slots(sc, tiles[green[0]]))
+            if not _in_slots(sc, tiles[green[0]]):
+                bot.save_shot("builder-army")
+                bot.alert("Could not put Baby Dragons in the Builder Base army. Please check it in the game.")
+        else:
             bot.save_shot("builder-army")
-            bot.alert("Could not put Baby Dragons in the Builder Base army. Please check it in the game.")
-    bot.close_window(sc)
+            bot.log.info("The army did not change, so it stays as it is")
+    if sc.says("choose army"):
+        bot.close_window(sc)
 
 
 def builder_attack(bot, preset):
@@ -1128,10 +1142,47 @@ def find_hero(bot, sc, live):
     return next((x for x in live if diff(icons[x], hero) < min(25.0, diff(icons[x], dragon))), None)
 
 
+def _art(sc, x):
+    """The upper part of a card: under its number, above the level and the button that swaps the troop."""
+    s = sc.space.s
+    return sc.patch((int(x - 48 * s), sc.space.y(916), int(x + 48 * s), sc.space.y(996))).copy()
+
+
+def _camps(sc, xs):
+    """{card x: 2} for the cards that stand for more than one camp. They say 2x, other cards show their place."""
+    s, out, known = sc.space.s, {}, set()
+
+    def look(a, b):
+        for t in sc.region((max(0, int(a - 58 * s)), sc.space.y(895), min(sc.w, int(b + 62 * s)), sc.space.y(960)), max(1.5, 2200 / sc.h)):
+            m = re.match(r"(\d{1,2})\s*[x×X]|[x×X]\s*(\d{1,2})", t.raw.strip())
+            x = min(xs, key=lambda c: abs(c - t.cx))
+            if abs(x - t.cx) < 62 * s:
+                known.add(x)
+                if m:
+                    out[x] = max(1, min(12, int(m.group(1) or m.group(2))))
+    if xs:
+        look(xs[0], xs[-1])
+        for x in xs:                                     # small numbers are easily missed in a long strip
+            if x not in known:
+                look(x, x)
+    return out
+
+
+def _came_out(before, sc, x):
+    """Did this card's troop land? Then it gets a health bar or turns grey. A selected card only moves a little."""
+    s, core = sc.space.s, before[4:-4, 4:-4]
+    after = sc.patch((max(0, int(x - 54 * s)), sc.space.y(898), int(x + 54 * s), sc.space.y(1008)))
+    if after.shape[0] < core.shape[0] or after.shape[1] < core.shape[1]:
+        return True
+    score = cv2.matchTemplate(after, core, cv2.TM_SQDIFF)
+    _, _, (x, y), _ = cv2.minMaxLoc(score)
+    return float(np.abs(after[y:y + core.shape[0], x:x + core.shape[1]].astype(np.int16) - core).mean()) > 9
+
+
 def drop_builder(bot, stage):
     """The hero first, then every camp quickly after it, each at its own corner of a shape around the whole
-    base. Cards of dead troops are grey, so in stage 2 only survivors and reinforcements count.
-    Returns the hero's card, if there is one."""
+    base. Every card on the bar is dropped, whatever troop it is. Cards of dead troops are grey, so in stage 2
+    only survivors and reinforcements count. Returns the hero's card, if there is one."""
     if stage == 1:
         bot.zoom_out()
     else:
@@ -1139,31 +1190,44 @@ def drop_builder(bot, stage):
     sc = bot.shot()
     xs = sc.cards()
     live = [x for x in xs if not sc.card_used(x)]
-    counts = sc.card_counts(xs)
+    counts = _camps(sc, xs)
     corners = shape(ring(sc), min(len(live), MOST_CORNERS))
     if not live or not corners:
         bot.save_shot("builder-no-cards")
         bot.once("bb-cards", "The Builder Base troop bar could not be read")
         return None
-    hero = find_hero(bot, sc, live)
+    hero = find_hero(bot, sc, [x for x in live if x not in counts])
     live.sort(key=lambda x: x != hero)
     if stage == 2:
         bot.log.info("Second stage: %d to drop, survivors and reinforcements together", len(live))
-    y = sc.space.y(1000)
-    before = {x: sc.patch(sc.card_box(x)).copy() for x in live}
+    mid = platform(sc)[:2]
+    y = sc.space.y(978)                                  # above the button that swaps the troop
+    before = {x: _art(sc, x) for x in live}
     place = {x: corners[i % len(corners)] for i, x in enumerate(live)}
 
-    def drop(cards, attempt):
-        pts = []
-        for x in cards:
-            pts += [(x, y)] + [place[x][attempt]] * max(1, counts.get(x, 1))
-        bot.taps(pts, gap=0.08)
-    drop(live, 0)
-    for attempt in range(1, 5):                          # a spot can be blocked: try right next to it
-        bot.sleep(0.4)
+    def spot(x, attempt):
+        """Its own corner first, then closer to the base, then the places next to it."""
+        side, near = ((0, 1), (0, 0.9), (1, 1), (2, 1), (0, 0.82), (0, 1.05), (3, 1), (4, 1), (0, 0.74))[attempt]
+        px, py = place[x][min(side, len(place[x]) - 1)]
+        return int(mid[0] + (px - mid[0]) * near), int(mid[1] + (py - mid[1]) * near)
+
+    def drop(x, attempt):
+        bot.tap((x, y))                                  # nothing is selected when a battle starts
+        bot.sleep(0.12)
+        bot.taps([spot(x, attempt)] * counts.get(x, 1), gap=0.1)
+        bot.sleep(0.12)
+    for x in live:
+        drop(x, 0)
+    left = live
+    for attempt in range(1, 9):
+        bot.sleep(0.3)
         sc = bot.shot()
-        left = [x for x in live if attempt < len(place[x]) and not _changed(before[x], sc.patch(sc.card_box(x)))]
+        left = [x for x in left if not sc.card_used(x) and not _came_out(before[x], sc, x)]
         if not left:
             break
-        drop(left, attempt)
+        for x in left:
+            drop(x, attempt)
+    bot.log.info("Dropped %d of %d cards", len(live) - len(left), len(live))
+    if left:
+        bot.save_shot("builder-left")
     return hero
