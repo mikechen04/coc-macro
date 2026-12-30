@@ -9,9 +9,9 @@ import time
 import cv2
 import numpy as np
 
-from . import battle, walls
+from . import account, battle, walls
 from .adb import DeviceError
-from .screens import RISKY_WORDS, SAFE_BUTTONS, classify, village
+from .screens import NEVER, RISKY_WORDS, SAFE_BUTTONS, classify, costs, tap_hint, village
 from .vision import Screen
 
 BUILD_BUTTON = (1815, 975)
@@ -29,6 +29,15 @@ class TimeUp(Exception):
 
 class Stuck(Exception):
     """Could not get to the wanted screen. The run tries again after a restart."""
+
+
+class WrongArmy(Exception):
+    """The army on the troop bar is not the chosen one. Nothing was dropped yet. `picture` = a siege machine card
+    that nobody has confirmed so far."""
+
+    def __init__(self, why, picture=None):
+        super().__init__(why)
+        self.picture = picture
 
 
 class Fatal(Exception):
@@ -54,6 +63,10 @@ class Bot:
         self.backup_of = None                        # gives the second army, set by the manager
         self.on_backup, self.want = False, None      # which army is loaded, and which one to load next
         self.army_short = False
+        self.bar, self.loaded_for, self.reloaded = None, None, False     # the troop bar, checked against which army
+        self.question, self.questions = None, 0          # waits for an answer in the window
+        self.accounts = None                         # which accounts are known, set by the manager
+        self.zoom_works = False
         self.bb_ready, self.bb_icons = False, None   # Builder Base: army checked, pictures of its cards
         self.alert = self.log.warning                # the manager also shows a Windows notification
 
@@ -150,7 +163,28 @@ class Bot:
         return self.tap(self.screen.space.pt(x, y, anchor))
 
     def tap_text(self, t):
+        if t.key in NEVER:                           # clears an obstacle or costs something
+            self.log.warning('Did not press "%s"', t.raw)
+            return False
         return self.tap((t.cx, t.cy))
+
+    def confirm(self, text, picture, kind="yesno", levels=(), guess=None, done=lambda: None):
+        """Asks something in the macro's window and waits for the answer. `done` answers it another way, for
+        example by a change on the Attacks page. kind: yesno, level, army or attacks."""
+        self.questions += 1
+        self.question = {"id": self.questions, "text": text, "picture": picture, "kind": kind, "levels": list(levels),
+                         "guess": guess, "answer": None}
+        self.do("Waiting for your answer")
+        self.alert(text)
+        try:
+            while self.question["answer"] is None:
+                self.sleep(1)
+                other = done()
+                if other:
+                    return other
+            return self.question["answer"]
+        finally:
+            self.question = None
 
     def save_shot(self, tag):
         """Keeps the last 40 confusing screens so they can be looked at later."""
@@ -220,15 +254,16 @@ class Bot:
             self.sleep(20)
         elif state == "chest":
             self.do("Opening a chest")
-            spots = [(960, 560), (960, 420), (1180, 620), (740, 620)]
-            self.tap_ref(*spots[tries % 4], "c")
+            spots, hint = [(960, 560), (960, 420), (1180, 620), (740, 620)], tap_hint(sc)
+            if hint and tries % 2 == 0 and ("continue" in hint.key or "close" in hint.key or "anywhere" in hint.key):
+                self.tap_text(hint)
+            else:
+                self.tap_ref(*spots[tries % 4], "c")
             self.sleep(0.6)
         elif state == "results":
             t = sc.find("Claim Reward", "Return Home") or sc.find("Return", "Home", box=sc.space.box(560, 700, 800, 380))
             if t:
                 self.tap_text(t)
-            else:
-                self.tap_ref(960, 912)
             self.sleep(1.5)
         elif state in ("prepare", "battle") and not self.mine:
             self.do("Waiting: a battle is running that the macro did not start")
@@ -248,6 +283,9 @@ class Bot:
             self.close_window(sc)
             return
         t = sc.find(*SAFE_BUTTONS, box=sc.space.box(330, 380, 1260, 660, "cc"))
+        if t and costs(sc, t):
+            self.log.info('Closed a window because its "%s" button shows a price', t.raw)
+            t = None
         self.tap_text(t) if t else self.close_window(sc)
         self.sleep(1.0)
 
@@ -318,27 +356,49 @@ class Bot:
 
     # ------------------------------------------------------------------ village chores
     def zoom_out(self, quick=False):
-        """All the way out: pinches until the picture stops changing. quick = one pinch, for the next bases
-        while searching, because the game keeps the zoom between them."""
+        """All the way out: pinches until the picture stops changing. quick = two pinches without looking, once
+        it is proven that the game reacts to them. Each pinch covers the whole zoom range."""
         def small():
+            self.sleep(0.4)
             return cv2.resize(self.shot().img, (96, 54), interpolation=cv2.INTER_AREA).astype(np.int16)
-        was = None if quick else small()
-        for _ in range(1 if quick else 5):
-            if not self.dev.zoom_out(1 if quick else 2):
-                self.once("zoom", "Could not zoom out: this emulator blocks the zoom gesture. Zoom out once by hand "
-                                  "(LDPlayer: hold Ctrl and scroll down).")
-                return False
-            self.sleep(0.5)
-            if quick:
+
+        def moved(a, b):
+            return float(np.abs(a - b).mean()) >= 5
+
+        def until_still(was):
+            """The last picture, and if anything moved. None if the gesture could not be sent."""
+            any_move = False
+            for _ in range(6):
+                if not self.dev.zoom_out(2):
+                    return None, False
+                now = small()
+                if not moved(now, was):
+                    return now, any_move
+                was, any_move = now, True
+            return was, any_move
+        if quick and self.zoom_works:
+            self.dev.zoom_out(2)
+            self.sleep(0.2)
+            return True
+        while True:
+            now, any_move = until_still(small())
+            if now is None:
                 break
-            now = small()
-            still, was = float(np.abs(now - was).mean()) < 5, now
-            if still:
-                break
-        if "zoomed" not in self.notes:
-            self.notes.add("zoomed")
-            self.log.info("Zoomed all the way out")
-        return True
+            if not any_move and not self.zoom_works:     # already at the limit, or the game ignores the gesture?
+                self.dev.zoom_in()
+                near = small()
+                if not moved(near, now):
+                    if self.dev.other_zoom():
+                        continue
+                    break
+                until_still(near)
+            if not self.zoom_works:
+                self.log.info("Zoomed all the way out")
+            self.zoom_works = True
+            return True
+        self.once("zoom", "Could not zoom out: the game does not react to the zoom gesture. Zoom out once by hand "
+                          "(LDPlayer: hold Ctrl and scroll down).")
+        return False
 
     def village_zoom(self):
         """Once after each arrival in a village."""
@@ -570,8 +630,8 @@ class Bot:
     def run(self):
         """Plays one village only. The two are never mixed in one session."""
         where, self.full_hits, self.bad = self.cfg["mode"], 0, 0
-        if self.on_backup and where == "home":
-            self.want = "main"                       # last time ended on the backup army
+        if where == "home":
+            self.want = "main"                       # whatever army is in the game now, start with the chosen one
         self.open_emulator()
         self.log.info("Started in %s mode", "Home Village" if where == "home" else "Builder Base")
         arrived = opened = False
@@ -587,6 +647,7 @@ class Bot:
                     if not self.travel(where):
                         raise Fatal("Could not switch villages. Sail there by hand or teach the boat on the Teach page.")
                     arrived = True
+                account.check(self, where)
                 full = self.round(where)
                 if full and (not self.cfg["walls"][where] or self.walls_done(where)):
                     self.do("Finished: storages are full")

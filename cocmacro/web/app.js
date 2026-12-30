@@ -114,6 +114,30 @@ function dash() {
   return [el("div", {class: "head"}, village(), seg), el("dl", {class: "loot", id: "loot"}), el("dl", {class: "facts", id: "facts"}),
     card("Log", el("ul", {id: "log"}))];
 }
+/* A question from the macro. It waits for the answer, so this shows on every page. */
+async function ask(q) {
+  const box = $("#ask"), sig = q ? cur + "/" + q.id : "";
+  if ((box.dataset.sig || "") === sig) return;
+  box.dataset.sig = sig;
+  box.hidden = !q;
+  prof = await api("profile", {id: cur});            // the setup can change the settings
+  level.home = level.builder = null;
+  await loadBook(); draw();
+  if (!q) return;
+  const say = answer => ({on: {click: act(async () => { await api("answer", {id: cur, question: q.id, answer}); })}});
+  const open = el("button", {class: "main", on: {click: () => $('[data-page="attacks"]').click()}}, "Open Attacks");
+  const pick = el("select", {"aria-label": q.text}, q.guess ? null : el("option", {value: ""}, "Pick one"), q.levels.map(n => el("option", {value: n, selected: n === q.guess}, n)),
+    el("option", {value: 0}, "Another level"));
+  box.replaceChildren(el("div", {class: "row", style: "justify-content:start"}, q.image ? el("img", {src: q.image, alt: "What the macro sees", width: 96}) : null, el("p", {}, q.text)),
+    el("div", {class: "row gap", style: "justify-content:start"}, ...{
+      yesno: () => [el("button", {class: "main", ...say(true)}, "Yes"), el("button", say(false), "No")],
+      level: () => [pick, el("button", {class: "main", on: {click: act(async () => {
+        if (pick.value === "") throw new Error("Pick your level first");
+        await api("answer", {id: cur, question: q.id, answer: +pick.value}); })}}, "Next")],
+      army: () => [el("button", {class: "main", ...say(true)}, "Attack with it"), el("button", say(false), "Pick another")],
+      attacks: () => [open],
+    }[q.kind]()));
+}
 let lastLog = "";
 function live() {
   const w = me();
@@ -127,6 +151,7 @@ function live() {
     $("#error").replaceChildren(w.error, /on ADB|USB debugging/.test(w.error) && w.kind === "LDPlayer"
       ? el("button", {class: "link", on: {click: () => { unfolded.add("usb"); go("emus"); $("#usb")?.scrollIntoView({block: "center"}); }}}, "Show me how") : "");
   }
+  ask(w && w.question);
   const sig = JSON.stringify(state.workers.map(x => [x.id, x.name, x.state, x.online, x.running, x.id === cur]));
   if ($("#picker").dataset.sig !== sig) {
     $("#picker").dataset.sig = sig;

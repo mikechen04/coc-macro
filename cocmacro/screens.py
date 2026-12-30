@@ -1,5 +1,7 @@
 """Decides which screen the game is on. The order matters: windows on top come first."""
 
+import re
+
 import cv2
 
 from .vision import Screen
@@ -10,15 +12,33 @@ GEM_WORDS = ("enter shop", "not enough gems", "missing resources", "buy missing"
              "not enough elixir", "need more gold", "need more elixir")
 # An "Okay" next to these could cost or remove something, so it is never pressed.
 RISKY_WORDS = ("gems", "buy", "purchase", "are you sure", "do you really", "surrender", "remove", "leave clan",
-               "quit", "cancel upgrade", "spend", "delete", "log out", "disconnect")
-SAFE_BUTTONS = ("Return Home", "Claim Reward", "Claim", "Continue", "Okay", "I Understand", "Got it", "Later",
-                "Not now", "No thanks", "Skip", "Collect")
+               "quit", "cancel upgrade", "spend", "delete", "log out", "disconnect", "clear obstacle", "finish now",
+               "speed up", "instantly")
+SAFE_BUTTONS = ("Return Home", "Claim Reward", "Claim All", "Claim", "Collect All", "Continue", "Okay", "I Understand",
+                "Got it", "Later", "Not now", "No thanks", "Skip", "Collect", "Open Chest", "Open")
+# Buttons that are never pressed, whatever the screen is.
+NEVER = {"remove", "removeobstacle", "clear", "clearobstacle", "buy", "buynow", "purchase", "finishnow", "speedup"}
+# "Tap!" on a chest, "Tap to continue" under its rewards.
+TAP_WORDS = re.compile(r"tap(to(open|continue|claim|collect|reveal|close)|thechest.*|anywhere.*|chest.*)?")
 
 
 def attack_button(sc: Screen):
     """The village's own button, bottom left, only if nothing dims it. Since October 2026 it says Battle."""
     t = sc.find("Battle", "Attack!", "Attack", box=sc.space.box(0, 860, 270, 220, "l"))
     return t if t and not sc.dimmed(t) else None
+
+
+def tap_hint(sc: Screen):
+    """The game's own words asking for a tap: on a chest or snack pack, or under what was in it."""
+    x0, y0, x1, y1 = sc.space.box(500, 100, 920, 950, "c")
+    return next((t for t in sc.texts if TAP_WORDS.fullmatch(t.key) and x0 <= t.cx <= x1 and y0 <= t.cy <= y1), None)
+
+
+def costs(sc: Screen, t):
+    """True if a number stands on this button: a price. Free buttons have none."""
+    pad = int(1.2 * t.h)
+    area = (max(0, t.x - 2 * pad), max(0, t.y - pad), min(sc.w, t.x + t.w + 2 * pad), min(sc.h, t.y + t.h + pad))
+    return any(ch.isdigit() for n in sc.region(area, max(1.0, 1080 / sc.h)) for ch in n.raw)
 
 
 def village_shown(sc: Screen):
@@ -89,7 +109,7 @@ def classify(sc: Screen) -> str:
         return "reload"
     if says("live replay", "village is under attack", "being attacked"):
         return "under_attack"
-    if find("Tap!", "Tap", "Tap to open", box=box(500, 100, 920, 600)):
+    if tap_hint(sc):
         return "chest"
     if find("Claim Reward") or find("Return Home") or (find("Return") and find("Home")):
         return "results"
@@ -125,6 +145,13 @@ def classify(sc: Screen) -> str:
         sc.add(sc.region(corner))
         if end_button(sc):
             return "battle"
+    sc.add(sc.region(box(520, 560, 880, 480, "cc")))     # Claim, Continue and Tap below a chest
+    if tap_hint(sc):
+        return "chest"
+    if find("Claim Reward", "Return Home"):
+        return "results"
+    if find(*SAFE_BUTTONS, box=box(330, 380, 1260, 660, "cc")):
+        return "dialog"
     if sc.close_button():
         return "window"
     for area in (box(0, 860, 270, 220, "l"), box(1700, 940, 220, 140, "r")):

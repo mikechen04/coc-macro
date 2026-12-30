@@ -337,16 +337,30 @@ class Device:
     def back(self):
         self.shell("input keyevent 4")
 
-    def zoom_out(self, times=2):
+    def zoom_in(self):
+        return self.zoom_out(1, inward=False)
+
+    def other_zoom(self):
+        """The gesture was sent but the game did not react: use another way from now on. False = none left."""
+        self._dead = getattr(self, "_dead", set()) | {self._pinch}
+        self._pinch = None
+        if {"adb", "root"} | ({"ld"} if self._ld_exe() else set()) <= self._dead:
+            self._dead = set()
+            return False
+        return True
+
+    def zoom_out(self, times=2, inward=True):
         """Two-finger pinch. Android may block ADB from the touch panel, so LDPlayer's own ld.exe and the
         emulator's root are tried too. Returns False when none of them works."""
-        ways = [self._pinch] if self._pinch else [w for w in ("adb", "ld", "root") if w != "ld" or self._ld_exe()]
+        dead = getattr(self, "_dead", ())
+        ways = [self._pinch] if self._pinch else [w for w in ("adb", "ld", "root")
+                                                  if w not in dead and (w != "ld" or self._ld_exe())]
         for way in ways:
             try:
                 touch = parse_touch(self._as(way, "getevent -pl"))
                 if not touch:
                     continue
-                self.shell(f"echo '{pinch_script(*touch)}' > {PINCH_FILE}")
+                self.shell(f"echo '{pinch_script(*touch, inward=inward)}' > {PINCH_FILE}")
                 for _ in range(times):
                     if self._as(way, f"sh {PINCH_FILE}").strip():      # it only prints when something went wrong
                         break
@@ -429,12 +443,12 @@ def parse_touch(text):
     return None
 
 
-def pinch_script(dev, mx, my, steps=9):
+def pinch_script(dev, mx, my, steps=9, inward=True):
     """`sendevent` lines for two fingers moving to the middle. The touch panel can be rotated
     against the screen; a pinch through the centre zooms out either way."""
     ev = []
     for i in range(steps + 1):
-        d = 0.30 - 0.25 * i / steps
+        d = 0.30 - 0.25 * (i if inward else steps - i) / steps
         for slot, sign in ((0, -1), (1, 1)):
             ev.append((3, 47, slot))
             if i == 0:

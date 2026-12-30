@@ -9,13 +9,14 @@ import urllib.request
 import numpy as np
 import pytest
 
-from cocmacro import adb, battle, config, presets, walls
+from cocmacro import account, adb, battle, config, presets, walls
 from cocmacro.bot import Bot, Fatal, Stopped
-from cocmacro.manager import Manager
-from cocmacro.screens import classify, village
+from cocmacro.manager import Accounts, Manager, Worker
+from cocmacro.profiles import Profiles
+from cocmacro.screens import classify, costs, village
 from cocmacro.server import make_server
 from cocmacro.shell import clean_hotkeys, parse_hotkey
-from cocmacro.vision import Screen, Taught, to_number
+from cocmacro.vision import Screen, Taught, Text, to_number
 from cocmacro.walls import parse_question
 from fakegame import Clock, FakeGame
 
@@ -31,6 +32,8 @@ def make(tmp_path, game_args=None, stop=None, **settings):
               logging.getLogger("test"), None, clock)
     if game.state != "village":                          # it is measured in the village
         bot.ui = game.sp.ui
+    bot.asked = []
+    bot.confirm = lambda text, picture: bot.asked.append(text) or True      # "Is this your Battle Blimp?" Yes
     if stop:
         real = game.screenshot
 
@@ -40,6 +43,13 @@ def make(tmp_path, game_args=None, stop=None, **settings):
             return real()
         game.screenshot = shot
     return game, bot
+
+
+def know_siege(game, bot, name):
+    """The siege machine on the bar is `name`, and it was confirmed before."""
+    game.siege, game.level = name, 0
+    sc = Screen(game.draw(), ui=game.sp.ui)
+    bot.taught.add_siege(name, sc.siege_picture(next(x for x in sc.cards() if sc.is_siege(x))))
 
 
 def safe(game):
@@ -244,7 +254,8 @@ def test_reads_screens_at_any_size(size):
 
 @pytest.mark.parametrize("popup,state", [
     ("raided", "dialog"), ("daily", "dialog"), ("offer", "window"), ("news", "window"), ("gems", "gem_offer"),
-    ("reload", "reload"), ("device", "other_device"), ("exit", "exit")])
+    ("reload", "reload"), ("device", "other_device"), ("exit", "exit"),
+    ("star", "dialog"), ("pack", "chest"), ("tree_q", "dialog")])
 def test_names_popups(popup, state):
     game = FakeGame(Clock(), popups=[popup])
     assert classify(Screen(game.draw())) == state
@@ -381,8 +392,10 @@ def test_loads_the_backup_army(tmp_path, size, saved):
 
 def test_bad_attacks_switch_then_stop(tmp_path):
     game, bot = make(tmp_path, walls={"home": False}, safety={"max_bad": 1}, loot={"stall_seconds": 5})
-    game.saved["Backup"] = [(14, "t"), (3, "t"), (4, "t"), (2, "t"), (None, "s"), (None, "h"), (1, "p"), (2, "p")]
     second = presets.get({}, "th12-built-witch")
+    game.saved["Backup"] = [(n, "t") for u, n in second["army"].items() if u in presets.TROOPS] + [(None, "s"), (None, "h")] + \
+        [(n, "p") for u, n in second["army"].items() if u in presets.SPELLS]
+    game.saved_siege = {"Main": "Battle Blimp", "Backup": "Wall Wrecker"}
     bot.backup_of = lambda: second
     said = []
     bot.alert = said.append
@@ -519,6 +532,7 @@ def test_hero_abilities_when_low(tmp_path, monkeypatch, size):
     monkeypatch.setattr(battle, "read_loot", lambda sc: dict(game.loot))
     monkeypatch.setattr(Screen, "find", lambda *a, **k: None)
     preset, start = presets.get({}, "th12-main"), bot.clock.time()
+    know_siege(game, bot, "Battle Blimp")
     battle.drop_army(bot, preset)
     battle.watch(bot, dict(game.first), start, preset)
     assert len(game.ability_health) == bot.stats["heroes"] == 3
@@ -631,6 +645,7 @@ def test_drops_top_right_and_aims_spells(tmp_path):
     game.start_base()
     spot = (800, 400)
     bot.taught.find = lambda name, sc: spot if name == "air_defense" else None
+    know_siege(game, bot, "Siege Barracks")
     battle.drop_army(bot, presets.get({}, "th16-dragons"))
     assert game.deployed_bad == 0 and all(x > 800 and y < 460 for x, y in game.deployed)
     xs = [x for x, _ in game.deployed]
@@ -910,7 +925,7 @@ def test_leaves_early_when_end_battle_is_read_as_two_words(tmp_path, monkeypatch
     monkeypatch.setattr(battle, "leave", flaky)
     bot.go_village()
     battle.home_attack(bot, bot.preset_of("home"))
-    assert len(tries) == 2 and "so the battle ends here" in caplog.text
+    assert len(tries) == 3 and "so the battle ends here" in caplog.text      # the first base is left to ask about the siege
     safe(game)
 
 
@@ -981,3 +996,297 @@ def test_a_closed_ldplayer_is_called_closed(tmp_path, monkeypatch):
     copies[0]["running"] = True
     with pytest.raises(adb.DeviceError, match="does not answer"):
         dev.connect()
+
+
+# ------------------------------------------------------------------ the right army, in the right order
+WITCHES = [(14, "t"), (6, "t"), (3, "t"), (None, "s"), (None, "h"), (2, "p"), (4, "p")]
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1594, 900, 1.18)])
+def test_loads_its_own_army_before_the_first_attack(tmp_path, size, caplog):
+    """The game still has another army loaded. The chosen one is loaded first, and its siege machine asked once."""
+    caplog.set_level(logging.INFO)
+    game, bot = make(tmp_path, {"size": size}, stop=lambda g, b: g.attacks >= 3, walls={"home": False})
+    game.army, game.loaded = WITCHES, "?"
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.loaded == "Main" and len(bot.asked) == 1 and "Battle Blimp" in bot.asked[0]
+    assert "Lined up in" in caplog.text
+    safe(game)
+
+
+@pytest.mark.parametrize("army,siege,why", [
+    (WITCHES, "Battle Blimp", "spells on the bar are 2, 4"), (None, "Wall Wrecker", "siege machine"),
+    ([(13, "t"), (2, "t"), (1, "t"), (None, "h"), (1, "p"), (3, "p")], None, "no siege machine")])
+def test_never_attacks_with_the_wrong_army(tmp_path, army, siege, why):
+    game, bot = make(tmp_path, walls={"home": False})
+    game.army, game.saved = army or game.army, {}
+    game.siege = siege or game.siege
+    bot.confirm = lambda text, picture: False            # "Is this your Battle Blimp?" No
+    with pytest.raises(Fatal, match=why):
+        bot.run()
+    assert game.deployed == game.spells == [] and "CopyArmy" in game.links[-1]
+    safe(game)
+
+
+def test_picks_the_right_siege_machine_of_two(tmp_path):
+    """Yours and the clan's are on one card. The green arrows change it, for free."""
+    game, bot = make(tmp_path)
+    game.start_base()
+    know_siege(game, bot, "Battle Blimp")
+    game.siege, game.other_siege = "Log Launcher", "Battle Blimp"
+    battle.check_army(bot, bot.preset_of("home"))
+    assert game.siege == "Battle Blimp" and game.deployed == [] and bot.asked == []
+
+
+def test_tanks_go_first_whatever_the_bar_order_is(tmp_path):
+    game, bot = make(tmp_path)
+    army = {"Witch": 13, "Bowler": 7, "Ice Golem": 5, "Golem": 1, "Rage Spell": 4}
+    game.army = [(13, "t"), (7, "t"), (5, "t"), (1, "t"), (None, "h"), (4, "p")]
+    game.start_base()
+    for steps in ([presets.D("Witch"), presets.HEROES, presets.REST], [presets.REST], []):
+        game.start_base()
+        game.level = 0
+        battle.drop_army(bot, {**presets.get({}, "th12-main"), "army": army, "steps": steps})
+        first = {}
+        for card, when, _ in game.order:
+            first.setdefault(card, when)
+        assert max(first[2], first[3]) < min(first[0], first[1])
+
+
+def test_every_ground_army_starts_with_its_tanks():
+    for p in presets.all_presets({}) + [p for th in range(12, 20) for p in presets.build(th, every=True)]:
+        if p["village"] != "home" or presets.kind_of_army(p["army"]) == "air":
+            continue
+        order = [s["unit"] for s in presets.in_order(p["steps"], p["army"]) if s["do"] == "deploy" and s["unit"] in presets.TROOPS]
+        tanks = [u for u in p["army"] if u in presets.TANKS]
+        behind = [i for i, u in enumerate(order) if presets.role(u) == 2]
+        assert all(u in order and order.index(u) < min(behind, default=99) for u in tanks), p["name"]
+
+
+def test_drops_fully_zoomed_out_and_fast(tmp_path, monkeypatch):
+    game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    game.base_level, picked = 2, []
+    real = battle.drop_army
+
+    def drop(b, p):
+        picked.append(game.clock.time())
+        real(b, p)
+        picked.extend(game.order)
+    monkeypatch.setattr(battle, "drop_army", drop)
+    with pytest.raises(Stopped):
+        bot.run()
+    start, *order = picked
+    assert {level for _, _, level in order} == {0} and game.deployed_bad == 0
+    assert order[0][1] - start < 1.5                     # seconds from the choice of a base to the first troop
+
+
+def test_says_when_the_game_ignores_the_zoom(tmp_path, caplog):
+    game, bot = make(tmp_path)
+    game.reacts = False
+    assert bot.zoom_out() is False and "does not react" in caplog.text
+    game, bot = make(tmp_path)                           # already all the way out: that is not the same thing
+    game.level = 0
+    assert bot.zoom_out() and game.level == 0 and bot.zoom_works
+
+
+def test_stops_dropping_when_the_battle_is_gone(tmp_path):
+    """The game can throw you back to the village in the middle of a drop. Nothing is tapped there."""
+    game, bot = make(tmp_path)
+    game.start_base()
+    know_siege(game, bot, "Battle Blimp")
+    game.trees, real, taps = True, game.tap, []
+
+    def tap(x, y):
+        if game.state == "village":
+            taps.append((x, y))
+        real(x, y)
+        if len(game.deployed) == 5:
+            game.go("village")
+    game.tap = tap
+    battle.drop_army(bot, bot.preset_of("home"))
+    assert bot.drop.over and len(taps) < 20
+    safe(game)
+
+
+# ------------------------------------------------------------------ never gems, never obstacles
+def test_a_forest_full_of_obstacles_is_left_alone(tmp_path):
+    """Every empty spot in the village selects a tree here, with its Remove button showing."""
+    popups = ["talk", "star", "pack", "gemchest", "tree_q", "gems", "offer", "raided", "daily"]
+    for where in ("home", "builder"):
+        game, bot = make(tmp_path, {"place": where, "popups": popups}, stop=lambda g, b: g.attacks >= 1, mode=where)
+        game.trees = True
+        with pytest.raises(Stopped):
+            bot.run()
+        assert not game.popups
+        safe(game)
+
+
+def test_remove_and_priced_buttons_are_never_pressed(tmp_path):
+    game, bot = make(tmp_path)
+    bot.shot()
+    pressed = []
+    game.tap = lambda x, y: pressed.append((x, y))
+    for word in ("Remove", "Remove Obstacle", "Buy", "Finish Now"):
+        assert bot.tap_text(Text(word, 900, 850, 120, 40, 1.0)) is False
+    assert not pressed
+    game, bot = make(tmp_path, {"popups": ["gemchest"]})
+    sc = Screen(game.draw())
+    x0, y0, x1, y1 = sc.space.box(900, 780, 60, 40, "c")
+    assert costs(sc, Text("Open", x0, y0, x1 - x0, y1 - y0, 1.0))
+    assert bot.go_village() == "home" and not game.popups
+    safe(game)
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1594, 900, 1.18)])
+@pytest.mark.parametrize("place", ["home", "builder"])
+def test_opens_free_chests(tmp_path, size, place):
+    game, bot = make(tmp_path, {"size": size, "place": place, "popups": ["star", "pack", "star"]})
+    assert bot.go_village() == place and not game.popups and game.pack == 4
+    safe(game)
+
+
+# ------------------------------------------------------------------ whose settings are these?
+def setup_world(tmp_path, monkeypatch, answers, **game):
+    """A manager with one emulator. answers = what the person says to each kind of question."""
+    monkeypatch.setenv("COCMACRO_DATA", str(tmp_path))
+    m = Manager(lambda *a, **k: None, lambda *a: [])
+    g, b = make(tmp_path, game)
+    m.workers["a"] = w = Worker({"id": "a", "name": "A"}, m)
+    asked = []
+
+    def run(where="home"):
+        """Only the account check, like at the start of a run."""
+        b.accounts, b.cfg, b.preset_of, b.confirm = Accounts(m, "a"), m.profile("a"), m.preset_for("a"), confirm
+        w.state = "running"
+        asked.clear()
+        b.go_village()
+        account.check(b, where)
+        return list(asked)
+
+    def confirm(text, picture, kind="yesno", levels=(), guess=None, done=lambda: None):
+        asked.append(kind)
+        answers.setdefault("texts", []).append(text)
+        if kind == "level":
+            return answers.get("level") or guess
+        if kind == "attacks":
+            m.set_profile("a", {"setup_done": True, **answers.get("pick", {})})
+            b.cfg = m.profile("a")
+            assert done()
+            return done()
+        return True
+    w.bot = b
+    return m, g, run
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1594, 900, 1.18), (1280, 720)])
+def test_setup_asks_once_for_each_account(tmp_path, monkeypatch, size):
+    m, game, run = setup_world(tmp_path, monkeypatch, answers := {}, size=size)
+    assert run() == ["level", "attacks", "army"]         # 280 in the camps: Town Hall 12 is suggested
+    assert m.profiles.view() == [{"id": "p1", "name": "Chief", "tag": "#2PYLQG8R", "th": 12, "bh": 0}]
+    m.set_profile("a", {"loot": {"gold": [777, 0]}, "locked": {"home": ["Dragon Rider"]}})
+    assert run() == [] and game.windows == 1             # known: straight on
+    m.profiles.taught("a").add_siege("Battle Blimp", np.zeros((75, 80, 3), np.uint8))
+    game.name, game.tag, game.hall, game.camp = "Other One", "#PQ0LYRC2", 16, ("320/320", "11/11")
+    answers["level"] = 16                                # 320 fits 15 and 16, so nothing is suggested
+    assert run() == ["level", "attacks", "army"]
+    prof = m.profile("a")
+    assert presets.get({}, prof["preset"]["home"])["level"] == 16 and prof["locked"]["home"] == []
+    assert prof["loot"] == config.DEFAULTS["loot"] and m.profiles.taught("a").sieges() == []
+    game.name, game.hall = "Chief", 12                   # and back: its own settings return by themselves
+    assert run() == []
+    prof = m.profile("a")
+    assert prof["preset"]["home"] == "th12-main" and prof["loot"]["gold"] == [777, 0] and prof["locked"]["home"] == ["Dragon Rider"]
+    safe(game)
+
+
+def test_setup_after_a_town_hall_upgrade(tmp_path, monkeypatch):
+    m, game, run = setup_world(tmp_path, monkeypatch, {})
+    run()
+    game.hall, game.camp, game.hall_text = 13, ("300/300", "11/11"), True
+    assert run() == ["level", "attacks", "army"]
+    assert len(m.profiles.all) == 1 and presets.get({}, m.profile("a")["preset"]["home"])["level"] == 13
+
+
+def test_another_levels_army_is_never_used(tmp_path, monkeypatch):
+    m, game, run = setup_world(tmp_path, monkeypatch, {"pick": {"preset": {"home": "th12-simple"}}})
+    run()
+    m.set_profile("a", {"preset": {"home": "th16-main"}})       # picked by mistake
+    assert "level" in run() and presets.get({}, m.profile("a")["preset"]["home"])["level"] == 12
+    m, game, run = setup_world(tmp_path / "2", monkeypatch, {"level": 12})
+    game.camp = ("320/320", "11/11")                     # more than Town Hall 12 can have
+    with pytest.raises(Fatal, match="more than Town Hall 12"):
+        run()
+    game, bot = make(tmp_path, {"army": None})
+    game.camp = ("320/320", "11/11")
+    with pytest.raises(Fatal, match="camps hold 320"):
+        bot.run()
+    assert game.deployed == []
+
+
+def test_builder_base_account(tmp_path, monkeypatch):
+    m, game, run = setup_world(tmp_path, monkeypatch, {"level": 9}, place="builder")
+    assert run("builder") == ["level"] and run("builder") == []
+    game.name = "Chief Two"                              # renamed in the game: the tag still tells
+    assert run("builder") == [] and len(m.profiles.all) == 1
+    game.name, game.tag = "Other One", "#PQ0LYRC2"
+    assert run("builder") == ["level"]
+
+
+def test_answers_reach_the_right_question(tmp_path):
+    game, bot = make(tmp_path)
+    w = Worker.__new__(Worker)
+    w.bot, real = bot, Bot.confirm.__get__(bot)
+
+    def answer(n, value):
+        sleep = bot.clock.sleep
+
+        def once(s):
+            sleep(s)
+            w.answer(n, value)
+        bot.clock.sleep = once
+    answer(1, True)
+    assert real("Is it?", None) is True
+    answer(1, True)                                      # a late second click on the old question changes nothing
+    left = iter([None, None, "changed"])
+    assert real("Attack?", None, kind="army", done=lambda: next(left)) == "changed"
+    answer(3, 14)
+    assert real("Which?", None, kind="level", levels=[13, 14]) == 14
+
+
+def test_profiles_page_and_old_settings(tmp_path, monkeypatch):
+    """Settings from before profiles become one profile for each emulator. Then every button of the page."""
+    monkeypatch.setenv("COCMACRO_DATA", str(tmp_path))
+    (tmp_path / "taught").mkdir()
+    (tmp_path / "taught" / "loot_cart.png").write_bytes(b"x")
+    (tmp_path / "settings.json").write_text(json.dumps({
+        "app": {"adb": "", "ld_dir": ""}, "last": [{"id": "a", "name": "LDPlayer"}, {"id": "b", "name": "Alt"}],
+        "profiles": {"a": {"loot": {"gold": [777, 0]}}, "b": {"mode": "builder"}}, "next_collect": {"a": {"home": 5}},
+        "on_backup": {"b": True}}))
+    (tmp_path / "stats.json").write_text(json.dumps({"a": {"attacks": 9}}))
+    m = Manager(lambda *a, **k: None, lambda *a: [])
+    for m in (m, Manager(lambda *a, **k: None, lambda *a: [])):      # also after a restart
+        assert [p["name"] for p in m.profiles.view()] == ["LDPlayer", "Alt"]
+        assert m.profile("a")["loot"]["gold"] == [777, 0] and m.profile("b")["mode"] == "builder"
+        assert m.profiles.of("a")["stats"] == {"attacks": 9} and m.profiles.of("a")["next_collect"] == {"home": 5}
+        assert m.profiles.of("b")["on_backup"] and m.profiles.taught("b").have() == ["loot_cart"]
+    m.change_profile("a", "new", name="Friend")
+    assert m.profile("a") == config.DEFAULTS and m.profiles.taught("a").have() == []
+    m.change_profile("a", "copy", "p1", "Twin")
+    assert m.profile("a")["loot"]["gold"] == [777, 0] and m.profiles.of("a")["tag"] == ""
+    m.change_profile("a", "rename", "p3", "<Best> friend")
+    m.change_profile("a", "pick", "p3")
+    assert m.view()["workers"][0]["profile"] == "p3" and m.view()["profiles"][2]["name"] == "Best friend"
+    for do, pid, why in (("delete", "p3", "uses this"), ("delete", "p2", "uses this"), ("pick", "p9", "gone"), ("rename", "p1", "name")):
+        with pytest.raises(ValueError, match=why):
+            m.change_profile("a", do, pid)
+    m.workers["a"].state = "running"
+    with pytest.raises(ValueError, match="Stop"):
+        m.change_profile("a", "pick", "p1")
+    m.change_profile("a", "delete", "p1")
+    assert len(m.profiles.all) == 3
+
+
+def test_close_names_do_not_share_a_profile(tmp_path):
+    assert account.similar("aheriez", "aheriezi") and not account.similar("mike1", "mike2") and not account.similar("", "")
+    assert account.read_tag([Text("#2PYLQGBR", 0, 0, 1, 1, 1.0)]) == "#2PYLQG8R" and account.read_tag([Text("#1 Clan", 0, 0, 1, 1, 1.0)]) == ""

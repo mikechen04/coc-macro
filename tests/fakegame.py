@@ -50,6 +50,13 @@ class FakeGame:
         self.camps = "htttttt"                          # Builder Base: hero and six camps
         self.saved, self.loaded, self.camp = {"Main": self.army}, "Main", ("280/280", "11/11")
         self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
+        self.siege, self.other_siege, self.swapping = "Battle Blimp", None, False     # on the bar, and the clan's one
+        self.saved_siege = {}                           # army name: its siege machine
+        self.level, self.base_level, self.reacts = 2, 1, True      # zoom steps left until all the way out; a new base starts at 1
+        self.trees = False                              # everything empty in the village is an obstacle
+        self.tree = False                               # one is selected: its Remove button shows
+        self.name, self.tag, self.hall, self.windows = "Chief", "#2PYLQG8R", 12, 0      # the account, and its profile
+        self.hall_text = False                          # the profile also says "Town Hall 12"
         self.open = True
         self.label = "Battle"                           # the village's button; "Attack!" before October 2026
         self.menu, self.ranked_started = "normal", 0    # attack menu: normal, swapped (Ranked on top) or ranked_only
@@ -77,11 +84,24 @@ class FakeGame:
 
     def zoom_out(self, times=2):
         self.zooms += 1
+        self.clock.now += 0.3 * times
+        if self.zoom and self.reacts:
+            self.level = max(0, self.level - times)
         return self.zoom
+
+    def zoom_in(self):
+        self.level += self.reacts
+        return self.zoom
+
+    def other_zoom(self):
+        return False
 
     def swipe(self, a, b, ms=0):
         if self.state == "build":
             self.scroll = max(0, min(1, self.scroll + (1 if b[1] < a[1] else -1)))
+
+    def open_link(self, url):
+        self.links.append(url)
 
     def back(self):
         if self.state == "village":
@@ -93,6 +113,7 @@ class FakeGame:
 
     def taps(self, pts, gap=0):
         for p in pts:
+            self.clock.now += 0.05 + gap
             self.tap(*p)
 
     def screenshot(self):
@@ -133,7 +154,8 @@ class FakeGame:
 
     def start_base(self):
         self.go("scout")
-        self.sel = None
+        self.order = []                                 # (card, when, zoom) of everything dropped on this base
+        self.sel, self.swapping, self.level = None, False, self.base_level if self.place == "home" else 0
         if self.place == "home":
             self.first = dict(self.bases[self.base_i % len(self.bases)])
             self.loot = dict(self.first)
@@ -169,8 +191,14 @@ class FakeGame:
         gem_row = 234 if self.place == "home" else 171
         if s == "village" and self.near(x, y, 1720, gem_row, 150, 30):
             self.gems_spent += 1
+        elif s == "village" and self.tree and self.near(x, y, 960, 890, 70, 70, "c"):
+            self.obstacles_removed += 1
         elif s == "village":
-            if self.near(x, y, 105, 1010, 90, 90):
+            self.tree = False
+            if self.near(x, y, 84, 105, 60, 60, "lt"):
+                self.windows += 1
+                self.go("profile")
+            elif self.near(x, y, 105, 1010, 90, 90):
                 self.go("attack_menu" if self.place == "home" else "builder_menu")
             elif self.near(x, y, 1815, 975, 60, 60):
                 self.scroll = 0
@@ -179,11 +207,18 @@ class FakeGame:
                 self.collected += 1
             elif self.near(x, y, *((420, 945) if self.place == "home" else (1530, 130)), 70, 60):
                 self.go("sailing")
+            else:
+                self.tree = self.trees
         elif s == "attack_menu":
             normal, ranked = self.menu_y()
             if ranked and self.near(x, y, 273, ranked, 170, 40, "lb"):
                 self.ranked_started += 1
             self.go("army" if normal and self.near(x, y, 273, normal, 170, 40, "lb") else "village")
+        elif s == "profile":
+            if self.near(x, y, 1762, 147, 30, 30):
+                self.go("village")
+            elif self.near(x, y, 960, 800, 200, 60):
+                self.gems_spent += 1                    # any button in there is wrong
         elif s == "recipes":
             for i, name in enumerate(self.saved):
                 if self.near(x, y, 1050, 260 + 80 * i, 200, 30, "cc"):
@@ -193,6 +228,7 @@ class FakeGame:
         elif s == "recipe_q":
             if self.near(x, y, 1133, 668, 140, 50):
                 self.loaded, self.army = self.wanted, self.saved[self.wanted]
+                self.siege = self.saved_siege.get(self.wanted, self.siege)
             self.go("army")
         elif s == "army":
             if self.near(x, y, 1140, 155, 30, 30, "cc"):
@@ -223,7 +259,7 @@ class FakeGame:
             self.tap_battle(x, y)
         elif s == "end_q":
             if self.near(x, y, 1133, 668, 140, 50):
-                self.finish()
+                self.finish() if self.order or self.place == "builder" else self.go("village")    # nothing dropped: no attack
             elif self.near(x, y, 785, 668, 140, 50):
                 self.state = "battle"
         elif s == "results" and self.near(x, y, 960, 912, 160, 60):
@@ -287,6 +323,13 @@ class FakeGame:
             fill = tuple(int(v) for v in rnd.integers(0, 255, 3))
             self.rect(x + dx, y + dy, w, w, (90, 90, 90) if locked else fill, "cc", 5)
 
+    def siege_art(self, cx, cy, name):
+        rnd, s = np.random.default_rng(sum(map(ord, name))), self.sp.s
+        for _ in range(12):
+            dx, dy, w = rnd.integers(-38, 28), rnd.integers(-38, 22), rnd.integers(8, 24)
+            self.d.rectangle((cx + dx * s, cy + dy * s, cx + (dx + w) * s, cy + (dy + w * 0.7) * s),
+                             fill=tuple(int(v) for v in rnd.integers(0, 255, 3)))
+
     def hero_health(self, i):
         """Each hero loses health at its own speed."""
         return max(0.0, 1 - (self.clock.time() - self.landed[i]) / (30 + 6 * i))
@@ -294,6 +337,8 @@ class FakeGame:
     def outside(self, x, y):
         px = (x - self.sp.w / 2) / self.sp.map + 960
         py = y / self.sp.map
+        if self.level and self.place == "home":         # zoomed in: the base is bigger
+            px, py = 960 + (px - 960) / (1 + 0.25 * self.level), 525 + (py - 525) / (1 + 0.25 * self.level)
         if self.place == "builder":
             return ((px - 960) / 450) ** 2 + ((py - 470) / 280) ** 2 > 1 and 60 < py < 880
         return abs(px - 974) / 734 + abs(py - 525) / (515 if py < 525 else 580) > 1.0
@@ -305,9 +350,18 @@ class FakeGame:
         if self.near(x, y, 115, 848, 110, 40):
             self.state = "end_q"
             return
+        if self.swapping and abs(y - sp.y(800)) < 50 * sp.s:
+            i = next(i for i, c in enumerate(self.cards) if c[1] == "s")
+            if abs(x - self.card_x(i)) < 54 * sp.s:
+                self.siege, self.other_siege = self.other_siege, self.siege
+                self.swapping = False
+            return
         if y > sp.y(900):
             for i in range(len(self.cards)):
                 if abs(x - self.card_x(i)) < 54 * sp.s:
+                    if self.cards[i][1] == "s" and self.other_siege and y > sp.y(1030) and x > self.card_x(i):
+                        self.swapping = not self.swapping
+                        return
                     self.sel = i
                     if self.cards[i][0] == 0:
                         self.abilities += 1
@@ -325,6 +379,7 @@ class FakeGame:
         if self.place == "home":
             self.landed[self.sel] = self.clock.time()
         (self.spells if c[1] == "p" else self.deployed).append((x, y))
+        self.order.append((self.sel, self.clock.time(), self.level))
         if self.state == "scout":
             self.go("battle")
 
@@ -333,15 +388,22 @@ class FakeGame:
         self.t0 -= 2
 
     POPUP_OK = {"raided": (960, 700), "daily": (960, 830), "offer": (1615, 155), "gems": (1360, 250),
-                "reload": (960, 640), "device": (960, 640), "exit": (785, 668), "news": (1615, 155)}
+                "reload": (960, 640), "device": (960, 640), "exit": (785, 668), "news": (1615, 155),
+                "star": (960, 817), "gemchest": (1360, 250), "tree_q": (785, 668)}
 
     def tap_popup(self, x, y):
         p = self.popups[0]
         if p == "talk":
             self.popups.pop(0)
-        elif self.near(x, y, *self.POPUP_OK[p], 70 if p in ("offer", "gems", "news") else 140, 45, "c"):
+        elif p == "pack":                               # three taps open it, one more closes what was in it
+            self.pack = getattr(self, "pack", 0) + 1
+            if self.pack == 4:
+                self.popups.pop(0)
+        elif p == "tree_q" and self.near(x, y, 1133, 668, 140, 50):
+            self.obstacles_removed += 1
+        elif self.near(x, y, *self.POPUP_OK[p], 70 if p in ("offer", "gems", "news", "gemchest") else 140, 45, "c"):
             self.popups.pop(0)
-        elif p in ("offer", "gems") and self.near(x, y, 960, 800, 200, 60, "c"):
+        elif p in ("offer", "gems", "gemchest") and self.near(x, y, 960, 800, 200, 60, "c"):
             self.gems_spent += 1
         elif p == "exit" and self.near(x, y, 1133, 668, 140, 50):
             self.quits += 1
@@ -412,6 +474,9 @@ class FakeGame:
     def village(self, dim=1.0):
         res = self.res[self.place]
         self.d.rectangle((0, 0, *self.size), fill=(96, 140, 60) if self.place == "home" else (40, 70, 90))
+        w, h, f = *self.size, 0.3 * (1 + 0.25 * self.level)
+        self.d.polygon([(w / 2 - w * f, h / 2), (w / 2, h / 2 - h * f), (w / 2 + w * f, h / 2), (w / 2, h / 2 + h * f)],
+                       fill=(40, 60, 40) if self.place == "home" else (90, 90, 130))
         for i, (k, v) in enumerate(res.items()):
             if self.bars:
                 left, y, s = self.sp.x(1650 if k == "dark" else 1568), (48 + 62 * i) * self.sp.s, self.sp.s
@@ -430,7 +495,12 @@ class FakeGame:
         self.rect(1815, 975, 116, 125, tuple(int(c * dim) for c in (240, 180, 30)))
         self.text("Build", 1815, 1018, 32, dim=dim)
         self.text(f"{self.builders}/5", 1776, 868, 30, dim=dim)
-        self.text("Loot Cart Collect" if False else "Chief", 235, 60, 30, dim=dim)
+        self.text(self.name, 235, 70, 30, anchor="lt", dim=dim)
+        self.rect(84, 105, 123, 123, (205, 195, 160), "lt")
+        rnd = np.random.default_rng(self.hall)
+        for _ in range(10):
+            self.rect(84 + rnd.integers(-35, 35), 118 + rnd.integers(-25, 25), rnd.integers(12, 34), rnd.integers(12, 34),
+                      tuple(int(v * dim) for v in rnd.integers(20, 230, 3)), "lt", 3)
         if self.full_bubbles:
             self.bubble(900, 400, (250, 205, 20))
             self.bubble(1100, 600, (205, 30, 190))
@@ -473,8 +543,21 @@ class FakeGame:
                 self.text(f"selected Walls for {total} {self.pay.title()}?", 960, 510, 30, (60, 60, 60))
                 self.button("Cancel", 785, 668, 260, 90, (240, 150, 40))
                 self.button("Okay", 1133, 668, 260, 90)
+            if self.tree and s == "village":
+                self.button("", 960, 890, 130, 130, (150, 140, 110), "c")
+                self.text("Remove", 960, 930, 25, anchor="c")
+                self.text("25 000", 950, 853, 22, anchor="c")
             if self.popups and s == "village":
                 self.draw_popup(self.popups[0])
+        elif s == "profile":
+            self.rect(960, 540, 1700, 900, (225, 225, 215))
+            self.close(1762, 147)
+            self.text("My Profile", 960, 155, 40)
+            self.text(self.name, 500, 260, 36)
+            self.text(self.tag, 500, 320, 30)
+            if self.hall_text:
+                self.text(f"Town Hall {self.hall}", 900, 260, 30)
+            self.button("Change name  500", 960, 800, 400, 90)
         elif s == "recipe_q":
             self.rect(960, 520, 900, 440, (225, 225, 215))
             self.text("Use Army Recipe?", 960, 360, 44)
@@ -556,7 +639,8 @@ class FakeGame:
         self.d.rectangle((0, 0, w, h), fill=(100, 145, 65))
         sp = self.sp
         if self.place == "home":
-            pts = [world.pt(974 + dx * 700, 525 + dy * 490, "cc") for dx, dy in ((-1, 0), (0, -1), (1, 0), (0, 1))]
+            f = 1 + 0.25 * self.level
+            pts = [world.pt(974 + dx * 700 * f, 525 + dy * 490 * f, "cc") for dx, dy in ((-1, 0), (0, -1), (1, 0), (0, 1))]
             self.d.polygon(pts, fill=(140, 130, 90))
             self.text("Available Loot:", 130, 90, 28)
             for y, k in ((128, "gold"), (176, "elixir"), (224, "dark")):
@@ -575,7 +659,7 @@ class FakeGame:
             late = self.age() > 25
             self.button("End Battle" if late else "Surrender", 115, 848, 175, 50, RED, size=28)
         self.d.rectangle((0, sp.y(905), w, h), fill=(40, 40, 45))
-        colours = {"t": (200, 60, 60), "s": (190, 120, 40), "h": (60, 90, 220), "p": (150, 60, 210), "o": (60, 160, 90),
+        colours = {"t": (200, 60, 60), "s": (40, 175, 190), "h": (60, 90, 220), "p": (150, 60, 210), "o": (60, 160, 90),
                    "x": (120, 120, 120)}
         for i in range(len(self.cards), len(self.cards) + 3):        # empty slots: only an outline
             x, s = self.card_x(i), sp.s
@@ -587,6 +671,13 @@ class FakeGame:
             if n <= 0 and k != "x" and (self.place == "builder" or k == "h"):           # stays coloured: its ability can be used
                 fill = tuple(c // 2 for c in colours[k])
             self.d.rectangle(box, fill=fill, outline=(245, 245, 245), width=max(2, round(3 * s)))
+            if k == "s" and n > 0:
+                self.siege_art(x, sp.y(980), self.siege)
+                if self.other_siege:
+                    self.d.rectangle((x + 2 * s, sp.y(1034), x + 46 * s, sp.y(1060)), fill=(110, 190, 40))
+                if self.swapping:
+                    self.d.rectangle((x - 54 * s, sp.y(725), x + 54 * s, sp.y(875)), fill=colours["s"])
+                    self.siege_art(x, sp.y(787), self.other_siege)
             if k == "h" and i in getattr(self, "landed", {}) and self.place == "home" and self.health_bars:
                 hp = self.hero_health(i)
                 self.d.rectangle((x - 46 * s, sp.y(1040), x + 46 * s, sp.y(1050)), fill=(25, 25, 25))
@@ -623,6 +714,21 @@ class FakeGame:
             self.text("RELOAD", *self.POPUP_OK[p], 34)
         elif p == "exit":
             self.text("Confirm Exit", 960, 400, 44)
+            self.button("Cancel", 785, 668, 260, 90, (240, 150, 40))
+            self.button("Okay", 1133, 668, 260, 90)
+        elif p == "star":
+            self.text("Star Bonus!", 960, 205, 48)
+            self.text("Your loot is in the Treasury", 960, 420, 30, (60, 60, 60))
+            self.button("Okay", *self.POPUP_OK[p])
+        elif p == "pack":
+            self.text("Snack Pack", 960, 205, 48)
+            self.text("Tap to open" if getattr(self, "pack", 0) < 3 else "Tap to continue", 960, 780, 40)
+        elif p == "gemchest":
+            self.text("Treasure Chest", 960, 250, 40)
+            self.button("Open  50", 960, 800, 300, 90)
+            self.close(*self.POPUP_OK[p], "c")
+        elif p == "tree_q":
+            self.text("Remove Tree?", 960, 400, 44)
             self.button("Cancel", 785, 668, 260, 90, (240, 150, 40))
             self.button("Okay", 1133, 668, 260, 90)
         elif p == "talk":

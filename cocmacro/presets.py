@@ -268,7 +268,7 @@ AIR = [("dragon", "Dragons", "Dragon", 12, 0.9, ("Balloon", "Baby Dragon")),
        ("baby", "Baby Dragons", "Baby Dragon", 12, 0.9, ("Balloon", "Minion"))]
 # Main troops and tanks of the easy ground armies on clashprogress.com (TH12 Zap Witches, TH16 Root Rider Spam).
 GROUND = [("root", "Root Riders and Valkyries", "Root Rider", 15, 0.7, ("Valkyrie",)),
-          ("witch", "Witches and Golems", "Witch", 12, 0.6, ("Golem", "Giant")),
+          ("witch", "Witches and Golems", "Witch", 12, 0.6, ("Golem", "Ice Golem", "Giant")),
           ("valk", "Valkyries and Golems", "Valkyrie", 12, 0.6, ("Golem", "Wizard")),
           ("bowler", "Bowlers and Golems", "Bowler", 12, 0.6, ("Golem", "Giant")),
           ("pekka", "P.E.K.K.As and Wizards", "P.E.K.K.A", 12, 0.65, ("Wizard",)),
@@ -280,6 +280,29 @@ BUILT_SPELLS = {"clone": {"Clone Spell": 3, "Rage Spell": 1}, "air": {"Rage Spel
                 "ground": {"Jump Spell": 1, "Rage Spell": 2, "Healing Spell": 2, "Freeze Spell": 1}}
 FLIES = {"Balloon", "Dragon", "Minion", "Baby Dragon", "Lava Hound", "Electro Dragon", "Inferno Dragon", "Dragon Rider",
          "Ice Hound", "Super Dragon", "Rocket Balloon", "Super Minion"}
+
+
+# Who goes in first when an army has no step for a troop: tanks take the hits, the fragile ones stay behind them.
+TANKS = ("Golem", "Ice Golem", "Lava Hound", "Ice Hound", "Electro Titan", "Super Giant", "Giant", "P.E.K.K.A",
+         "Root Rider", "Yeti")
+BEHIND = ("Witch", "Super Witch", "Wizard", "Super Wizard", "Bowler", "Super Bowler", "Healer", "Druid", "Thrower",
+          "Archer", "Super Archer", "Headhunter")
+
+
+def role(unit):
+    """0 = tank, 1 = in between or unknown, 2 = behind the others."""
+    return 0 if unit in TANKS else 2 if unit in BEHIND else 1
+
+
+def in_order(steps, army):
+    """The same steps, with every tank that has no step of its own put in front of the first other ground troop."""
+    own = {s.get("unit") for s in steps}
+    first = next((i for i, s in enumerate(steps) if s["do"] in ("heroes", "rest") or s["do"] == "deploy" and
+                  s["unit"] in TROOPS and s["unit"] not in FLIES and role(s["unit"])), None)
+    if first is None or kind_of_army(army) == "air":
+        return steps
+    extra = [D(u) for u in TANKS if u in army and u not in own]
+    return [*steps[:first], *extra, *([W(2.5)] if extra else []), *steps[first:]]
 
 
 def built_units():
@@ -309,7 +332,7 @@ def build(level, locked=(), every=False):
             extra = [u for u in (*rest, *SMALL[kind]) if u not in locked]
             for u, k in fill(top - n * TROOPS[core][0], extra, TROOPS).items():
                 army[u] = army.get(u, 0) + k
-            tanks = [u for u in rest if u in ("Golem", "Giant") and u in army]
+            tanks = [u for u in rest if u in ("Golem", "Ice Golem", "Giant") and u in army]
             siege = next((s for s, th in SIEGE_ORDER[kind] if s not in locked and level >= th), None)
             if siege:
                 army[siege] = 1
