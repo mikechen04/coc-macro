@@ -47,7 +47,7 @@ def window(m, url):
     """Its own window. Closing it hides it next to the clock, so the macro keeps going."""
     import webview
     win = webview.create_window("Clash Macro", url, width=1180, height=820, min_size=(900, 620),
-                                background_color="#25272c")
+                                background_color="#fff6f9")
     state = {"quit": False, "told": False}
 
     def show():

@@ -7,23 +7,99 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-token="__TOKEN__">
-<nav aria-label="Pages">
-  <h1>Clash Macro</h1>
-  <button data-page="dash">Dashboard</button>
-  <button data-page="attacks">Attacks</button>
-  <button data-page="settings">Settings</button>
-  <button data-page="emus">Emulators</button>
-  <button data-page="teach">Teach</button>
-</nav>
-<main>
-  <header>
+<header id="top">
+<svg id="branch" viewBox="0 0 620 300" width="620" height="300" aria-hidden="true">
+<symbol id="f1" viewBox="-26 -26 52 52" overflow="visible"><g fill="#fff4f8" stroke="#f6b6cc" stroke-width=".8"><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(0)"/><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(72)"/><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(144)"/><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(216)"/><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(288)"/></g><circle r="6.5" fill="#f6b6cc"/><g stroke="#c8406f" stroke-width=".9" stroke-linecap="round"><path d="M0 0V-10" transform="rotate(36)"/><path d="M0 0V-10" transform="rotate(108)"/><path d="M0 0V-10" transform="rotate(180)"/><path d="M0 0V-10" transform="rotate(252)"/><path d="M0 0V-10" transform="rotate(324)"/></g><g fill="#c8406f"><circle r="1.5" cy="-11" transform="rotate(36)"/><circle r="1.5" cy="-11" transform="rotate(108)"/><circle r="1.5" cy="-11" transform="rotate(180)"/><circle r="1.5" cy="-11" transform="rotate(252)"/><circle r="1.5" cy="-11" transform="rotate(324)"/><circle r="2.4"/></g></symbol>
+<symbol id="f2" viewBox="-26 -26 52 52" overflow="visible"><g fill="#fcd3e0" stroke="#f29bb8" stroke-width=".8"><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(0)"/><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(72)"/><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(144)"/><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(216)"/><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(288)"/></g><circle r="6.5" fill="#f29bb8"/><g stroke="#b8325f" stroke-width=".9" stroke-linecap="round"><path d="M0 0V-10" transform="rotate(36)"/><path d="M0 0V-10" transform="rotate(108)"/><path d="M0 0V-10" transform="rotate(180)"/><path d="M0 0V-10" transform="rotate(252)"/><path d="M0 0V-10" transform="rotate(324)"/></g><g fill="#b8325f"><circle r="1.5" cy="-11" transform="rotate(36)"/><circle r="1.5" cy="-11" transform="rotate(108)"/><circle r="1.5" cy="-11" transform="rotate(180)"/><circle r="1.5" cy="-11" transform="rotate(252)"/><circle r="1.5" cy="-11" transform="rotate(324)"/><circle r="2.4"/></g></symbol>
+<symbol id="f3" viewBox="-26 -26 52 52" overflow="visible"><g fill="#f7b4ca" stroke="#e9839f" stroke-width=".8"><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(0)"/><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(72)"/><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(144)"/><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(216)"/><path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="rotate(288)"/></g><circle r="6.5" fill="#e9839f"/><g stroke="#a02850" stroke-width=".9" stroke-linecap="round"><path d="M0 0V-10" transform="rotate(36)"/><path d="M0 0V-10" transform="rotate(108)"/><path d="M0 0V-10" transform="rotate(180)"/><path d="M0 0V-10" transform="rotate(252)"/><path d="M0 0V-10" transform="rotate(324)"/></g><g fill="#a02850"><circle r="1.5" cy="-11" transform="rotate(36)"/><circle r="1.5" cy="-11" transform="rotate(108)"/><circle r="1.5" cy="-11" transform="rotate(180)"/><circle r="1.5" cy="-11" transform="rotate(252)"/><circle r="1.5" cy="-11" transform="rotate(324)"/><circle r="2.4"/></g></symbol>
+<g opacity=".45"><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(587 25) rotate(25)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(566 61) rotate(32)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(522 47) rotate(60)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(421 77) rotate(28)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(405 107) rotate(69)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(320 120) rotate(28)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(179 172) rotate(49)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(131 237) rotate(58)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(442 56) rotate(0)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(417 51) rotate(64)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(396 23) rotate(41)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(368 130) rotate(15)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(378 168) rotate(49)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(306 205) rotate(68)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(556 128) rotate(2)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(557 192) rotate(10)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(482 188) rotate(43)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(569 240) rotate(62)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(246 96) rotate(8)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(258 76) rotate(22)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(222 85) rotate(60)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(443 228) rotate(66)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(471 234) rotate(11)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(548 83) rotate(67)"/><use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(633 136) rotate(21)"/></g>
+<g fill="#6b4048"><path d="M636 2 618 12 600 22 581 30 562 37 543 44 524 50 504 55 484 61 463 66 442 72 420 78 397 85 374 93 349 103 324 113 299 125L301 131 327 119 352 109 376 101 399 93 422 87 444 81 465 76 486 71 507 66 527 61 547 55 566 49 586 42 605 34 625 25 644 14Z"/><path d="M298.7 125.3 289.6 129.7 280.7 133.9 272.1 137.8 263.6 141.7 255.2 145.5 246.8 149.5 238.3 153.6 229.7 158.0 221.0 162.7 212.0 167.9 202.7 173.6 193.0 179.9 182.9 186.9 172.3 194.8 161.1 203.5 149.4 213.2L150.6 214.8 162.5 205.3 173.8 196.8 184.5 189.2 194.7 182.4 204.4 176.3 213.7 170.9 222.7 166.0 231.5 161.5 240.1 157.4 248.6 153.6 257.1 149.9 265.6 146.3 274.2 142.6 283.0 138.9 292.0 134.9 301.3 130.7Z"/><path d="M501.3 61.3 492.2 57.1 483.8 53.1 475.9 49.4 468.5 45.9 461.5 42.7 454.8 39.7 448.4 36.9 442.3 34.4 436.2 32.1 430.3 30.0 424.3 28.0 418.3 26.3 412.1 24.7 405.8 23.3 399.1 22.1 392.2 21.0L391.8 23.0 398.7 24.3 405.2 25.8 411.5 27.4 417.5 29.2 423.3 31.1 429.1 33.2 434.9 35.6 440.7 38.1 446.7 40.8 452.9 43.8 459.4 47.0 466.3 50.4 473.6 54.1 481.4 58.0 489.7 62.2 498.7 66.7Z"/><path d="M417.4 76.6 412.2 86.2 407.7 95.4 403.9 104.2 400.4 112.6 397.4 120.8 394.5 128.8 391.8 136.6 389.0 144.3 386.1 152.0 382.9 159.7 379.3 167.6 375.2 175.7 370.5 184.1 365.0 192.7 358.6 201.8 351.2 211.4L352.8 212.6 360.4 203.2 367.1 194.2 372.8 185.5 377.9 177.2 382.2 169.1 386.1 161.2 389.6 153.4 392.7 145.7 395.8 138.0 398.7 130.3 401.8 122.5 405.1 114.5 408.7 106.3 412.7 97.7 417.3 88.8 422.6 79.4Z"/><path d="M541 55 543 67 543 79 543 90 542 101 541 112 539 123 537 134 535 145 533 155 530 166 529 178 527 189 526 200 525 212 526 224 527 236L529 236 528 224 528 212 529 200 530 189 532 178 535 167 537 156 540 146 542 135 545 124 547 113 549 102 550 90 550 79 550 67 549 55Z"/><path d="M300.5 126.1 293.6 124.2 287.0 122.2 280.7 120.0 274.7 117.8 268.8 115.5 263.1 113.1 257.5 110.8 252.0 108.5 246.6 106.2 241.1 104.1 235.6 102.1 230.0 100.3 224.3 98.6 218.4 97.2 212.4 96.1 206.1 95.3L205.9 96.7 212.1 97.7 218.0 99.0 223.8 100.5 229.4 102.3 234.8 104.3 240.2 106.4 245.6 108.6 251.0 111.0 256.4 113.5 261.9 115.9 267.6 118.4 273.4 120.9 279.5 123.3 285.9 125.7 292.5 127.9 299.5 129.9Z"/><path d="M532.7 148.5 526.5 153.9 520.7 159.0 515.1 163.8 509.7 168.4 504.5 172.9 499.5 177.3 494.6 181.8 489.8 186.5 485.1 191.4 480.4 196.7 475.7 202.3 471.0 208.4 466.2 215.1 461.4 222.5 456.5 230.7 451.4 239.6L452.6 240.4 457.9 231.5 462.9 223.5 467.9 216.3 472.7 209.7 477.5 203.7 482.2 198.3 486.9 193.2 491.7 188.5 496.6 184.0 501.5 179.6 506.6 175.3 511.9 171.0 517.3 166.5 523.1 161.8 529.0 156.9 535.3 151.5Z"/></g>
+<use href="#f2" x="-21" y="-21" width="42" height="42" transform="translate(563 41) rotate(48)"/>
+<use href="#f2" x="-18" y="-18" width="36" height="36" transform="translate(600 29) rotate(18)"/>
+<use href="#f3" x="-21" y="-21" width="42" height="42" transform="translate(592 51) rotate(63)"/>
+<use href="#f2" x="-18" y="-18" width="36" height="36" transform="translate(566 21) rotate(68)"/>
+<use href="#f3" x="-15" y="-15" width="30" height="30" transform="translate(548 67) rotate(0)"/>
+<use href="#f1" x="-24" y="-24" width="48" height="48" transform="translate(524 52) rotate(68)"/>
+<use href="#f3" x="-15" y="-15" width="30" height="30" transform="translate(447 86) rotate(51)"/>
+<use href="#f2" x="-15" y="-15" width="30" height="30" transform="translate(418 84) rotate(11)"/>
+<use href="#f1" x="-18" y="-18" width="36" height="36" transform="translate(381 105) rotate(68)"/>
+<use href="#f2" x="-24" y="-24" width="48" height="48" transform="translate(364 89) rotate(51)"/>
+<use href="#f1" x="-21" y="-21" width="42" height="42" transform="translate(346 115) rotate(60)"/>
+<use href="#f1" x="-24" y="-24" width="48" height="48" transform="translate(260 151) rotate(43)"/>
+<use href="#f2" x="-24" y="-24" width="48" height="48" transform="translate(205 166) rotate(67)"/>
+<use href="#f1" x="-21" y="-21" width="42" height="42" transform="translate(152 207) rotate(24)"/>
+<use href="#f3" x="-24" y="-24" width="48" height="48" transform="translate(157 229) rotate(3)"/>
+<use href="#f1" x="-21" y="-21" width="42" height="42" transform="translate(450 47) rotate(2)"/>
+<use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(468 36) rotate(19)"/>
+<use href="#f1" x="-18" y="-18" width="36" height="36" transform="translate(426 38) rotate(36)"/>
+<use href="#f2" x="-21" y="-21" width="42" height="42" transform="translate(393 36) rotate(31)"/>
+<use href="#f1" x="-24" y="-24" width="48" height="48" transform="translate(407 19) rotate(63)"/>
+<use href="#f3" x="-15" y="-15" width="30" height="30" transform="translate(372 14) rotate(32)"/>
+<use href="#f3" x="-18" y="-18" width="36" height="36" transform="translate(412 128) rotate(55)"/>
+<use href="#f2" x="-15" y="-15" width="30" height="30" transform="translate(394 144) rotate(52)"/>
+<use href="#f3" x="-18" y="-18" width="36" height="36" transform="translate(375 171) rotate(26)"/>
+<use href="#f3" x="-18" y="-18" width="36" height="36" transform="translate(404 173) rotate(27)"/>
+<use href="#f1" x="-18" y="-18" width="36" height="36" transform="translate(361 226) rotate(44)"/>
+<use href="#f2" x="-18" y="-18" width="36" height="36" transform="translate(332 206) rotate(40)"/>
+<use href="#f1" x="-18" y="-18" width="36" height="36" transform="translate(552 135) rotate(24)"/>
+<use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(532 132) rotate(30)"/>
+<use href="#f1" x="-18" y="-18" width="36" height="36" transform="translate(523 150) rotate(33)"/>
+<use href="#f1" x="-24" y="-24" width="48" height="48" transform="translate(533 180) rotate(55)"/>
+<use href="#f3" x="-24" y="-24" width="48" height="48" transform="translate(556 180) rotate(16)"/>
+<use href="#f2" x="-18" y="-18" width="36" height="36" transform="translate(508 180) rotate(2)"/>
+<use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(517 256) rotate(45)"/>
+<use href="#f1" x="-21" y="-21" width="42" height="42" transform="translate(545 243) rotate(64)"/>
+<use href="#f3" x="-21" y="-21" width="42" height="42" transform="translate(526 216) rotate(24)"/>
+<use href="#f2" x="-15" y="-15" width="30" height="30" transform="translate(272 103) rotate(13)"/>
+<use href="#f1" x="-15" y="-15" width="30" height="30" transform="translate(242 119) rotate(70)"/>
+<use href="#f1" x="-24" y="-24" width="48" height="48" transform="translate(234 94) rotate(24)"/>
+<use href="#f1" x="-18" y="-18" width="36" height="36" transform="translate(218 108) rotate(26)"/>
+<use href="#f1" x="-18" y="-18" width="36" height="36" transform="translate(198 97) rotate(36)"/>
+<use href="#f3" x="-15" y="-15" width="30" height="30" transform="translate(490 196) rotate(7)"/>
+<use href="#f2" x="-18" y="-18" width="36" height="36" transform="translate(469 215) rotate(9)"/>
+<use href="#f2" x="-15" y="-15" width="30" height="30" transform="translate(461 249) rotate(50)"/>
+<use href="#f2" x="-24" y="-24" width="48" height="48" transform="translate(447 223) rotate(65)"/>
+<use href="#f2" x="-21" y="-21" width="42" height="42" transform="translate(442 242) rotate(26)"/>
+<use href="#f1" x="-21" y="-21" width="42" height="42" transform="translate(574 75) rotate(5)"/>
+<use href="#f1" x="-18" y="-18" width="36" height="36" transform="translate(618 42) rotate(52)"/>
+<use href="#f2" x="-24" y="-24" width="48" height="48" transform="translate(609 121) rotate(47)"/>
+<use href="#f1" x="-24" y="-24" width="48" height="48" transform="translate(596 106) rotate(21)"/>
+<path d="M194 181q4 10 2 18" stroke="#8f5a55" stroke-width="1.6" fill="none"/><ellipse cx="196" cy="203" rx="5" ry="7.5" fill="#ee91ae"/>
+<path d="M418 28q4 10 2 18" stroke="#8f5a55" stroke-width="1.6" fill="none"/><ellipse cx="420" cy="50" rx="5" ry="7.5" fill="#ee91ae"/>
+<path d="M377 176q4 10 2 18" stroke="#8f5a55" stroke-width="1.6" fill="none"/><ellipse cx="379" cy="198" rx="5" ry="7.5" fill="#ee91ae"/>
+<path d="M529 189q4 10 2 18" stroke="#8f5a55" stroke-width="1.6" fill="none"/><ellipse cx="531" cy="211" rx="5" ry="7.5" fill="#ee91ae"/>
+<path d="M230 101q4 10 2 18" stroke="#8f5a55" stroke-width="1.6" fill="none"/><ellipse cx="232" cy="123" rx="5" ry="7.5" fill="#ee91ae"/>
+<path d="M472 209q4 10 2 18" stroke="#8f5a55" stroke-width="1.6" fill="none"/><ellipse cx="474" cy="231" rx="5" ry="7.5" fill="#ee91ae"/>
+<path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="translate(250 236) rotate(20) scale(.6)" fill="#f7b4ca"/>
+<path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="translate(120 150) rotate(70) scale(.6)" fill="#f7b4ca"/>
+<path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="translate(330 262) rotate(130) scale(.6)" fill="#f7b4ca"/>
+<path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="translate(90 250) rotate(200) scale(.6)" fill="#f7b4ca"/>
+<path d="M0 0C-8-4-13-13-9-20-7-24-3-25 0-21 3-25 7-24 9-20 13-13 8-4 0 0Z" transform="translate(430 280) rotate(40) scale(.6)" fill="#f7b4ca"/>
+</svg>
+<div id="petals" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="wrap">
+  <div class="bar">
+    <h1><svg viewBox="-26 -26 52 52" width="28" height="28" aria-hidden="true"><use href="#f3" x="-26" y="-26" width="52" height="52"/></svg>Clash Macro</h1>
+    <nav aria-label="Pages">
+      <button data-page="dash">Dashboard</button>
+      <button data-page="attacks">Attacks</button>
+      <button data-page="settings">Settings</button>
+      <button data-page="emus">Emulators</button>
+      <button data-page="teach">Teach</button>
+    </nav>
+  </div>
+  <div class="now">
     <div id="picker" role="tablist" aria-label="Emulator"></div>
+    <div class="status"><p id="sub"></p><p id="now"></p></div>
     <div class="run">
       <button id="start" class="main">Start</button>
       <button id="pause">Pause</button>
       <button id="stop">Stop</button>
     </div>
-  </header>
+  </div>
+</div>
+</header>
+<main>
   <p id="error" class="error" role="alert" hidden></p>
   <section id="page"></section>
 </main>
