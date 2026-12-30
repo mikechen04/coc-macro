@@ -55,6 +55,8 @@ class FakeGame:
         self.level, self.base_level, self.reacts = 2, 1, True      # zoom steps left until all the way out; a new base starts at 1
         self.trees = False                              # everything empty in the village is an obstacle
         self.tree = False                               # one is selected: its Remove button shows
+        self.name, self.tag, self.hall, self.windows = "Chief", "#2PYLQG8R", 12, 0      # the account, and its profile
+        self.hall_text = False                          # the profile also says "Town Hall 12"
         self.open = True
         self.label = "Battle"                           # the village's button; "Attack!" before October 2026
         self.menu, self.ranked_started = "normal", 0    # attack menu: normal, swapped (Ranked on top) or ranked_only
@@ -193,7 +195,10 @@ class FakeGame:
             self.obstacles_removed += 1
         elif s == "village":
             self.tree = False
-            if self.near(x, y, 105, 1010, 90, 90):
+            if self.near(x, y, 84, 105, 60, 60, "lt"):
+                self.windows += 1
+                self.go("profile")
+            elif self.near(x, y, 105, 1010, 90, 90):
                 self.go("attack_menu" if self.place == "home" else "builder_menu")
             elif self.near(x, y, 1815, 975, 60, 60):
                 self.scroll = 0
@@ -209,6 +214,11 @@ class FakeGame:
             if ranked and self.near(x, y, 273, ranked, 170, 40, "lb"):
                 self.ranked_started += 1
             self.go("army" if normal and self.near(x, y, 273, normal, 170, 40, "lb") else "village")
+        elif s == "profile":
+            if self.near(x, y, 1762, 147, 30, 30):
+                self.go("village")
+            elif self.near(x, y, 960, 800, 200, 60):
+                self.gems_spent += 1                    # any button in there is wrong
         elif s == "recipes":
             for i, name in enumerate(self.saved):
                 if self.near(x, y, 1050, 260 + 80 * i, 200, 30, "cc"):
@@ -485,7 +495,12 @@ class FakeGame:
         self.rect(1815, 975, 116, 125, tuple(int(c * dim) for c in (240, 180, 30)))
         self.text("Build", 1815, 1018, 32, dim=dim)
         self.text(f"{self.builders}/5", 1776, 868, 30, dim=dim)
-        self.text("Loot Cart Collect" if False else "Chief", 235, 60, 30, dim=dim)
+        self.text(self.name, 235, 70, 30, anchor="lt", dim=dim)
+        self.rect(84, 105, 123, 123, (205, 195, 160), "lt")
+        rnd = np.random.default_rng(self.hall)
+        for _ in range(10):
+            self.rect(84 + rnd.integers(-35, 35), 118 + rnd.integers(-25, 25), rnd.integers(12, 34), rnd.integers(12, 34),
+                      tuple(int(v * dim) for v in rnd.integers(20, 230, 3)), "lt", 3)
         if self.full_bubbles:
             self.bubble(900, 400, (250, 205, 20))
             self.bubble(1100, 600, (205, 30, 190))
@@ -534,6 +549,15 @@ class FakeGame:
                 self.text("25 000", 950, 853, 22, anchor="c")
             if self.popups and s == "village":
                 self.draw_popup(self.popups[0])
+        elif s == "profile":
+            self.rect(960, 540, 1700, 900, (225, 225, 215))
+            self.close(1762, 147)
+            self.text("My Profile", 960, 155, 40)
+            self.text(self.name, 500, 260, 36)
+            self.text(self.tag, 500, 320, 30)
+            if self.hall_text:
+                self.text(f"Town Hall {self.hall}", 900, 260, 30)
+            self.button("Change name  500", 960, 800, 400, 90)
         elif s == "recipe_q":
             self.rect(960, 520, 900, 440, (225, 225, 215))
             self.text("Use Army Recipe?", 960, 360, 44)

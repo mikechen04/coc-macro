@@ -1,4 +1,4 @@
-# Clash Macro
+# Sakura Macro
 
 Farms Clash of Clans on LDPlayer 14 or 9 (or another Android emulator) while you do something else. It
 looks at the emulator's screen and taps, like a person would. It never touches the game's files,
@@ -26,10 +26,10 @@ memory or network traffic.
    Settings > System > Developer options.
 2. **The game:** set the language to English.
 3. **The macro:** open the [Actions tab](../../actions), click the newest green run, download
-   `ClashMacro-windows`, unzip it and run `ClashMacro.exe`. Windows may warn you because the file is
+   `SakuraMacro-windows`, unzip it and run `SakuraMacro.exe`. Windows may warn you because the file is
    not signed. You need to be signed in to GitHub to download it.
    **Updating:** unzip the new version next to the old folder. If there is exactly one old folder there, it copies
-   your settings by itself. Otherwise, copy the old `data` folder next to the new `ClashMacro.exe`.
+   your settings by itself. Otherwise, copy the old `data` folder next to the new `SakuraMacro.exe`.
    To run from source instead, install Python 3.10 or newer and double-click `start.bat`.
 4. **Attacks page:** pick your Town Hall, untick what you have not unlocked, set your camps under **Army space** and press
    **Use** on an army. Open its **Details**, press **Send army to game**, and save it in the game with the name `Main`.
@@ -37,8 +37,10 @@ memory or network traffic.
    Each run starts by loading `Main`. Before anything is dropped, the numbers on the troop bar and the siege machine must
    match the army you picked. If they do not, it loads the army again or stops and tells you. The first time it sees a
    siege machine, it shows you the picture and asks if it is the right one.
-   To see pictures of the troops, press **Open pictures folder** and save them there with the troop's name, like
-   `dragon.png` or `rage.png`. The macro comes without pictures, because the game's art belongs to Supercell.
+   The macro also remembers which account and Town Hall your settings are for. If it sees another one, it asks you a few
+   questions first and keeps separate settings for each account.
+   Each troop has a small drawing. To use your own pictures, press **Open pictures folder** and save them there with
+   the troop's name, like `dragon.png` or `rage.png`. The game's own art is not included, because it belongs to Supercell.
 5. **Teach page:** press **Show what the macro sees**. If the numbers and buttons have boxes around
    them, reading works. Then teach it the boat if you want the macro to sail between villages, and
    the Loot Cart, Elixir Cart and Clock Tower if you want those used. Optional: an enemy Air Defense

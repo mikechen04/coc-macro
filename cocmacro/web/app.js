@@ -33,6 +33,9 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $("#toast").classList.remove("on"), 3800);
 }
+/* Changes the page only where something is new, so a running macro does not make it flicker. */
+const put = (e, text) => { if (e.textContent !== text) e.textContent = text; };
+const press = (seg, b) => { for (const x of seg.children) x.setAttribute("aria-pressed", String(x === b)); };
 const act = f => async (...a) => { try { await f(...a); } catch (e) { toast(e.message); } };
 const me = () => state.workers.find(w => w.id === cur);
 
@@ -47,7 +50,7 @@ function field(label, help, ctl, wide) {
 const toggle = (path, label, help, after) => field(label, help, el("input", {type: "checkbox", class: "switch", id: "t-" + path,
   checked: read(path), "aria-label": label, on: {change: async e => {
     await save(nest(path, e.target.checked));
-    if (after) { draw(); document.getElementById("t-" + path)?.focus(); }
+    if (after) { draw(); document.getElementById("t-" + path)?.focus({preventScroll: true}); }
   }}}));
 const number = (path, label, step = 1, auto = false) => {     // auto: 0 means the macro notices by itself, shown as an empty box
   const shown = () => auto && !read(path) ? "" : read(path);
@@ -62,8 +65,8 @@ function slider(path, label, min, max, step, show) {
 function choice(path, label, options, after) {
   const seg = el("div", {class: "seg", role: "group", "aria-label": label});
   for (const [v, name] of options) seg.append(el("button", {"aria-pressed": String(read(path) === v), on: {click: async e => {
+    press(seg, e.target);
     await save(nest(path, v));
-    for (const b of seg.children) b.setAttribute("aria-pressed", String(b === e.target));
     if (after) after();
   }}}, name));
   return seg;
@@ -105,48 +108,69 @@ function dash() {
   const seg = el("div", {class: "seg", role: "group", "aria-label": "Which numbers"}, [[false, "This session"], [true, "All time"]].map(([v, name]) =>
     el("button", {"aria-pressed": String(total === v), on: {click: e => {
       total = v;
-      for (const b of e.target.parentElement.children) b.setAttribute("aria-pressed", String(b === e.target));
+      press(seg, e.target);
       live();
     }}}, name)));
   return [el("div", {class: "head"}, village(), seg), el("dl", {class: "loot", id: "loot"}), el("dl", {class: "facts", id: "facts"}),
     card("Log", el("ul", {id: "log"}))];
 }
+/* A question from the macro. It waits for the answer, so this shows on every page. */
+async function ask(q) {
+  const box = $("#ask"), sig = q ? cur + "/" + q.id : "";
+  if ((box.dataset.sig || "") === sig) return;
+  box.dataset.sig = sig;
+  box.hidden = !q;
+  prof = await api("profile", {id: cur});            // the setup can change the settings
+  level.home = level.builder = null;
+  await loadBook(); draw();
+  if (!q) return;
+  const say = answer => ({on: {click: act(async () => { await api("answer", {id: cur, question: q.id, answer}); })}});
+  const open = el("button", {class: "main", on: {click: () => $('[data-page="attacks"]').click()}}, "Open Attacks");
+  const pick = el("select", {"aria-label": q.text}, q.guess ? null : el("option", {value: ""}, "Pick one"), q.levels.map(n => el("option", {value: n, selected: n === q.guess}, n)),
+    el("option", {value: 0}, "Another level"));
+  box.replaceChildren(el("div", {class: "row", style: "justify-content:start"}, q.image ? el("img", {src: q.image, alt: "What the macro sees", width: 96}) : null, el("p", {}, q.text)),
+    el("div", {class: "row gap", style: "justify-content:start"}, ...{
+      yesno: () => [el("button", {class: "main", ...say(true)}, "Yes"), el("button", say(false), "No")],
+      level: () => [pick, el("button", {class: "main", on: {click: act(async () => {
+        if (pick.value === "") throw new Error("Pick your level first");
+        await api("answer", {id: cur, question: q.id, answer: +pick.value}); })}}, "Next")],
+      army: () => [el("button", {class: "main", ...say(true)}, "Attack with it"), el("button", say(false), "Pick another")],
+      attacks: () => [open],
+    }[q.kind]()));
+}
 let lastLog = "";
 function live() {
   const w = me();
   $("#start").disabled = !w || w.state === "running" || w.state === "stopping";
-  $("#start").textContent = w && w.state === "paused" ? "Resume" : "Start";
+  put($("#start"), w && w.state === "paused" ? "Resume" : "Start");
   $("#pause").disabled = !w || w.state !== "running";
   $("#stop").disabled = !w || !["running", "paused"].includes(w.state);
   $("#error").hidden = !w || !w.error;
-  $("#error").textContent = w ? w.error : "";
-  const q = w && w.question, asked = q ? cur + q.text + q.image.length : "";
-  if ($("#ask").dataset.sig !== asked) {
-    $("#ask").dataset.sig = asked;
-    $("#ask").hidden = !q;
-    const say = yes => ({on: {click: act(async () => { await api("answer", {id: cur, yes}); })}});
-    $("#ask").replaceChildren(...(q ? [el("div", {class: "row", style: "justify-content:start"}, el("img", {src: q.image, alt: "The card in the game", width: 96}),
-      el("p", {}, q.text)), el("div", {class: "row gap", style: "justify-content:start"}, el("button", {class: "main", ...say(true)}, "Yes"), el("button", say(false), "No"))] : []));
-  }
+  put($("#error"), w ? w.error : "");
+  ask(w && w.question);
   const sig = JSON.stringify(state.workers.map(x => [x.id, x.name, x.state, x.id === cur]));
   if ($("#picker").dataset.sig !== sig) {
     $("#picker").dataset.sig = sig;
     $("#picker").replaceChildren(...state.workers.map(x => el("button", {role: "tab", "aria-selected": String(x.id === cur),
       on: {click: () => pickWorker(x.id)}}, el("span", {class: "dot " + x.state}), x.name)));
   }
-  document.body.className = (page === "dash" ? "dash " : "") + (w ? w.state : "");
-  $("#sub").textContent = w ? {running: "Running", paused: "Paused", stopping: "Stopping", stopped: "Not running"}[w.state] : "";
-  $("#now").textContent = !w ? "No emulator yet" : w.action || (w.state !== "stopped" ? "Working" : w.online ? "Ready to start"
-    : w.kind === "LDPlayer" ? "LDPlayer is closed. Start opens it." : "Not connected. Open the emulator first.");
-  $("#now").title = $("#now").textContent;
+  put($("#now"), !w ? "No emulator yet" : w.state === "paused" ? "Paused" : w.state === "stopping" ? "Stopping" : w.action || (w.state === "running" ? "Working" : w.online ? "Ready to start"
+    : w.kind === "LDPlayer" ? "LDPlayer is closed. Start opens it." : "Not connected. Open the emulator first."));
+  if ($("#now").title !== $("#now").textContent) $("#now").title = $("#now").textContent;
   $("#picker").hidden = state.workers.length < 2;
   if (page !== "dash" || !w || !$("#loot")) return;
   const s = total ? w.total : w.stats, seconds = total ? w.total.seconds : w.seconds, hours = Math.max(seconds / 3600, 1 / 60);
   const row = (name, v, sub, color) => el("div", color ? {style: "--c:" + color} : {}, el("dt", {}, name), el("dd", {}, v, sub ? el("small", {}, sub) : null));
   const loot = (name, k, color) => row(name, short(s[k] || 0), short(Math.round((s[k] || 0) / hours)) + " an hour", color);
-  $("#loot").replaceChildren(loot("Gold", "gold", "#e8b02e"), loot("Elixir", "elixir", "#d65fd0"), loot("Dark elixir", "dark", "#4b3a63"));
+  const shown = JSON.stringify([total, s, Math.floor(seconds / 60)]);
+  if ($("#loot").dataset.shown === shown) return logs(w);
+  $("#loot").dataset.shown = shown;
+  $("#loot").replaceChildren(loot("Gold", "gold", "#e8b02e"), loot("Elixir", "elixir", "#d65fd0"), loot("Dark elixir", "dark", "#8f78c4"));
   $("#facts").replaceChildren(row("Time", clock(seconds)), row("Attacks", fmt(s.attacks)), row("Walls", fmt(s.walls)),
     ...(!total && s.heroes != null ? [row("Heroes last attack", s.heroes)] : []));
+  logs(w);
+}
+function logs(w) {
   const key = cur + w.log.length + (w.log.at(-1)?.t || "");
   if (key !== lastLog || !$("#log").children.length) {
     lastLog = key;
@@ -187,7 +211,7 @@ function spaces(th) {
         const n = Math.max(low, Math.min(top[k], Math.round(raw) || low));
         await save({space: {[k]: n === top[k] ? -1 : n}});
         await loadBook(); draw();
-        document.getElementById(id)?.focus();
+        document.getElementById(id)?.focus({preventScroll: true});
       });
       range.oninput = () => out.value = range.value;
       range.onchange = () => set(+range.value, range.id);
@@ -210,6 +234,16 @@ function second() {
       auto ? el("button", {on: {click: act(async () => { await api("army", {id: cur, preset: auto.id}); toast(`Sent to the game. Save it there as ${prof.armies.backup}.`); })}}, "Send to game") : null)),
     name("main", "Main army's name in the game"), name("backup", "Backup army's name in the game"));
 }
+/* Your own picture of a unit if there is one, or else our drawing of it. */
+function picture(u) {
+  if (book.pictures?.[u]) return el("img", {src: "pictures/" + encodeURIComponent(book.pictures[u]), alt: "", class: "pic"});
+  const e = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  e.setAttribute("viewBox", "0 0 48 48");
+  e.setAttribute("class", "pic");
+  e.setAttribute("aria-hidden", "true");
+  e.innerHTML = Object.hasOwn(ICONS, u) ? ICONS[u] : "";
+  return e;
+}
 /* The list of units to tick. What is not ticked gets swapped for something else in every army. */
 function unlocks(here) {
   const locked = new Set(prof.locked.home), all = {...book.units.troops, ...book.units.sieges, ...book.units.spells};
@@ -218,11 +252,11 @@ function unlocks(here) {
     on ? locked.delete(u) : locked.add(u);
     await save({locked: {home: [...locked]}});
     await loadBook(); draw();
-    document.getElementById("u-" + u)?.focus();
+    document.getElementById("u-" + u)?.focus({preventScroll: true});
   });
   const list = el("div", {class: "ticks"}, Object.keys(all).filter(u => inUse.has(u)).map(u => el("label", {},
     el("input", {type: "checkbox", id: "u-" + u, checked: !locked.has(u), on: {change: e => set(u, e.target.checked)}}),
-    book.pictures?.[u] ? el("img", {src: "pictures/" + encodeURIComponent(book.pictures[u]), alt: "", loading: "lazy"}) : null, el("span", {}, u))));
+    picture(u), el("span", {}, u))));
   const own = [el("button", {on: {click: act(async () => { const r = await api("pictures", {}); toast("Put pictures named like dragon.png or rage.png in " + r.folder); })}}, "Open pictures folder"),
     el("button", {on: {click: act(async () => { await loadBook(); draw(); })}}, "Refresh pictures")];
   const recalc = el("button", {on: {click: act(async () => {
@@ -250,7 +284,7 @@ function showCard(p, v) {
   return el("div", {class: "card army" + (on ? " on" : "")},
     el("div", {class: "row"}, el("h2", {}, p.name), on ? el("span", {class: "tag"}, "In use")
       : el("button", {on: {click: async () => { await save(nest("preset." + v, p.id)); draw(); }}, "aria-label": "Use " + p.name}, "Use")),
-    home ? el("ul", {class: "units"}, Object.entries(p.army).map(([u, n]) => el("li", {}, el("b", {}, n), " " + u))) : el("p", {class: "gap"}, p.fill),
+    home ? el("ul", {class: "units"}, Object.entries(p.army).map(([u, n]) => el("li", {}, picture(u), el("span", {}, el("b", {}, n), " " + u)))) : el("p", {class: "gap"}, p.fill),
     changed.length ? el("p", {class: "tag gap"}, changed.join(". ")) : null,
     fold(p.id, "Details", "", el("div", {class: "gap"}, facts.map(f => el("p", {}, f)), p.note ? el("p", {}, p.note) : null,
         el("p", {class: "dim", style: "overflow-wrap:anywhere"}, "Source: " + p.source)),
@@ -425,7 +459,7 @@ function draw() {
     el("button", {class: "main", on: {click: () => go("emus")}}, "Go to Emulators"))] : PAGES[page]()));
   live();
 }
-function go(p) { page = p; editing = null; draw(); document.body.scrollTop = document.documentElement.scrollTop = 0; }
+function go(p) { page = p; editing = null; draw(); $("main").scrollTop = 0; }
 async function loadBook() { book = await api("presets", {id: cur}); }
 async function pickWorker(id) {
   cur = id || null; prof = null; editing = null; shot = box = null; level = {home: null, builder: null};
@@ -434,6 +468,18 @@ async function pickWorker(id) {
   draw();
 }
 for (const b of document.querySelectorAll("nav button")) b.onclick = () => go(b.dataset.page);
+/* Dark unless you pick light. Kept with the program's own settings. */
+function paint() {
+  const dark = document.documentElement.dataset.theme !== "light";
+  $("#theme").textContent = dark ? "Light mode" : "Dark mode";
+}
+$("#theme").onclick = act(async () => {
+  const theme = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+  document.documentElement.dataset.theme = theme;
+  paint();
+  app = await api("app", {set: {theme}});
+});
+paint();
 for (const k of ["start", "pause", "stop"]) $("#" + k).onclick = act(async () => { await api(k, {id: cur}); await poll(); });
 async function poll() {
   state = await api("state");

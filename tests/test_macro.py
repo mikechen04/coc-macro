@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+import shutil
 import subprocess
 import urllib.error
 import urllib.request
@@ -8,9 +9,10 @@ import urllib.request
 import numpy as np
 import pytest
 
-from cocmacro import adb, battle, config, presets, walls
+from cocmacro import account, adb, battle, config, presets, walls
 from cocmacro.bot import Bot, Fatal, Stopped
-from cocmacro.manager import Manager
+from cocmacro.manager import Accounts, Manager, Worker
+from cocmacro.profiles import Profiles
 from cocmacro.screens import classify, costs, village
 from cocmacro.server import make_server
 from cocmacro.shell import clean_hotkeys, parse_hotkey
@@ -729,6 +731,9 @@ def test_window_server(tmp_path, monkeypatch):
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{srv.server_port}/{path}") as r:
             return r.read()
     assert get("pictures/dragon.png") == b"picture" and b"<html" in get("")
+    assert b'data-theme="dark"' in get("")
+    assert call("app", {"set": {"theme": "light"}})["theme"] == "light" and b'data-theme="light"' in get("")
+    assert call("app", {"set": {"theme": "\"><script>"}})["theme"] == "light"
     for bad in ("pictures/../settings.json", "pictures/%2e%2e/settings.json", "pictures/%2Fetc%2Fpasswd"):
         with pytest.raises(urllib.error.HTTPError):
             get(bad)
@@ -844,6 +849,11 @@ def test_new_version_takes_over_the_settings(tmp_path):
     new = version("ClashMacro-windows (1)")
     assert config.carry_over(str(new)) == str(old)
     assert (new / "settings.json").read_text() == "main" and (new / "taught").is_dir() and old.is_dir()
+    renamed = tmp_path / "SakuraMacro-windows" / "data"      # the new name still finds a folder with the old one
+    renamed.parent.mkdir()
+    (renamed.parent / "SakuraMacro.exe").write_text("")
+    shutil.rmtree(new.parent)
+    assert config.carry_over(str(renamed)) == str(old) and (renamed / "settings.json").read_text() == "main"
     third = version("ClashMacro-windows (2)")            # two old folders can be two accounts: never guess
     assert config.carry_over(str(third)) is None and not third.exists()
 
@@ -915,7 +925,7 @@ def test_leaves_early_when_end_battle_is_read_as_two_words(tmp_path, monkeypatch
     monkeypatch.setattr(battle, "leave", flaky)
     bot.go_village()
     battle.home_attack(bot, bot.preset_of("home"))
-    assert len(tries) == 2 and "so the battle ends here" in caplog.text
+    assert len(tries) == 3 and "so the battle ends here" in caplog.text      # the first base is left to ask about the siege
     safe(game)
 
 
@@ -1119,3 +1129,149 @@ def test_opens_free_chests(tmp_path, size, place):
     game, bot = make(tmp_path, {"size": size, "place": place, "popups": ["star", "pack", "star"]})
     assert bot.go_village() == place and not game.popups and game.pack == 4
     safe(game)
+
+
+# ------------------------------------------------------------------ whose settings are these?
+def setup_world(tmp_path, monkeypatch, answers, **game):
+    """A manager with one emulator. answers = what the person says to each kind of question."""
+    monkeypatch.setenv("COCMACRO_DATA", str(tmp_path))
+    m = Manager(lambda *a, **k: None, lambda *a: [])
+    g, b = make(tmp_path, game)
+    m.workers["a"] = w = Worker({"id": "a", "name": "A"}, m)
+    asked = []
+
+    def run(where="home"):
+        """Only the account check, like at the start of a run."""
+        b.accounts, b.cfg, b.preset_of, b.confirm = Accounts(m, "a"), m.profile("a"), m.preset_for("a"), confirm
+        w.state = "running"
+        asked.clear()
+        b.go_village()
+        account.check(b, where)
+        return list(asked)
+
+    def confirm(text, picture, kind="yesno", levels=(), guess=None, done=lambda: None):
+        asked.append(kind)
+        answers.setdefault("texts", []).append(text)
+        if kind == "level":
+            return answers.get("level") or guess
+        if kind == "attacks":
+            m.set_profile("a", {"setup_done": True, **answers.get("pick", {})})
+            b.cfg = m.profile("a")
+            assert done()
+            return done()
+        return True
+    w.bot = b
+    return m, g, run
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1594, 900, 1.18), (1280, 720)])
+def test_setup_asks_once_for_each_account(tmp_path, monkeypatch, size):
+    m, game, run = setup_world(tmp_path, monkeypatch, answers := {}, size=size)
+    assert run() == ["level", "attacks", "army"]         # 280 in the camps: Town Hall 12 is suggested
+    assert m.profiles.view() == [{"id": "p1", "name": "Chief", "tag": "#2PYLQG8R", "th": 12, "bh": 0}]
+    m.set_profile("a", {"loot": {"gold": [777, 0]}, "locked": {"home": ["Dragon Rider"]}})
+    assert run() == [] and game.windows == 1             # known: straight on
+    m.profiles.taught("a").add_siege("Battle Blimp", np.zeros((75, 80, 3), np.uint8))
+    game.name, game.tag, game.hall, game.camp = "Other One", "#PQ0LYRC2", 16, ("320/320", "11/11")
+    answers["level"] = 16                                # 320 fits 15 and 16, so nothing is suggested
+    assert run() == ["level", "attacks", "army"]
+    prof = m.profile("a")
+    assert presets.get({}, prof["preset"]["home"])["level"] == 16 and prof["locked"]["home"] == []
+    assert prof["loot"] == config.DEFAULTS["loot"] and m.profiles.taught("a").sieges() == []
+    game.name, game.hall = "Chief", 12                   # and back: its own settings return by themselves
+    assert run() == []
+    prof = m.profile("a")
+    assert prof["preset"]["home"] == "th12-main" and prof["loot"]["gold"] == [777, 0] and prof["locked"]["home"] == ["Dragon Rider"]
+    safe(game)
+
+
+def test_setup_after_a_town_hall_upgrade(tmp_path, monkeypatch):
+    m, game, run = setup_world(tmp_path, monkeypatch, {})
+    run()
+    game.hall, game.camp, game.hall_text = 13, ("300/300", "11/11"), True
+    assert run() == ["level", "attacks", "army"]
+    assert len(m.profiles.all) == 1 and presets.get({}, m.profile("a")["preset"]["home"])["level"] == 13
+
+
+def test_another_levels_army_is_never_used(tmp_path, monkeypatch):
+    m, game, run = setup_world(tmp_path, monkeypatch, {"pick": {"preset": {"home": "th12-simple"}}})
+    run()
+    m.set_profile("a", {"preset": {"home": "th16-main"}})       # picked by mistake
+    assert "level" in run() and presets.get({}, m.profile("a")["preset"]["home"])["level"] == 12
+    m, game, run = setup_world(tmp_path / "2", monkeypatch, {"level": 12})
+    game.camp = ("320/320", "11/11")                     # more than Town Hall 12 can have
+    with pytest.raises(Fatal, match="more than Town Hall 12"):
+        run()
+    game, bot = make(tmp_path, {"army": None})
+    game.camp = ("320/320", "11/11")
+    with pytest.raises(Fatal, match="camps hold 320"):
+        bot.run()
+    assert game.deployed == []
+
+
+def test_builder_base_account(tmp_path, monkeypatch):
+    m, game, run = setup_world(tmp_path, monkeypatch, {"level": 9}, place="builder")
+    assert run("builder") == ["level"] and run("builder") == []
+    game.name = "Chief Two"                              # renamed in the game: the tag still tells
+    assert run("builder") == [] and len(m.profiles.all) == 1
+    game.name, game.tag = "Other One", "#PQ0LYRC2"
+    assert run("builder") == ["level"]
+
+
+def test_answers_reach_the_right_question(tmp_path):
+    game, bot = make(tmp_path)
+    w = Worker.__new__(Worker)
+    w.bot, real = bot, Bot.confirm.__get__(bot)
+
+    def answer(n, value):
+        sleep = bot.clock.sleep
+
+        def once(s):
+            sleep(s)
+            w.answer(n, value)
+        bot.clock.sleep = once
+    answer(1, True)
+    assert real("Is it?", None) is True
+    answer(1, True)                                      # a late second click on the old question changes nothing
+    left = iter([None, None, "changed"])
+    assert real("Attack?", None, kind="army", done=lambda: next(left)) == "changed"
+    answer(3, 14)
+    assert real("Which?", None, kind="level", levels=[13, 14]) == 14
+
+
+def test_profiles_page_and_old_settings(tmp_path, monkeypatch):
+    """Settings from before profiles become one profile for each emulator. Then every button of the page."""
+    monkeypatch.setenv("COCMACRO_DATA", str(tmp_path))
+    (tmp_path / "taught").mkdir()
+    (tmp_path / "taught" / "loot_cart.png").write_bytes(b"x")
+    (tmp_path / "settings.json").write_text(json.dumps({
+        "app": {"adb": "", "ld_dir": ""}, "last": [{"id": "a", "name": "LDPlayer"}, {"id": "b", "name": "Alt"}],
+        "profiles": {"a": {"loot": {"gold": [777, 0]}}, "b": {"mode": "builder"}}, "next_collect": {"a": {"home": 5}},
+        "on_backup": {"b": True}}))
+    (tmp_path / "stats.json").write_text(json.dumps({"a": {"attacks": 9}}))
+    m = Manager(lambda *a, **k: None, lambda *a: [])
+    for m in (m, Manager(lambda *a, **k: None, lambda *a: [])):      # also after a restart
+        assert [p["name"] for p in m.profiles.view()] == ["LDPlayer", "Alt"]
+        assert m.profile("a")["loot"]["gold"] == [777, 0] and m.profile("b")["mode"] == "builder"
+        assert m.profiles.of("a")["stats"] == {"attacks": 9} and m.profiles.of("a")["next_collect"] == {"home": 5}
+        assert m.profiles.of("b")["on_backup"] and m.profiles.taught("b").have() == ["loot_cart"]
+    m.change_profile("a", "new", name="Friend")
+    assert m.profile("a") == config.DEFAULTS and m.profiles.taught("a").have() == []
+    m.change_profile("a", "copy", "p1", "Twin")
+    assert m.profile("a")["loot"]["gold"] == [777, 0] and m.profiles.of("a")["tag"] == ""
+    m.change_profile("a", "rename", "p3", "<Best> friend")
+    m.change_profile("a", "pick", "p3")
+    assert m.view()["workers"][0]["profile"] == "p3" and m.view()["profiles"][2]["name"] == "Best friend"
+    for do, pid, why in (("delete", "p3", "uses this"), ("delete", "p2", "uses this"), ("pick", "p9", "gone"), ("rename", "p1", "name")):
+        with pytest.raises(ValueError, match=why):
+            m.change_profile("a", do, pid)
+    m.workers["a"].state = "running"
+    with pytest.raises(ValueError, match="Stop"):
+        m.change_profile("a", "pick", "p1")
+    m.change_profile("a", "delete", "p1")
+    assert len(m.profiles.all) == 3
+
+
+def test_close_names_do_not_share_a_profile(tmp_path):
+    assert account.similar("aheriez", "aheriezi") and not account.similar("mike1", "mike2") and not account.similar("", "")
+    assert account.read_tag([Text("#2PYLQGBR", 0, 0, 1, 1, 1.0)]) == "#2PYLQG8R" and account.read_tag([Text("#1 Clan", 0, 0, 1, 1, 1.0)]) == ""

@@ -9,7 +9,7 @@ import time
 import cv2
 import numpy as np
 
-from . import battle, walls
+from . import account, battle, walls
 from .adb import DeviceError
 from .screens import NEVER, RISKY_WORDS, SAFE_BUTTONS, classify, costs, tap_hint, village
 from .vision import Screen
@@ -64,7 +64,8 @@ class Bot:
         self.on_backup, self.want = False, None      # which army is loaded, and which one to load next
         self.army_short = False
         self.bar, self.loaded_for, self.reloaded = None, None, False     # the troop bar, checked against which army
-        self.question = None                         # {"text", "picture", "answer"}: waits for a Yes or No in the window
+        self.question, self.questions = None, 0          # waits for an answer in the window
+        self.accounts = None                         # which accounts are known, set by the manager
         self.zoom_works = False
         self.bb_ready, self.bb_icons = False, None   # Builder Base: army checked, pictures of its cards
         self.alert = self.log.warning                # the manager also shows a Windows notification
@@ -167,14 +168,20 @@ class Bot:
             return False
         return self.tap((t.cx, t.cy))
 
-    def confirm(self, text, picture):
-        """Shows a picture in the macro's window and waits for Yes or No."""
-        self.question = {"text": text, "picture": picture, "answer": None}
+    def confirm(self, text, picture, kind="yesno", levels=(), guess=None, done=lambda: None):
+        """Asks something in the macro's window and waits for the answer. `done` answers it another way, for
+        example by a change on the Attacks page. kind: yesno, level, army or attacks."""
+        self.questions += 1
+        self.question = {"id": self.questions, "text": text, "picture": picture, "kind": kind, "levels": list(levels),
+                         "guess": guess, "answer": None}
         self.do("Waiting for your answer")
         self.alert(text)
         try:
             while self.question["answer"] is None:
                 self.sleep(1)
+                other = done()
+                if other:
+                    return other
             return self.question["answer"]
         finally:
             self.question = None
@@ -640,6 +647,7 @@ class Bot:
                     if not self.travel(where):
                         raise Fatal("Could not switch villages. Sail there by hand or teach the boat on the Teach page.")
                     arrived = True
+                account.check(self, where)
                 full = self.round(where)
                 if full and (not self.cfg["walls"][where] or self.walls_done(where)):
                     self.do("Finished: storages are full")

@@ -13,9 +13,10 @@ import cv2
 
 from . import adb, config, presets
 from .bot import Bot, Fatal, Stopped
+from .profiles import Accounts, Profiles, pack
 from .screens import classify, village
 from .shell import HOTKEYS, Hotkeys
-from .vision import TEACHABLE, Screen, Taught
+from .vision import TEACHABLE, Screen
 
 COUNTED = ("attacks", "searches", "walls", "gold", "elixir", "dark", "restarts", "gem_offers_closed")
 
@@ -52,7 +53,7 @@ class Worker:
         self.log.addHandler(fh)
         self.log.propagate = False
         self.bot = self.thread = None
-        self.state, self.error = "stopped", ""
+        self.state, self.error, self.banked = "stopped", "", {}      # banked = what is already in the profile's totals
 
     def device(self):
         s = self.m.settings.data["app"]
@@ -71,39 +72,54 @@ class Worker:
         name = self.emu["name"]
         try:
             self.bot = Bot(self.device(), self.m.profile(self.emu["id"]), self.m.preset_for(self.emu["id"]),
-                           self.m.taught, self.log, os.path.join(config.data_dir(), "screens"))
+                           self.m.profiles.taught(self.emu["id"]), self.log, os.path.join(config.data_dir(), "screens"))
             self.bot.alert = self.alert
             self.bot.backup_of = lambda: self.m.backup_for(self.emu["id"])
-            self.bot.on_backup = bool(self.m.settings.data.get("on_backup", {}).get(self.emu["id"]))
-            self.bot.next_collect = self.m.settings.data.setdefault("next_collect", {}).setdefault(self.emu["id"], {})
+            self.banked = {}
+            self.wire(self.bot)
             self.bot.collected = self.m.settings.save
+            self.bot.accounts = Accounts(self.m, self.emu["id"])
             self.bot.run()
-            notify("Clash macro finished", f"{name}: {self.bot.action}")
+            notify("Sakura Macro finished", f"{name}: {self.bot.action}")
         except Stopped:
             self.log.info("Stopped")
         except (Fatal, adb.DeviceError) as e:
             self.error = str(e)
             self.log.error("%s", e)
-            notify("Clash macro stopped", f"{name}: {e}")
+            notify("Sakura Macro stopped", f"{name}: {e}")
         except Exception as e:                        # a bug: say so instead of dying silently
             self.error = f"Unexpected error: {e}"
             self.log.exception("Unexpected error")
-            notify("Clash macro stopped", f"{name}: {self.error}")
+            notify("Sakura Macro stopped", f"{name}: {self.error}")
         finally:
             self.state = "stopped"
             if self.bot:
-                self.m.settings.data.setdefault("on_backup", {})[self.emu["id"]] = self.bot.on_backup
+                self.bank()
                 self.m.settings.save()
-                self.m.add_totals(self.emu["id"], self.bot.stats)
                 self.bot.ended = time.time()
+
+    def wire(self, bot):
+        """Gives the bot what belongs to the account."""
+        prof = self.m.profiles.of(self.emu["id"])
+        bot.on_backup, bot.next_collect = prof["on_backup"], prof["next_collect"]
+        bot.taught = self.m.profiles.taught(self.emu["id"])
+
+    def bank(self):
+        """Adds what this run did since the last time to the profile's totals."""
+        prof, now = self.m.profiles.of(self.emu["id"]), {k: self.bot.stats.get(k, 0) for k in COUNTED}
+        now["seconds"] = time.time() - self.bot.stats["started"]
+        for k, v in now.items():
+            prof["stats"][k] = prof["stats"].get(k, 0) + v - self.banked.get(k, 0)
+        self.banked, prof["on_backup"] = now, self.bot.on_backup
 
     def alert(self, text):
         self.log.warning("%s", text)
-        notify("Clash macro", f"{self.emu['name']}: {text}")
+        notify("Sakura Macro", f"{self.emu['name']}: {text}")
 
-    def answer(self, yes):
-        if self.bot and self.bot.question:
-            self.bot.question["answer"] = bool(yes)
+    def answer(self, question, answer):
+        ask = self.bot.question if self.bot else None
+        if ask and ask["id"] == question:
+            ask["answer"] = int(answer) if ask["kind"] == "level" else bool(answer)
 
     def pause(self):
         if self.bot and self.state == "running":
@@ -118,27 +134,29 @@ class Worker:
     def view(self):
         b, live = self.bot, self.state != "stopped"
         stats = dict(b.stats) if b else {}
-        total = dict(self.m.totals.data.get(self.emu["id"], {}))
+        prof = self.m.profiles.of(self.emu["id"], self.emu["name"])
+        total = dict(prof["stats"])
         run_time = (time.time() if live else getattr(b, "ended", time.time())) - stats["started"] if stats else 0
         if live and stats:                            # finished runs are already in the totals
             for k in COUNTED:
-                total[k] = total.get(k, 0) + stats.get(k, 0)
-            total["seconds"] = total.get("seconds", 0) + run_time
+                total[k] = total.get(k, 0) + stats.get(k, 0) - self.banked.get(k, 0)
+            total["seconds"] = total.get("seconds", 0) + run_time - self.banked.get("seconds", 0)
         ask = b.question if b and live else None
         if ask:
-            ok, png = cv2.imencode(".png", cv2.resize(ask["picture"], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))
-            ask = {"text": ask["text"], "image": "data:image/png;base64," + base64.b64encode(png).decode()}
-        return {**self.emu, "question": ask, "state": self.state, "error": self.error, "action": b.action if b and live else "",
+            picture = ask["picture"]
+            if picture is not None:
+                picture = "data:image/png;base64," + pack(cv2.resize(picture, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))
+            ask = {**{k: ask[k] for k in ("id", "text", "kind", "levels", "guess")}, "image": picture}
+        return {**self.emu, "profile": prof["id"], "question": ask, "state": self.state, "error": self.error, "action": b.action if b and live else "",
                 "stats": stats, "seconds": run_time, "total": total, "log": list(self.lines)[-120:]}
 
 
 class Manager:
     def __init__(self, make_device=adb.Device, discover=adb.discover):
         self.make_device, self.discover = make_device, discover
-        self.settings = config.Store("settings.json", {"app": {"adb": "", "ld_dir": ""}, "profiles": {}, "last": []})
+        self.settings = config.Store("settings.json", {"app": {"adb": "", "ld_dir": ""}, "last": []})
         self.edits = config.Store("presets.json", {})
-        self.totals = config.Store("stats.json", {})
-        self.taught = Taught(os.path.join(config.data_dir(), "taught"))
+        self.profiles = Profiles(self.settings, config.Store("stats.json", {}).data)
         self.workers, self.lock = {}, threading.RLock()
         self.shots, self.ui = {}, {}
         self.current = None                           # the tab that is open: hotkeys act on it
@@ -186,10 +204,10 @@ class Manager:
 
     # --- settings
     def profile(self, wid):
-        return config.merge(config.DEFAULTS, self.settings.data["profiles"].get(wid, {}))
+        return config.merge(config.DEFAULTS, self.profiles.of(wid)["settings"])
 
     def set_profile(self, wid, new):
-        self.settings.data["profiles"][wid] = config.merge(self.profile(wid), new)
+        self.profiles.of(wid)["settings"] = config.merge(self.profile(wid), new)
         self.settings.save()
         w = self.workers.get(wid)
         if w and w.bot and w.state != "stopped":      # settings apply right away; the village needs a restart
@@ -225,12 +243,10 @@ class Manager:
             self.edits.data[pid] = {**self.edits.data.get(pid, {}), **presets.clean_edit(edit, base)}
         self.edits.save()
 
-    def add_totals(self, wid, stats):
-        t = self.totals.data.setdefault(wid, {})
-        for k in COUNTED:
-            t[k] = t.get(k, 0) + stats.get(k, 0)
-        t["seconds"] = t.get("seconds", 0) + time.time() - stats["started"]
-        self.totals.save()
+    def change_profile(self, wid, do, pid="", name=""):
+        w = self.worker(wid)
+        self.profiles.change(wid, do, pid, name, w.state != "stopped",
+                             [self.profiles.uses.get(i) for i in self.workers if i != wid])
 
     # --- looking at the screen
     def grab(self, wid):
@@ -261,9 +277,10 @@ class Manager:
     def teach(self, wid, name, box):
         if wid not in self.shots:
             raise ValueError("Take a screenshot first")
-        self.taught.save(name, self.shots[wid], box)
+        self.profiles.taught(wid).save(name, self.shots[wid], box)
 
     def view(self):
         with self.lock:
-            return {"workers": [w.view() for w in self.workers.values()], "taught": self.taught.have(),
+            return {"workers": [w.view() for w in self.workers.values()], "profiles": self.profiles.view(),
+                    "taught": self.profiles.taught(self.current).have() if self.current in self.workers else [],
                     "teachable": TEACHABLE, "hotkeys_busy": self.hotkeys.failed}

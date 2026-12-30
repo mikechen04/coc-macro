@@ -57,6 +57,8 @@ def make_server(manager, port=0):
                                                if k in ("adb", "ld_dir")})
                 if "tray" in d["set"]:
                     m.settings.data["app"]["tray"] = bool(d["set"]["tray"])
+                if d["set"].get("theme") in ("dark", "light"):
+                    m.settings.data["app"]["theme"] = d["set"]["theme"]
                 m.settings.save()
                 if "hotkeys" in d["set"]:
                     m.set_hotkeys({k: str(v) for k, v in dict(d["set"]["hotkeys"]).items() if k in HOTKEYS})
@@ -65,8 +67,11 @@ def make_server(manager, port=0):
         if path in ("start", "pause", "stop"):
             getattr(m.worker(d["id"]), path)()
             return {}
+        if path == "profiles":
+            m.change_profile(d["id"], d["do"], d.get("profile", ""), d.get("name", ""))
+            return m.view()
         if path == "answer":
-            m.worker(d["id"]).answer(d["yes"])
+            m.worker(d["id"]).answer(d["question"], d["answer"])
             return {}
         if path == "shot":
             return m.grab(d["id"])
@@ -122,7 +127,8 @@ def make_server(manager, port=0):
             with open(full, "rb") as fh:
                 body = fh.read()
             if path == "index.html":
-                body = body.replace(b"__TOKEN__", token.encode())
+                theme = b"light" if manager.settings.data["app"].get("theme") == "light" else b"dark"
+                body = body.replace(b"__TOKEN__", token.encode()).replace(b"__THEME__", theme)
             self._send(200, body, mimetypes.guess_type(full)[0] or "application/octet-stream")
 
         def do_POST(self):

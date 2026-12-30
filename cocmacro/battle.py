@@ -5,7 +5,8 @@ import re
 import cv2
 import numpy as np
 
-from .presets import SPELL_SPACE, TROOPS, in_order, kind_of, role
+from . import account
+from .presets import SPELL_SPACE, TROOP_SPACE, TROOPS, in_order, kind_of, role
 from .screens import attack_button, classify, end_button, normal_match
 from .vision import key
 
@@ -415,6 +416,11 @@ def start_search(bot):
 
 def check_full(bot, sc):
     """Tells you when the army is not full. The camps are the "x/y" with a big y, your spells the one of 11."""
+    from .bot import Fatal
+    top, level = account.camps(sc).get("troops", 0), bot.army("home")["level"]
+    if top > TROOP_SPACE[level]:
+        raise Fatal(f"Stopped: your camps hold {top} troops, but the army is for Town Hall {level}. Pick your Town Hall's army "
+                    "on the Attacks page.")
     short = []
     for t in sc.texts:
         m = re.search(r"(\d{1,3})\s*/\s*(\d{1,3})(?!\d)", t.raw)
