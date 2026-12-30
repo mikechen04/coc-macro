@@ -382,6 +382,8 @@ def test_loads_the_backup_army(tmp_path, size, saved):
     game.go("army")
     bot.want = "backup"
     if not saved:
+        battle.switch_army(bot, bot.shot())              # looks a second time before it gives up
+        game.go("army")
         with pytest.raises(Fatal, match='"Backup" could not be loaded'):
             battle.switch_army(bot, bot.shot())
         return
@@ -553,7 +555,7 @@ def test_hero_timer_without_health_bars(tmp_path):
 def test_locked_units_are_swapped():
     p = presets.get({}, "th12-main", {"home": ["Clone Spell", "Battle Blimp"]})
     assert "Clone Spell" not in p["army"] and "Battle Blimp" not in p["army"]
-    assert p["housing"] == {"troops": p["room"]["troops"], "spells": presets.SPELL_SPACE}
+    assert p["housing"] == {"troops": p["room"]["troops"], "spells": presets.SPELL_SPACE[12]}
     assert not any(s.get("unit") in ("Clone Spell", "Battle Blimp") for s in p["steps"])
 
 
@@ -866,6 +868,7 @@ def test_collects_every_6_to_8_hours_across_runs(tmp_path):
     for start, due in ((1000, True), (1000 + 3 * 3600, False), (1000 + 9 * 3600, True)):
         game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1)
         game.clock.now = bot.stats["started"] = start
+        bot.began = bot.ticks()
         bot.next_collect = kept
         with pytest.raises(Stopped):
             bot.run()

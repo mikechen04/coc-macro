@@ -7,7 +7,7 @@ import numpy as np
 
 from . import account
 from .presets import SPELL_SPACE, TROOP_SPACE, TROOPS, in_order, kind_of, role
-from .screens import attack_button, classify, end_button, normal_match
+from .screens import attack_button, blue_button, classify, end_button, normal_match
 from .vision import key
 
 LONG_WAITS = ("maintenance", "break", "other_device", "under_attack")      # they do not count as being stuck
@@ -345,7 +345,13 @@ def home_attack(bot, preset):
 def open_menu(bot):
     """Presses the village's Battle button."""
     bot.village_zoom()
-    t = attack_button(bot.shot())
+    sc = bot.shot()
+    t = attack_button(sc)
+    if not t:                                            # the menu itself, badly read, has the Ranked button near here
+        sc.add(sc.region(sc.space.box(0, 380, 560, 700, "l")))
+        t = attack_button(sc)
+        if not t and (sc.find("Find a Match", "Multiplayer", "Join Tournament") or sc.says("ranked") or blue_button(sc, BATTLE_BUTTON)):
+            return bot.sleep(1)
     bot.tap_text(t) if t else bot.tap_ref(*BATTLE_BUTTON)
     bot.sleep(1.2)
 
@@ -543,7 +549,7 @@ def search(bot, preset=None):
             continue
         if not next_btn or "gold" not in loot:
             state = classify(sc)
-            if state == "prepare" and loot and bot.clock.time() - blank > 12:
+            if state == "prepare" and loot and bot.clock.time() - blank > 18:
                 bot.save_shot("no-next")
                 raise Fatal("Stopped: this battle has no Next button, so it may not be a normal one. Nothing was dropped.")
             if state in ("unknown", "loading", "scouting", "prepare"):

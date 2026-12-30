@@ -1,10 +1,12 @@
 """Hours of pretend farming in a few minutes, with everything going wrong now and then. Not part of the test run:
 
     python tests/long_run.py [home|builder] [hours] [seed] [trouble]
+    python tests/long_run.py every [hours] [seed] [trouble]            every army, each on another screen and account
 
 The words on the screen come straight from the drawing, so only finding and deciding is tested, not the text reader."""
 
 import collections
+import concurrent.futures
 import logging
 import os
 import random
@@ -74,8 +76,9 @@ class Chaos(FakeGame):
 
     def start_base(self):
         r = self.luck
-        self.bases = [{"gold": int(r.lognormvariate(13.6, 0.7)), "elixir": int(r.lognormvariate(13.6, 0.7)),
-                       "dark": int(r.lognormvariate(8.8, 0.8))}]
+        rich = getattr(self, "rich", 1_000_000)
+        self.bases = [{"gold": int(rich * r.lognormvariate(-0.2, 0.7)), "elixir": int(rich * r.lognormvariate(-0.2, 0.7)),
+                       **({"dark": int(rich * r.lognormvariate(-5, 0.8))} if "dark" in self.res["home"] else {})}]
         super().start_base()
 
     def tap(self, x, y):
@@ -88,8 +91,9 @@ class Chaos(FakeGame):
         if self.clock.time() >= self.frozen:
             super().back()
 
-    def other_app(self):
-        return not self.open
+    def stop_game(self):
+        self.frozen = 0
+        super().stop_game()
 
 
 def know_the_words(game):
@@ -114,11 +118,14 @@ def know_the_words(game):
     vision.Screen.__init__, vision.Screen.texts, vision.Screen.region = start, property(texts), region
 
 
-def play(where="home", hours=8, seed=1, trouble=1.0, log=None, **settings):
+def play(where="home", hours=8, seed=1, trouble=1.0, log=None, game_args=None, ready=None, **settings):
     """One session, started again by its owner after every stop that has a good reason. Returns (game, bot, stops)."""
     luck, clock = random.Random(seed), Clock()
     random.seed(seed)
-    game = Chaos(clock, luck, trouble, place=where, cap=60_000_000, gold=4_000_000, elixir=4_000_000, walls=((1_500_000, 300), (2_000_000, 300)))
+    game = Chaos(clock, luck, trouble, **{"place": where, "cap": 60_000_000, "gold": 4_000_000, "elixir": 4_000_000,
+                                          "walls": ((1_500_000, 300), (2_000_000, 300)), **(game_args or {})})
+    if ready:
+        ready(game)
     know_the_words(game)
     cfg = config.merge(config.DEFAULTS, {"mode": where, "stop_after": 480, **settings})
     log = log or logging.getLogger("long")
@@ -149,7 +156,58 @@ def play(where="home", hours=8, seed=1, trouble=1.0, log=None, **settings):
     return game, bot, stops, total
 
 
-if __name__ == "__main__":
+SCREENS = [(1600, 900), (1280, 720), (1920, 1080), (2160, 1080), (960, 540), (1594, 900, 1.18), (2560, 1440), (1440, 1080)]
+KIND = {"troop": "t", "spell": "p", "siege": "s"}
+
+
+def account(p, luck):
+    """Everything of a village that owns this army: game_args, what to set on the game, and settings."""
+    size, builders = luck.choice(SCREENS), luck.choice([0, 1, 2, 5])
+    if p["village"] == "builder":
+        camps = luck.choice(["tttt", "htttt", "httttt", "htttttt"]) if p["level"] > 4 else "tttt"
+        cap = luck.choice([500_000, 1_500_000, 4_000_000])
+        return {"size": size, "cap": cap, "builders": builders}, {"camps": camps}, {"preset": {"builder": p["id"]}}
+    level = p["level"]
+    cards = [(n, KIND[presets.kind_of(u)]) for u, n in p["army"].items()]
+    heroes = 0 if level < 4 else 1 if level < 9 else 2 if level < 11 else luck.choice([1, 2, 3, 4])
+    army = ([c for c in cards if c[1] == "t"] + [c for c in cards if c[1] == "s"] + [(None, "h")] * heroes
+            + [c for c in cards if c[1] == "p"])
+    top, spells, clan = presets.TROOP_SPACE[level], presets.SPELL_SPACE[level], presets.CASTLE[level][0]
+    loot = presets.LOOT.get(level, 1_000_000)
+    has = level >= presets.DARK_FROM
+    args = {"size": size, "army": army, "dark": 5_000 if has else None, "builders": builders, "gold": loot, "elixir": loot,
+            "cap": loot * luck.choice([4, 12, 40]), "walls": tuple((loot // luck.choice([1, 4]), luck.choice([0, 20, 300])) for _ in "ab")}
+    siege = next((u for u in p["army"] if u in presets.SIEGES), "")
+    more = {"camp": (f"{top}/{top}", f"{spells}/{spells}" if spells else ""), "clan": f"{clan}/{clan}", "hall": level,
+            "siege": siege, "rich": loot}
+    return args, more, {"preset": {"home": p["id"]}, "setup_done": True, "loot": (presets.loot_for(level) or {}).get("loot", {})}
+
+
+def one(job):
+    pid, hours, seed, trouble = job
+    p = presets.get({}, pid)
+    args, more, settings = account(p, random.Random(f"{pid}{seed}"))
+    log = logging.getLogger(pid)
+    log.addHandler(logging.FileHandler(f"/tmp/long-{pid}-{seed}.log", "w"))
+    log.setLevel(logging.INFO)
+    log.propagate = False
+    try:
+        game, bot, stops, total = play(p["village"], hours, seed, trouble, log, args, lambda g: vars(g).update(more), **settings)
+    except Exception as e:
+        logging.getLogger(pid).exception("broke")
+        return f"BROKE {pid} {args['size']} {type(e).__name__}: {e}"
+    bad = game.gems_spent or game.obstacles_removed or game.quits or game.ranked_started or not total["attacks"]
+    out = f"{'BAD ' if bad else ''}{pid} {args['size']} cap {args['cap']:,} builders {args['builders']}: {total['attacks']} attacks, "
+    out += f"{game.walls_done} walls, gems {game.gems_spent}, trees {game.obstacles_removed}, quits {game.quits}, ranked {game.ranked_started}"
+    return out + "".join(f"\n    {n} x {why[:230]}" for why, n in collections.Counter(w for _, w in stops).most_common(5))
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["every"]:
+    hours, seed, trouble = [float(a) for a in (sys.argv[2:] + ["3", "1", "1"][len(sys.argv) - 2:])]
+    with concurrent.futures.ProcessPoolExecutor(3) as pool:
+        for line in pool.map(one, [(p["id"], hours, int(seed), trouble) for p in presets.all_presets({}) if not p["built"]]):
+            print(line, flush=True)
+elif __name__ == "__main__":
     where = sys.argv[1] if len(sys.argv) > 1 else "home"
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 8
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1

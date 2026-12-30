@@ -63,6 +63,14 @@ def end_button(sc: Screen):
     return sc.find("Surrender", "End Battle", box=area) or (end if end and sc.find("Battle", box=area) else None)
 
 
+def blue_button(sc: Screen, spot):
+    """True if this place is as blue as the Ranked button. The village's Battle button is yellow."""
+    x, y = sc.space.pt(*spot, "l")
+    d = int(30 * sc.space.s)
+    hsv = cv2.cvtColor(sc.patch((x - d, y - d, x + d, y + d)), cv2.COLOR_BGR2HSV)
+    return float(((hsv[..., 1] > 90) & (hsv[..., 2] > 110) & (hsv[..., 0] > 85) & (hsv[..., 0] < 130)).mean()) > 0.2
+
+
 def normal_match(sc: Screen):
     """The Find a Match button of the normal Battle card, or None if there is any doubt. Ranked has its own
     card in the same menu: its title says Ranked and its button is blue, the normal one is yellow."""

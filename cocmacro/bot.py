@@ -59,6 +59,7 @@ class Bot:
         self.failures = self.refused = 0
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
         self.switch_failed = False                       # a saved army could not be loaded at the first try
+        self.lost = 0                                    # connection problems since the last attack
         self.low = False                                 # a home village without dark elixir, so below Town Hall 7
         self.next_collect, self.collected = {}, lambda: None      # when to collect next, kept between runs
         self.notes = set()
@@ -371,7 +372,7 @@ class Bot:
         self.sleep(15)
 
     def recovered(self):
-        self.failures = 0
+        self.failures = self.lost = 0
 
     # ------------------------------------------------------------------ village chores
     def zoom_out(self, quick=False):
@@ -684,7 +685,6 @@ class Bot:
         self.log.info("Started in %s mode", "Home Village" if where == "home" else "Builder Base")
         arrived = opened = False
         problem = None                                   # what went wrong in the last round
-        lost = tries = 0                                 # since when, and how often, the emulator does not answer
         while True:
             try:
                 last, problem = problem, None
@@ -722,10 +722,8 @@ class Bot:
             except Stuck as e:                           # handled above, where a second problem is caught too
                 problem, arrived = e, False
             except DeviceError as e:
-                if not isinstance(last, DeviceError):
-                    lost, tries = self.ticks(), 0
-                tries += 1                               # once it has worked, a lost connection gets 10 minutes
-                if tries > self.cfg["safety"]["max_failures"] and (not opened or self.ticks() - lost > 600):
+                self.lost += 1
+                if self.lost > (15 if opened else 3):    # five minutes, or one when it never worked
                     raise Fatal(str(e)) from e
                 self.log.warning("Emulator problem: %s Trying again in 20 s.", e)
                 problem = e

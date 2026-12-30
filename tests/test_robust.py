@@ -188,7 +188,7 @@ def test_connection_lost_for_minutes(tmp_path):
     start = bot.clock.time()
     with pytest.raises(Fatal, match="offline"):          # but not for ever
         bot.run()
-    assert 600 < bot.clock.time() - start < 800
+    assert 280 < bot.clock.time() - start < 500
 
 
 @pytest.mark.parametrize("why", [Stuck("x"), adb.DeviceError("x")])
