@@ -67,6 +67,7 @@ class FakeGame:
         self.open = True
         self.label = "Battle"                           # the village's button; "Attack!" before October 2026
         self.menu, self.ranked_started = "normal", 0    # attack menu: normal, swapped (Ranked on top) or ranked_only
+        self.floor = (568, 690)                          # Builder Base platform: middle, half its width
         self.bb_army, self.bb_locked, self.second = None, False, "xxtt" + "tt"     # stage 2: x = dead in stage 1
 
     # ---------------------------------------------------------------- device interface
@@ -369,10 +370,11 @@ class FakeGame:
     def art(self, x, y, unit, locked=False):
         """A little picture that is different for every unit."""
         rnd = np.random.default_rng(unit[0] * 10 + unit[1] + 1)
-        self.rect(x, y, 104, 104, (120, 120, 120) if locked else tuple(int(v) for v in rnd.integers(40, 230, 3)), "cc")
+        self.rect(x, y, 104, 104, (120, 120, 120) if locked else (190, 195, 200), "cc")
         for _ in range(9):
             dx, dy, w = rnd.integers(-32, 32), rnd.integers(-32, 32), rnd.integers(10, 26)
-            fill = tuple(int(v) for v in rnd.integers(0, 255, 3))
+            r, g, b = (int(v) for v in rnd.integers(0, 255, 3))
+            fill = (60, 170 + g // 4, 50) if unit == (3, 1) and dx < 12 else (max(r, g), min(r, g), b)     # only the Baby Dragon is green
             self.rect(x + dx, y + dy, w, w, (90, 90, 90) if locked else fill, "cc", 5)
 
     def siege_art(self, cx, cy, name):
@@ -392,7 +394,8 @@ class FakeGame:
         if self.level and self.place == "home":         # zoomed in: the base is bigger
             px, py = 960 + (px - 960) / (1 + 0.25 * self.level), 525 + (py - 525) / (1 + 0.25 * self.level)
         if self.place == "builder":
-            return ((px - 960) / 450) ** 2 + ((py - 470) / 280) ** 2 > 1 and 60 < py < 880
+            on_floor = abs(px - 960) / self.floor[1] + abs(py - self.floor[0]) / (self.floor[1] * 0.742) < 1
+            return on_floor and ((px - 960) / 330) ** 2 + ((py - 560) / 230) ** 2 > 1 and 60 < py < 880
         return abs(px - 974) / 734 + abs(py - 525) / (515 if py < 525 else 580) > 1.0
 
     def tap_battle(self, x, y):
@@ -524,6 +527,7 @@ class FakeGame:
         f = ImageFont.load_default(max(9, round(font * s)))
         self.d.text((self.sp.x(x + 3, "c"), self.sp.y(y, "cc")), t, font=f, fill=WHITE, anchor="lm", stroke_width=max(1, round(2 * s)),
                     stroke_fill=(20, 20, 20))
+        self.d.text((self.sp.x(x + 3, "c") + 1, self.sp.y(y, "cc")), t, font=f, fill=WHITE, anchor="lm")      # the game's letters are thick
 
     def list_y(self):
         """The height of each saved army's Use button, and of the empty place at the end."""
@@ -748,9 +752,13 @@ class FakeGame:
                 k in self.loot and self.text(f"{self.loot[k]:,}".replace(",", " "), 180, y, 30)
             if self.state == "scout":
                 self.button("Next", 1775, 820, 230, 70, (250, 180, 50))
-        elif self.state == "scout" and self.stage == 1:
-            x0, y0 = world.pt(960 - 430, 470 - 260, "cc")
-            x1, y1 = world.pt(960 + 430, 470 + 260, "cc")
+        else:
+            m, half = self.floor
+            self.d.polygon([world.pt(960 + dx * half, m + dy * half * 0.742, "cc") for dx, dy in ((-1, 0), (0, -1), (1, 0), (0, 1))],
+                           fill=(75, 125, 110) if self.stage == 1 else (55, 60, 95))
+        if self.place == "builder" and self.state == "scout" and self.stage == 1:
+            x0, y0 = world.pt(960 - 310, 560 - 215, "cc")
+            x1, y1 = world.pt(960 + 310, 560 + 215, "cc")
             self.d.ellipse((x0, y0, x1, y1), outline=(150, 60, 50), width=max(2, round(4 * sp.map)))
         if self.state == "scout":
             self.text("Battle starts in:", 960, 32, 28)

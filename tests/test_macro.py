@@ -594,7 +594,7 @@ def test_builder_army_swap(tmp_path, size, army, locked):
     game.go("builder_menu")
     bot.shot()
     battle.fill_builder_army(bot)
-    assert game.state == "builder_menu" and bool(said) == locked
+    assert game.state == "builder_menu" and not said
     hero = [army[0]] if army[0][0] == 0 else [(0, 0)]
     assert game.bb_army == (army if locked else hero + [(3, 1)] * 6)
 

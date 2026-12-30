@@ -96,24 +96,51 @@ def side_points(space, side, n, out=1.05):
 
 
 STEPS = 72
-BB_MID_Y, BB_HALF = 600, (795, 590)                      # the Builder Base platform, fully zoomed out
+BB_MID_Y, BB_HALF = 568, (690, 514)                      # the Builder Base platform, if it cannot be measured
+BB_SLOPE = 0.742
+BB_FLOORS = (((72, 50, 70), (92, 135, 140)), ((100, 20, 70), (150, 135, 170)))      # green in stage 1, purple in stage 2
 BATTLE_BUTTON = (105, 975)
+
+
+def platform(sc):
+    """(middle x, middle y, half width, half height) in real pixels of the floor of a Builder Base. Troops can only
+    be dropped on it, and how big it is on the screen differs."""
+    sp, z = sc.space, 540 / sc.h
+    hsv = cv2.cvtColor(cv2.GaussianBlur(cv2.resize(sc.img, None, fx=z, fy=z, interpolation=cv2.INTER_AREA), (0, 0), 2.4), cv2.COLOR_BGR2HSV)
+    best = None
+    for low, high in BB_FLOORS:
+        mask = cv2.morphologyEx(cv2.inRange(hsv, low, high), cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+        _, marks, st, _ = cv2.connectedComponentsWithStats(mask)
+        if len(st) < 2:
+            continue
+        i = 1 + int(st[1:, 4].argmax())
+        ys, xs = np.nonzero(marks == i)
+        br, tr, bl, tl = (float(np.percentile(v, 99.8)) for v in (BB_SLOPE * xs + ys, BB_SLOPE * xs - ys, ys - BB_SLOPE * xs, -BB_SLOPE * xs - ys))
+        left, right = -(bl + tl) / 2 / BB_SLOPE / z, (br + tr) / 2 / BB_SLOPE / z       # where its four sides meet
+        ly, ry = (bl - tl) / 2 / z, (br - tr) / 2 / z
+        half, mid = (right - left) / 2, (left + right) / 2
+        real = abs(mid - sp.w / 2) < 60 * sp.map and abs(ly - ry) < 40 * sp.map and 560 < half / sp.map < 960 \
+            and st[i, 4] / z / z > 0.3 * 2 * half * half * BB_SLOPE
+        if real and (best is None or st[i, 4] > best[0]):
+            best = (st[i, 4], (mid, (ly + ry) / 2, half, half * BB_SLOPE))
+    return best[1] if best else (sp.w / 2, BB_MID_Y * sp.map, BB_HALF[0] * sp.map, BB_HALF[1] * sp.map)
 
 
 def ring(sc):
     """72 evenly spaced points around a Builder Base, near the edge of its platform. None where a button is.
     The red line is often only partly visible, so it can push a point further out but never pull it in."""
     sp, hull, turn = sc.space, sc.deploy_line(), np.linspace(0, 2 * np.pi, 361)[:-1]
-    mid = np.array([sp.w / 2, BB_MID_Y * sp.map])
-    edge = sp.map / (np.abs(np.cos(turn)) / BB_HALF[0] + np.abs(np.sin(turn)) / BB_HALF[1])     # the diamond
-    far = edge * 0.94
+    x, y, half_w, half_h = platform(sc)
+    mid = np.array([x, y])
+    edge = 1 / (np.abs(np.cos(turn)) / half_w + np.abs(np.sin(turn)) / half_h)       # the diamond
+    far = edge * 0.91
     if hull is not None:
         line = np.concatenate([a + (b - a) * np.linspace(0, 1, 60)[:, None]
                                for a, b in zip(hull.astype(float), np.roll(hull, -1, axis=0))]) - mid
         where = np.round(np.degrees(np.arctan2(line[:, 1], line[:, 0]))).astype(int) % 360
         red = np.zeros(360)
         np.maximum.at(red, where, np.linalg.norm(line, axis=1) + 40 * sp.map)
-        far = np.clip(red, far, edge * 0.99)
+        far = np.clip(red, far, edge * 0.96)
     loop = [mid + r * np.array([np.cos(a), np.sin(a)]) for a, r in zip(turn, far)]
     loop = np.array([*loop, loop[0]])
     dist = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(loop, axis=0), axis=1))])
@@ -476,7 +503,7 @@ def switch_army(bot, sc):
             return bot.go_village() if army else loaded_now(bot, back)
         return bot.go_village()
     elif link:
-        bot.imported = True
+        bot.imported, bot.listed = True, False           # some screens only save it, so then it is on the list
         recipes.import_army(bot, plan)
         return
     elif not back and not ready:
@@ -936,7 +963,7 @@ MOST_CORNERS = 8
 # "Choose Army" window: heroes in the first column, then the troops in two rows, always in the same place.
 # Locked ones are grey. The chosen army is in a row of slots above them.
 TILE_X, TILE_Y, TILE_COLUMNS = 389, (697, 825), 7
-HERO_TILES, BABY_TILE = ((0, 0), (0, 1)), (3, 1)
+HERO_TILES = ((0, 0), (0, 1))
 SLOTS = (310, 330, 1300, 190)
 
 
@@ -963,41 +990,61 @@ def _in_slots(sc, picture):
         score[max(0, y - h):y + h, max(0, x - w):x + w] = -1
 
 
+def baby_green(p):
+    """How much of a picture is the green of a Baby Dragon. No other Builder Base troop is green."""
+    if p is None or p.size == 0:
+        return 0.0
+    hsv = cv2.cvtColor(p, cv2.COLOR_BGR2HSV)
+    return float(((hsv[..., 0] > 44) & (hsv[..., 0] < 76) & (hsv[..., 1] > 110) & (hsv[..., 2] > 70)).mean())
+
+
 def fill_builder_army(bot):
-    """Makes every camp a Baby Dragon and keeps the chosen hero. Changing this army is free. Starts at the
-    Start Attack window and ends wherever closing the army window leads."""
+    """Makes every camp a Baby Dragon and keeps the chosen hero. Changing this army is free. It only touches anything
+    if it is sure which picture is the Baby Dragon. Starts at the Start Attack window."""
     bot.do("Checking the Builder Base army")
     bot.bb_ready = True                                  # once per run is enough
     t = bot.screen.find("Edit Army")
-    bot.tap_text(t) if t else bot.tap_ref(633, 852, "cc")
+    if not t:                                            # never tap where the button only might be
+        bot.log.info("No Edit Army button here, so the Builder Base army stays as it is")
+        return
+    bot.tap_text(t)
     bot.sleep(1.5)
     sc = bot.shot()
     if not sc.says("choose army"):
         bot.save_shot("builder-army")
-        bot.alert("Could not open the Builder Base army, so it is used as it is.")
+        bot.log.info("Could not open the Builder Base army, so it stays as it is")
         return
-    baby = _tile(sc, *BABY_TILE)
-    if baby is None:
-        bot.alert("Baby Dragon is not unlocked in your Builder Base yet, so your army is used as it is.")
-    else:
-        others = [_tile(sc, c, r) for c in range(1, TILE_COLUMNS) for r in (0, 1) if (c, r) != BABY_TILE]
-        if any(_in_slots(sc, p) for p in others):
-            heroes = [h for h in HERO_TILES if _tile(sc, *h) is not None]
-            hero = next((h for h in heroes if _in_slots(sc, _tile(sc, *h))), heroes[0] if heroes else None)
-            bot.tap_ref(1493, 575, "cc")                  # empties the army
-            bot.sleep(0.8)
+    tiles = {(c, r): p for c in range(1, TILE_COLUMNS) for r in (0, 1) if (p := _tile(sc, c, r)) is not None}
+    green = sorted(tiles, key=lambda k: -baby_green(tiles[k]))
+    sure = green and baby_green(tiles[green[0]]) > 0.15 and (len(green) < 2 or baby_green(tiles[green[0]]) > 3 * baby_green(tiles[green[1]]))
+    if not sure:
+        bot.save_shot("builder-army")
+        bot.log.info("Not sure which card is the Baby Dragon, so the Builder Base army stays as it is")
+    elif any(_in_slots(sc, p) for k, p in tiles.items() if k != green[0]):
+        col, row = green[0]
+        heroes = [h for h in HERO_TILES if _tile(sc, *h) is not None]
+        hero = next((h for h in heroes if _in_slots(sc, _tile(sc, *h))), heroes[0] if heroes else None)
+        slots = sc.patch(sc.space.box(*SLOTS, "cc")).copy()
+        bot.tap_ref(1493, 575, "cc")                      # empties the army
+        bot.sleep(0.8)
+        sc = bot.shot()
+        if sc.says("choose army") and _changed(slots, sc.patch(sc.space.box(*SLOTS, "cc"))):
             if hero:
                 bot.tap_ref(TILE_X + 126.5 * hero[0], TILE_Y[hero[1]], "cc")
                 bot.sleep(0.4)
-            bot.log.info("Put Baby Dragons in your Builder Base army")
-        for _ in range(8):                               # each tap fills one empty slot, a full army ignores it
-            bot.tap_ref(TILE_X + 126.5 * BABY_TILE[0], TILE_Y[BABY_TILE[1]], "cc")
-            bot.sleep(0.3)
-        sc = bot.shot()
-        if sc.says("choose army") and not _in_slots(sc, baby):
+            for _ in range(8):                           # each tap fills one empty slot, a full army ignores it
+                bot.tap_ref(TILE_X + 126.5 * col, TILE_Y[row], "cc")
+                bot.sleep(0.3)
+            sc = bot.shot()
+            bot.log.info("Put %d Baby Dragons in your Builder Base army", _in_slots(sc, tiles[green[0]]))
+            if not _in_slots(sc, tiles[green[0]]):
+                bot.save_shot("builder-army")
+                bot.alert("Could not put Baby Dragons in the Builder Base army. Please check it in the game.")
+        else:
             bot.save_shot("builder-army")
-            bot.alert("Could not put Baby Dragons in the Builder Base army. Please check it in the game.")
-    bot.close_window(sc)
+            bot.log.info("The army did not change, so it stays as it is")
+    if sc.says("choose army"):
+        bot.close_window(sc)
 
 
 def builder_attack(bot, preset):
@@ -1084,10 +1131,47 @@ def find_hero(bot, sc, live):
     return next((x for x in live if diff(icons[x], hero) < min(25.0, diff(icons[x], dragon))), None)
 
 
+def _art(sc, x):
+    """The upper part of a card: under its number, above the level and the button that swaps the troop."""
+    s = sc.space.s
+    return sc.patch((int(x - 48 * s), sc.space.y(916), int(x + 48 * s), sc.space.y(996))).copy()
+
+
+def _camps(sc, xs):
+    """{card x: 2} for the cards that stand for more than one camp. They say 2x, other cards show their place."""
+    s, out, known = sc.space.s, {}, set()
+
+    def look(a, b):
+        for t in sc.region((max(0, int(a - 58 * s)), sc.space.y(895), min(sc.w, int(b + 62 * s)), sc.space.y(960)), max(1.5, 2200 / sc.h)):
+            m = re.match(r"(\d{1,2})\s*[x×X]|[x×X]\s*(\d{1,2})", t.raw.strip())
+            x = min(xs, key=lambda c: abs(c - t.cx))
+            if abs(x - t.cx) < 62 * s:
+                known.add(x)
+                if m:
+                    out[x] = max(1, min(12, int(m.group(1) or m.group(2))))
+    if xs:
+        look(xs[0], xs[-1])
+        for x in xs:                                     # small numbers are easily missed in a long strip
+            if x not in known:
+                look(x, x)
+    return out
+
+
+def _came_out(before, sc, x):
+    """Did this card's troop land? Then it gets a health bar or turns grey. A selected card only moves a little."""
+    s, core = sc.space.s, before[4:-4, 4:-4]
+    after = sc.patch((max(0, int(x - 54 * s)), sc.space.y(898), int(x + 54 * s), sc.space.y(1008)))
+    if after.shape[0] < core.shape[0] or after.shape[1] < core.shape[1]:
+        return True
+    score = cv2.matchTemplate(after, core, cv2.TM_SQDIFF)
+    _, _, (x, y), _ = cv2.minMaxLoc(score)
+    return float(np.abs(after[y:y + core.shape[0], x:x + core.shape[1]].astype(np.int16) - core).mean()) > 9
+
+
 def drop_builder(bot, stage):
     """The hero first, then every camp quickly after it, each at its own corner of a shape around the whole
-    base. Cards of dead troops are grey, so in stage 2 only survivors and reinforcements count.
-    Returns the hero's card, if there is one."""
+    base. Every card on the bar is dropped, whatever troop it is. Cards of dead troops are grey, so in stage 2
+    only survivors and reinforcements count. Returns the hero's card, if there is one."""
     if stage == 1:
         bot.zoom_out()
     else:
@@ -1095,31 +1179,44 @@ def drop_builder(bot, stage):
     sc = bot.shot()
     xs = sc.cards()
     live = [x for x in xs if not sc.card_used(x)]
-    counts = sc.card_counts(xs)
+    counts = _camps(sc, xs)
     corners = shape(ring(sc), min(len(live), MOST_CORNERS))
     if not live or not corners:
         bot.save_shot("builder-no-cards")
         bot.once("bb-cards", "The Builder Base troop bar could not be read")
         return None
-    hero = find_hero(bot, sc, live)
+    hero = find_hero(bot, sc, [x for x in live if x not in counts])
     live.sort(key=lambda x: x != hero)
     if stage == 2:
         bot.log.info("Second stage: %d to drop, survivors and reinforcements together", len(live))
-    y = sc.space.y(1000)
-    before = {x: sc.patch(sc.card_box(x)).copy() for x in live}
+    mid = platform(sc)[:2]
+    y = sc.space.y(978)                                  # above the button that swaps the troop
+    before = {x: _art(sc, x) for x in live}
     place = {x: corners[i % len(corners)] for i, x in enumerate(live)}
 
-    def drop(cards, attempt):
-        pts = []
-        for x in cards:
-            pts += [(x, y)] + [place[x][attempt]] * max(1, counts.get(x, 1))
-        bot.taps(pts, gap=0.08)
-    drop(live, 0)
-    for attempt in range(1, 5):                          # a spot can be blocked: try right next to it
-        bot.sleep(0.4)
+    def spot(x, attempt):
+        """Its own corner first, then closer to the base, then the places next to it."""
+        side, near = ((0, 1), (0, 0.9), (1, 1), (2, 1), (0, 0.82), (0, 1.05), (3, 1), (4, 1), (0, 0.74))[attempt]
+        px, py = place[x][min(side, len(place[x]) - 1)]
+        return int(mid[0] + (px - mid[0]) * near), int(mid[1] + (py - mid[1]) * near)
+
+    def drop(x, attempt):
+        bot.tap((x, y))                                  # nothing is selected when a battle starts
+        bot.sleep(0.12)
+        bot.taps([spot(x, attempt)] * counts.get(x, 1), gap=0.1)
+        bot.sleep(0.12)
+    for x in live:
+        drop(x, 0)
+    left = live
+    for attempt in range(1, 9):
+        bot.sleep(0.3)
         sc = bot.shot()
-        left = [x for x in live if attempt < len(place[x]) and not _changed(before[x], sc.patch(sc.card_box(x)))]
+        left = [x for x in left if not sc.card_used(x) and not _came_out(before[x], sc, x)]
         if not left:
             break
-        drop(left, attempt)
+        for x in left:
+            drop(x, attempt)
+    bot.log.info("Dropped %d of %d cards", len(live) - len(left), len(live))
+    if left:
+        bot.save_shot("builder-left")
     return hero

@@ -17,6 +17,24 @@ FITS = 0.7                                               # how much of the army 
 SAVE_SCREEN = "Save army as new recipe"
 
 
+def _letters(light, level):
+    """(how many letters, a picture of just those) from the corner of a tile."""
+    ink = (light > level).astype(np.uint8)
+    n, marks, st, _ = cv2.connectedComponentsWithStats(ink, 8)
+    low = st[:, 1] + st[:, 3]
+    keep = [i for i in range(1, n) if 24 <= st[i, 3] <= 72 and st[i, 2] <= 60 and st[i, 0] + st[i, 2] < 173
+            and low[i] < 98 and st[i, 4] > 90]           # letters, not the frame or the drawing
+    keep = [i for i in keep if any(abs(low[i] - low[k]) < 9 for k in keep if k != i)]       # on one line
+    if not any(st[i, 0] < 45 for i in keep):             # a tile starts with its x
+        return 0, None
+    count, top, end = len(keep), min(st[i, 1] for i in keep) - 5, max(low[i] for i in keep) + 5
+    for i in sorted(range(1, n), key=lambda i: st[i, 0]):       # a thin 3 can fall into two pieces, so pieces on the line count too
+        if i not in keep and st[i, 1] >= top and low[i] <= end and st[i, 3] >= 8 and 5 < st[i, 2] <= 45 and st[i, 4] > 50 \
+                and any(-30 < st[i, 0] - st[k, 0] - st[k, 2] < 14 for k in keep):
+            keep.append(i)
+    return count, np.where(np.isin(marks, keep), 0, 255).astype(np.uint8)
+
+
 def numbers(sc, spots):
     """The x14 kind of numbers that stand in the top left corner of the tiles at these spots: [14, 3, ...]."""
     s, tiles = sc.space.s, []
@@ -24,13 +42,10 @@ def numbers(sc, spots):
         tile = sc.patch((round(x), round(y), round(x + 58 * s), round(y + 33 * s)))
         if tile.size == 0:
             continue
-        ink = (cv2.resize(tile, (174, 99), interpolation=cv2.INTER_CUBIC).min(axis=2) > 185).astype(np.uint8)
-        n, marks, st, _ = cv2.connectedComponentsWithStats(ink, 8)
-        keep = [i for i in range(1, n) if 24 <= st[i, 3] <= 72 and st[i, 2] <= 60 and st[i, 0] + st[i, 2] < 173
-                and st[i, 1] + st[i, 3] < 98 and st[i, 4] > 90]       # letters, not the frame or the drawing
-        keep = [i for i in keep if any(abs(st[i, 1] + st[i, 3] - st[k, 1] - st[k, 3]) < 9 for k in keep if k != i)]    # on one line
-        if any(st[i, 0] < 45 for i in keep):             # a tile starts with its x
-            tiles.append(np.where(np.isin(marks, keep), 0, 255).astype(np.uint8))
+        light = cv2.resize(tile, (174, 99), interpolation=cv2.INTER_CUBIC).min(axis=2)
+        best = max((_letters(light, level) for level in (185, 160, 215)), key=lambda b: b[0])       # the first of the best
+        if best[0]:
+            tiles.append(best[1])
     if not tiles:
         return []
     gap = np.full((99, 70), 255, np.uint8)
