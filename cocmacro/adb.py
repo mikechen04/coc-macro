@@ -307,6 +307,8 @@ class Device:
         if not lists["offline"]:
             if self.ld_index is None:
                 raise DeviceError(f"{self.serial} is not connected. Start the emulator and turn on ADB debugging in its settings.")
+            if self.ld_dir and not self._running():
+                raise DeviceError("LDPlayer is closed. Open it first.")
             raise DeviceError("LDPlayer does not answer on ADB. Close every LDPlayer window (also LDPlayer 9 if you have it), "
                               "then press Start and the macro opens it again.")
         # Seen but "offline": it is still starting, or USB debugging is off inside Android. LDPlayer 14 is known for this.
@@ -318,9 +320,8 @@ class Device:
             _run([self.adb, "start-server"], timeout=20)
         time.sleep(1)
         if not ready():
-            raise DeviceError("LDPlayer is open but ADB says it is offline. Inside LDPlayer, open Android's Settings > "
-                              "System > Developer options and turn on USB debugging. No Developer options? Tap About > "
-                              "Build number 7 times first. LDPlayer 14 can forget this when it restarts.")
+            raise DeviceError("LDPlayer is open but does not accept commands. Turn on USB debugging in LDPlayer's Settings > "
+                              "System > Developer options, then press Start.")
 
     def _usb_debugging(self):
         """Turns on USB debugging inside Android with LDPlayer's own ld.exe, which works without ADB."""

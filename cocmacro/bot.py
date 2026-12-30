@@ -355,7 +355,7 @@ class Bot:
             self.failures += 1
             limit = self.cfg["safety"]["max_failures"]
             if self.failures > limit:
-                raise Fatal(f"Stopped after {limit} failed restarts in a row ({why}).")
+                raise Fatal(f"Stopped after {limit} failed restarts in a row ({why}). Check that the game is in English.")
             self.log.warning("Restarting the game (%d of %d): %s", self.failures, limit, why)
         self.stats["restarts"] += 1
         self.zoomed = False
@@ -451,6 +451,11 @@ class Bot:
         sc = self.shot()
         spots = sc.bubbles()
         for spot in spots.values():
+            if any(t.key in NEVER for t in self.shot().texts):       # the last tap selected something: let go of it first
+                self.tap_ref(*SAFE_SPOT[where])
+                self.sleep(0.8)
+                if any(t.key in NEVER for t in self.shot().texts):
+                    break
             self.tap(spot)
             self.sleep(0.5)
         extras = {"home": (("loot_cart", "Collect"),),

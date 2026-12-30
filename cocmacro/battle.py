@@ -540,6 +540,9 @@ def search(bot, preset=None):
                 return None
             if state == "battle":                        # the 30 seconds ran out
                 return loot if loot and normal else None
+            if bot.clock.time() - blank > 90:
+                bot.save_shot("search")
+                raise Stuck("Something stays open in front of the bases")
             bot.handle(state, sc)
             continue
         normal = True                                    # only normal battles have a Next button
@@ -792,6 +795,8 @@ def watch(bot, first, start, preset):
         now = bot.clock.time()
         if state in ("results", "village", "chest"):
             break
+        if now - start > 300:
+            raise Stuck("The battle did not end")
         if state not in ("battle", "prepare", "scouting", "unknown", "loading"):
             bot.handle(state, sc)
             continue
@@ -828,8 +833,6 @@ def watch(bot, first, start, preset):
             if why and leave(bot, sc):                   # not left: keep watching and try again
                 bot.log.info("%s, so the battle ends here", why)
                 break
-        if now - start > 300:
-            raise Stuck("The battle did not end")
         d = bot.drop
         if state == "battle" and d.down - d.used:         # a hero can drop fast, so look once more in between
             bot.sleep(0.5)

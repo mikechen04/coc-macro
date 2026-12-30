@@ -82,13 +82,13 @@ def make_server(manager, port=0):
             m.teach(d["id"], d["name"], d["box"])
             return {}
         if path == "zoom":
-            return {"ok": m.worker(d["id"]).device().zoom_out()}
+            return {"ok": m.worker(d["id"]).connected().zoom_out()}
         if path == "army":
             prof = m.profile(d["id"])
             p = presets.get(m.edits.data, d["preset"], prof["locked"], prof["space"])
             if not p or not p["link"]:
                 raise ValueError("This preset has no army link")
-            m.worker(d["id"]).device().open_link(p["link"])
+            m.worker(d["id"]).connected().open_link(p["link"])
             return {}
         if path == "resolution":
             if m.worker(d["id"]).state != "stopped":
