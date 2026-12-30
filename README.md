@@ -7,8 +7,8 @@ memory or network traffic.
 **Two warnings first**
 
 - Macros break Supercell's rules and can get an account banned. Try it on an account you can lose.
-- So far it has only been tested on a simulated game and on pictures of real buttons, not on the live
-  game. Watch the first few attacks.
+- So far it has been tested on a simulated game and on real screenshots, not on the live game. Watch the
+  first few attacks.
 
 ## What it does
 
@@ -20,17 +20,22 @@ memory or network traffic.
 
 ## Setup
 
-1. **LDPlayer:** Settings > Other settings > ADB debugging > Open local connection. Save and restart it.
+1. **LDPlayer:** nothing to set. The macro needs ADB debugging. If it is off, the first Start turns it on in
+   LDPlayer's settings file and restarts LDPlayer once. LDPlayer 14 can hide this setting. In other emulators, turn it on yourself.
    If the macro says LDPlayer is offline (LDPlayer 14 can do this), turn on USB debugging inside Android:
    Settings > System > Developer options.
 2. **The game:** set the language to English.
 3. **The macro:** open the [Actions tab](../../actions), click the newest green run, download
    `ClashMacro-windows`, unzip it and run `ClashMacro.exe`. Windows may warn you because the file is
    not signed. You need to be signed in to GitHub to download it.
+   **Updating:** unzip the new version next to the old folder. If there is exactly one old folder there, it copies
+   your settings by itself. Otherwise, copy the old `data` folder next to the new `ClashMacro.exe`.
    To run from source instead, install Python 3.10 or newer and double-click `start.bat`.
 4. **Attacks page:** pick your Town Hall, set the sliders to your camp, spell and Clan Castle space, untick what you have not unlocked, choose an army, press
    **Send army to game**, and save it in the game with the name `Main`.
    Do the same for the backup army with the name `Backup`. The macro loads it when the main one does badly.
+   To see pictures of the troops, press **Open pictures folder** and save them there with the troop's name, like
+   `dragon.png` or `rage.png`. The macro comes without pictures, because the game's art belongs to Supercell.
 5. **Teach page:** press **Show what the macro sees**. If the numbers and buttons have boxes around
    them, reading works. Then teach it the boat if you want the macro to sail between villages, and
    the Loot Cart, Elixir Cart and Clock Tower if you want those used. Optional: an enemy Air Defense
@@ -66,7 +71,9 @@ button. Each needs about 2 to 4 GB of memory.
 - Asking the clan for troops is off at first. When it is on, the button is only pressed if there is
   no number and no gem on it.
 - If something looks wrong, check `data/screens`: confusing screens are saved there. `data/log-*.txt`
-  has the full log.
+  has the full log. When the macro waits, the log says what for and which words it can read.
+- It zooms all the way out by itself. If the log says the zoom gesture is blocked, hold Ctrl and scroll down once.
+- When the Build list has no walls left, they are skipped. If the storages are full too, the macro stops.
 
 ## For developers
 

@@ -16,9 +16,24 @@ SAFE_BUTTONS = ("Return Home", "Claim Reward", "Claim", "Continue", "Okay", "I U
 
 
 def attack_button(sc: Screen):
-    """The village's own Attack! button, bottom left, only if nothing dims it."""
-    t = sc.find("Attack!", "Attack", box=sc.space.box(0, 860, 270, 220, "l"))
+    """The village's own button, bottom left, only if nothing dims it. Since October 2026 it says Battle."""
+    t = sc.find("Battle", "Attack!", "Attack", box=sc.space.box(0, 860, 270, 220, "l"))
     return t if t and not sc.dimmed(t) else None
+
+
+def village_shown(sc: Screen):
+    """The Battle button, or else the Build button in the other corner, in case one of them cannot be read."""
+    if attack_button(sc):
+        return True
+    t = sc.find("Build", box=sc.space.box(1700, 940, 220, 140, "r"))
+    return bool(t and not sc.dimmed(t))
+
+
+def end_button(sc: Screen):
+    """Surrender or End Battle, bottom left. The two words are sometimes read as two pieces."""
+    area = sc.space.box(0, 700, 420, 220)
+    end = sc.find("End", box=area)
+    return sc.find("Surrender", "End Battle", box=area) or (end if end and sc.find("Battle", box=area) else None)
 
 
 def normal_match(sc: Screen):
@@ -75,21 +90,26 @@ def classify(sc: Screen) -> str:
         return "chest"
     if find("Claim Reward") or find("Return Home") or (find("Return") and find("Home")):
         return "results"
-    if attack_button(sc):
+    if (find("Find a Match") or find("Multiplayer") and find("Single Player", "Practice")) and not says(*GEM_WORDS):
+        return "attack_menu"
+    if village_shown(sc):
         x = sc.close_button()
         if x and x[0] > sc.space.x(1840) and x[1] < sc.h * 0.08:
             return "build_panel"
         return "village"
     if says(*GEM_WORDS):
         return "gem_offer"
+    title = find("Buildings & Heroes", "Suggested upgrades", "Other upgrades")
+    if title and not sc.dimmed(title) and sc.close_button():
+        return "build_panel"
     if find("Next", box=box(1450, 700, 470, 230)):
         return "scouting"
-    if find("Surrender", "End Battle", box=box(0, 700, 420, 220)):
-        return "prepare" if says("battle starts in") else "battle"
+    if find("Battle starts in:", box=box(560, 0, 800, 120, "c")):
+        return "prepare"                             # the Builder Base's first stage has no End Battle button
+    if end_button(sc):
+        return "battle"
     if find("Find Now!"):
         return "builder_menu"
-    if find("Find a Match"):
-        return "attack_menu"
     if find("My Army") and find("Attack!", box=box(1350, 780, 570, 260)):
         return "army"
     if says("searching for", "finding opponent", "loading"):
@@ -100,8 +120,12 @@ def classify(sc: Screen) -> str:
     corner = box(0, 780, 420, 130, "l")
     if not any(corner[0] <= t.cx <= corner[2] and corner[1] <= t.cy <= corner[3] for t in sc.texts):
         sc.add(sc.region(corner))
-        if find("Surrender", "End Battle", box=corner):
+        if end_button(sc):
             return "battle"
     if sc.close_button():
         return "window"
+    for area in (box(0, 860, 270, 220, "l"), box(1700, 940, 220, 140, "r")):
+        sc.add(sc.region(area, max(1.0, 1080 / sc.h)))
+        if village_shown(sc):
+            return "village"
     return "unknown"

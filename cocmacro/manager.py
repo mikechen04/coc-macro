@@ -75,6 +75,8 @@ class Worker:
             self.bot.alert = self.alert
             self.bot.backup_of = lambda: self.m.backup_for(self.emu["id"])
             self.bot.on_backup = bool(self.m.settings.data.get("on_backup", {}).get(self.emu["id"]))
+            self.bot.next_collect = self.m.settings.data.setdefault("next_collect", {}).setdefault(self.emu["id"], {})
+            self.bot.collected = self.m.settings.save
             self.bot.run()
             notify("Clash macro finished", f"{name}: {self.bot.action}")
         except Stopped:

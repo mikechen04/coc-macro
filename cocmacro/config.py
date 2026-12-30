@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import shutil
 import sys
 import threading
 
@@ -10,7 +11,7 @@ DEFAULTS = {
     "mode": "home",                                  # "home" or "builder": one village per session
     "preset": {"home": "th12-main", "builder": "bh9-babies"},
     "attack": {"home": True, "builder": True},
-    "collect_every": 20,                             # minutes
+    "collect_hours": 6,                              # collects 6 to 8 hours after the last time, also between runs
     "loot": {
         "gold": [1_000_000, 0], "elixir": [1_000_000, 0], "dark": [10_000, 0],     # [min, max], max 0 = no limit
         "match": "all",                              # all / few (two of them) / one
@@ -36,7 +37,7 @@ DEFAULTS = {
 }
 LIMITS = {
     "troops": (-1, 400), "spells": (-1, 20), "cc_troops": (-1, 100), "cc_spells": (-1, 10), "cc_sieges": (-1, 5),
-    "stop_after": (30, 480), "collect_every": (1, 600), "relax_after": (0, 500), "end_percent": (1, 50), "stall_seconds": (0, 180),
+    "stop_after": (30, 480), "collect_hours": (1, 24), "relax_after": (0, 500), "end_percent": (1, 50), "stall_seconds": (0, 180),
     "max_batch": (1, 100), "start_at": (5, 100), "max_bad": (0, 50), "bad_share": (1, 90), "hero_low": (5, 90), "max_failures": (1, 20), "other_device_wait": (1, 240),
 }
 CHOICES = {"mode": ("home", "builder"), "match": ("all", "few", "one"),
@@ -75,10 +76,53 @@ def data_dir():
         d = os.environ["COCMACRO_DATA"]
     elif getattr(sys, "frozen", False):              # the .exe: next to the program
         d = os.path.join(os.path.dirname(sys.executable), "data")
+        if not os.path.exists(d):
+            carry_over(d)
     else:
         d = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
     os.makedirs(d, exist_ok=True)
     return d
+
+
+def pictures(units):
+    """Finds your own troop pictures in data/pictures. "Rage Spell" matches rage.png, Rage_Spell_info.png and so
+    on. The macro ships without any: the game's art belongs to Supercell. Returns {unit: file name}."""
+    def key(name):
+        return "".join(c for c in name.lower() if c.isalnum())
+    folder = os.path.join(data_dir(), "pictures")
+    os.makedirs(folder, exist_ok=True)
+    files = {}
+    for f in sorted(os.listdir(folder)):
+        stem, ext = os.path.splitext(f)
+        if ext.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+            words = [w for w in stem.replace("_", " ").replace("-", " ").split() if w.lower() not in ("avatar", "info", "icon")]
+            files.setdefault(key(" ".join(words)).removesuffix("spell"), f)
+    return {u: files[k] for u in units if (k := key(u).removesuffix("spell")) in files}
+
+
+def carry_over(new):
+    """A new version was unzipped into its own folder: copies the settings of the old one next to it. Only when
+    there is exactly one old folder, so the settings of two separate copies are never mixed. Returns its path."""
+    here = os.path.dirname(new)
+    around = os.path.dirname(here)
+    try:
+        old = [os.path.join(around, n, "data") for n in sorted(os.listdir(around))]
+    except OSError:
+        return None
+    old = [d for d in old if os.path.normcase(os.path.dirname(d)) != os.path.normcase(here)
+           and os.path.isfile(os.path.join(d, "settings.json"))
+           and os.path.isfile(os.path.join(os.path.dirname(d), "ClashMacro.exe"))]
+    if len(old) != 1:
+        return None
+    part = new + ".copying"
+    try:
+        shutil.rmtree(part, ignore_errors=True)
+        shutil.copytree(old[0], part, ignore=shutil.ignore_patterns("screens", "log-*", "*.tmp", "*.broken"))
+        os.replace(part, new)
+    except OSError:                                      # start fresh rather than with half of the files
+        shutil.rmtree(part, ignore_errors=True)
+        return None
+    return old[0]
 
 
 class Store:

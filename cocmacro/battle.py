@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from .presets import SPELL_SPACE, kind_of
-from .screens import attack_button, classify, normal_match
+from .screens import attack_button, classify, end_button, normal_match
 from .vision import key
 
 LOOT = ("gold", "elixir", "dark")
@@ -23,10 +23,16 @@ SIDE_ORDER = ("top right", "top left", "bottom right", "bottom left")      # one
 
 # ---------------------------------------------------------------------- loot
 def read_loot(sc):
-    out, s = {}, sc.space.s
-    for y, v in sc.numbers(sc.space.box(74, 100, 250, 150, "l")):
-        name = "gold" if y < 148 * s else "elixir" if y < 196 * s else "dark"
-        out.setdefault(name, v)
+    """The rows sit lower when the player's name takes more room, so they are counted from the words above them."""
+    s, label = sc.space.s, sc.find("Available Loot:", box=sc.space.box(0, 40, 420, 130, "l"))
+    top = label.cy if label else 88 * s
+    rows = [(y, v) for y, v in sc.numbers(sc.space.box(74, 100, 250, 200, "l")) if y > top + 15 * s]
+    if len(rows) >= 3:
+        return dict(zip(LOOT, (v for _, v in rows)))
+    out = {}
+    for y, v in rows:
+        d = (y - top) / s
+        out.setdefault("gold" if d < 64 else "elixir" if d < 116 else "dark", v)
     return out
 
 
@@ -89,22 +95,31 @@ def side_points(space, side, n, out=1.05):
 
 
 STEPS = 72
+BB_MID_Y, BB_HALF = 600, (795, 590)                      # the Builder Base platform, fully zoomed out
+BATTLE_BUTTON = (105, 975)
 
 
 def ring(sc):
-    """72 evenly spaced points around a Builder Base, outside its red line (or a safe oval). None where a button is."""
-    sp, hull = sc.space, sc.deploy_line()
+    """72 evenly spaced points around a Builder Base, near the edge of its platform. None where a button is.
+    The red line is often only partly visible, so it can push a point further out but never pull it in."""
+    sp, hull, turn = sc.space, sc.deploy_line(), np.linspace(0, 2 * np.pi, 361)[:-1]
+    mid = np.array([sp.w / 2, BB_MID_Y * sp.s])
+    edge = sp.s / (np.abs(np.cos(turn)) / BB_HALF[0] + np.abs(np.sin(turn)) / BB_HALF[1])     # the diamond
+    far = edge * 0.94
     if hull is not None:
-        mid = hull.mean(axis=0)
-        loop = [mid + (p - mid) * (1 + 48 * sp.s / max(1.0, np.linalg.norm(p - mid))) for p in hull]
-    else:
-        loop = [(sp.w / 2 + 640 * sp.s * np.cos(a), (470 + 370 * np.sin(a)) * sp.s)
-                for a in np.linspace(0, 2 * np.pi, 181)[:-1]]
+        line = np.concatenate([a + (b - a) * np.linspace(0, 1, 60)[:, None]
+                               for a, b in zip(hull.astype(float), np.roll(hull, -1, axis=0))]) - mid
+        where = np.round(np.degrees(np.arctan2(line[:, 1], line[:, 0]))).astype(int) % 360
+        red = np.zeros(360)
+        np.maximum.at(red, where, np.linalg.norm(line, axis=1) + 40 * sp.s)
+        far = np.clip(red, far, edge * 0.99)
+    loop = [mid + r * np.array([np.cos(a), np.sin(a)]) for a, r in zip(turn, far)]
     loop = np.array([*loop, loop[0]])
     dist = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(loop, axis=0), axis=1))])
     pts = [(int(np.interp(d, dist, loop[:, 0])), int(np.interp(d, dist, loop[:, 1])))
            for d in np.linspace(0, dist[-1], STEPS, endpoint=False)]
-    return [p if 12 < p[0] < sp.w - 12 and 12 < p[1] < sp.h and not covered(*p, sp.s, sp.w) else None for p in pts]
+    return [p if 12 < p[0] < sp.w - 12 and 65 * sp.s < p[1] < 868 * sp.s and not covered(*p, sp.s, sp.w) else None
+            for p in pts]
 
 
 def shape(points, n):
@@ -118,7 +133,11 @@ def shape(points, n):
     def off(a, b):
         return min((a - b) % size, (b - a) % size)
     best = None
-    for turn in np.arange(0, size / n, 0.5):
+    hole, after = max(((b - a) % size or size, b) for a, b in zip(free, free[1:] + free[:1]))
+    if n > 1 and hole > size / n:                        # the troop bar hides a corner: spread over what is left
+        ends = np.linspace(0, size - hole, n)
+        best = (0, [min(free, key=lambda i: off(i, (after + w) % size)) for w in ends])
+    for turn in np.arange(0, size / n, 0.5) if best is None else ():
         want = [(turn + k * size / n) % size for k in range(n)]
         got = [min(free, key=lambda i: off(i, w)) for w in want]
         cost = max(off(g, w) for g, w in zip(got, want))
@@ -183,6 +202,14 @@ def home_attack(bot, preset):
     return taken
 
 
+def open_menu(bot):
+    """Presses the village's Battle button."""
+    bot.village_zoom()
+    t = attack_button(bot.shot())
+    bot.tap_text(t) if t else bot.tap_ref(*BATTLE_BUTTON)
+    bot.sleep(1.2)
+
+
 def start_search(bot):
     from .bot import Fatal, Stuck
     bot.do("Opening the attack menu")
@@ -194,11 +221,7 @@ def start_search(bot):
             return True
         if state == "village":
             normal = False
-            bot.zoom_out()
-            t = attack_button(bot.shot())
-            if t:
-                bot.tap_text(t)
-            bot.sleep(1.2)
+            open_menu(bot)
         elif state == "attack_menu":
             t = normal_match(sc)
             if t:
@@ -206,6 +229,8 @@ def start_search(bot):
                 bot.sleep(1.5)
                 continue
             unsure += 1
+            if unsure < 3 and not sc.find("Find a Match") and sc.find("Multiplayer"):
+                bot.tap_text(sc.find("Multiplayer"))     # the menu can open on another tab
             if unsure > 3:
                 bot.save_shot("attack-menu")
                 raise Fatal("Stopped: could not tell the normal Find a Match button from Ranked. Ranked is never started.")
@@ -243,6 +268,7 @@ def start_search(bot):
         elif sc.says("train an army", "army is empty", "no troops"):
             raise Fatal("Your army is empty. Load the preset's army on the Attacks page first.")
         elif state in ("unknown", "loading"):
+            bot.waiting("a base to show up", sc, state)
             bot.sleep(1.5)                               # clouds while searching
         else:
             bot.handle(state, sc)
@@ -330,11 +356,19 @@ def request_troops(bot, sc):
 
 def search(bot):
     from .bot import Fatal, Stuck
-    rules, skipped, blank, normal = bot.cfg["loot"], 0, bot.clock.time(), False
+    rules, skipped, blank, normal, fresh = bot.cfg["loot"], 0, bot.clock.time(), False, True
     while True:
         sc = bot.shot()
         next_btn = next((t for t in sc.region(sc.space.box(1500, 720, 420, 190, "r")) if t.key == "next"), None)
         loot = read_loot(sc)
+        if next_btn and "gold" not in loot and bot.clock.time() - blank > 10:
+            bot.log.info("Could not read this base's loot, so it is skipped")
+            bot.save_shot("loot")
+            skipped += 1
+            bot.tap_text(next_btn)
+            blank, fresh = bot.clock.time(), True
+            bot.sleep(1.8)
+            continue
         if not next_btn or "gold" not in loot:
             state = classify(sc)
             if state == "prepare" and loot and bot.clock.time() - blank > 12:
@@ -344,6 +378,7 @@ def search(bot):
                 if bot.clock.time() - blank > 60:
                     bot.save_shot("search")
                     raise Stuck("No base showed up")
+                bot.waiting("a base with a Next button and readable loot", sc, state)
                 bot.sleep(0.8)
                 continue
             if state == "village":
@@ -353,6 +388,10 @@ def search(bot):
             bot.handle(state, sc)
             continue
         normal = True                                    # only normal battles have a Next button
+        if fresh:                                        # a new base: all the way out before anything else
+            bot.zoom_out(quick=skipped > 0)
+            fresh = False
+            continue
         bot.sleep(0.4)
         again = read_loot(bot.shot())                    # numbers count up when a base appears
         if again != loot:
@@ -365,7 +404,7 @@ def search(bot):
             return loot
         skipped += 1
         bot.tap_text(next_btn)
-        blank = bot.clock.time()
+        blank, fresh = bot.clock.time(), True
         bot.sleep(1.8)
 
 
@@ -381,7 +420,7 @@ class Drop:
         sc = bot.shot()
         self.space = sc.space
         xs = sc.cards()
-        counts = sc.card_counts(xs)
+        counts = sc.card_counts(xs, careful=True)
         self.cards = name_cards(xs, counts, preset["army"])
         self.done = set()
         self.sides = SIDE_ORDER[:preset["sides"]]
@@ -578,7 +617,7 @@ def watch(bot, first, start, preset):
                 last_change = now
             left.update(seen)
         share = worth(left) / max(1, worth(first))
-        bot.do(f"Fighting: {share:.0%} of the loot is left")
+        bot.do(f"Fighting: {share:.0%} of the loot is left", quiet=True)
         if state == "battle":
             d = bot.drop
             d.check_heroes(sc)
@@ -593,16 +632,17 @@ def watch(bot, first, start, preset):
                 for c in d.heroes():
                     if c["x"] not in d.moved | d.used:
                         d.ability(c)
-        has_star = sc.find("End Battle", box=sc.space.box(0, 700, 420, 220)) is not None
+        end = end_button(sc)                             # it says Surrender until you have a star
+        has_star = end is not None and not sc.find("Surrender", box=sc.space.box(0, 700, 420, 220))
         may_leave = rules["leave_early"] and (has_star or not rules["need_star"])
         if state == "battle" and may_leave:
+            why = ""
             if share <= limit:
-                bot.log.info("Only %.0f%% of the loot is left, so the battle ends here", share * 100)
-                leave(bot, sc)
-                break
-            if rules["stall_seconds"] and now - last_change > rules["stall_seconds"]:
-                bot.log.info("No new loot for %d seconds, so the battle ends here", rules["stall_seconds"])
-                leave(bot, sc)
+                why = f"Only {share:.0%} of the loot is left"
+            elif rules["stall_seconds"] and now - last_change > rules["stall_seconds"]:
+                why = f"No new loot for {rules['stall_seconds']} seconds"
+            if why and leave(bot, sc):                   # not left: keep watching and try again
+                bot.log.info("%s, so the battle ends here", why)
                 break
         if now - start > 300:
             raise Stuck("The battle did not end")
@@ -617,11 +657,12 @@ def watch(bot, first, start, preset):
 
 
 def leave(bot, sc):
-    """Surrender or End Battle, then its Okay. This Okay is only pressed right after that button."""
-    t = sc.find("End Battle", "Surrender", box=sc.space.box(0, 700, 420, 220))
+    """Surrender or End Battle, then its Okay. This Okay is only pressed right after that button.
+    Returns True once the battle is left."""
+    t = end_button(sc)
     if not t:
         bot.sleep(1)
-        return
+        return False
     bot.tap_text(t)
     for _ in range(4):
         bot.sleep(0.8)
@@ -630,9 +671,10 @@ def leave(bot, sc):
         if ok and not sc.says("gems"):
             bot.tap_text(ok)
             bot.sleep(1.5)
-            return
+            return True
         if classify(sc) in ("results", "village"):
-            return
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------- Builder Base
@@ -717,11 +759,7 @@ def builder_attack(bot, preset):
         if state == "village":
             if stage:
                 break
-            bot.zoom_out()
-            t = attack_button(bot.shot())
-            if t:
-                bot.tap_text(t)
-            bot.sleep(1.2)
+            open_menu(bot)
         elif state == "builder_menu":
             if not bot.bb_ready:
                 fill_builder_army(bot)
@@ -748,6 +786,7 @@ def builder_attack(bot, preset):
             bot.handle(state, sc)
             break
         elif state in ("unknown", "loading"):
+            bot.waiting("the Builder Base battle", sc, state)
             bot.sleep(1.5)
         else:
             bot.handle(state, sc)

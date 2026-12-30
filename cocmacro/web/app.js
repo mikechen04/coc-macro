@@ -196,7 +196,11 @@ function unlocks(shown) {
     document.getElementById("u-" + u)?.focus();
   });
   const list = el("div", {class: "ticks"}, Object.keys(all).filter(u => inUse.has(u)).map(u => el("label", {},
-    el("input", {type: "checkbox", id: "u-" + u, checked: !locked.has(u), on: {change: e => set(u, e.target.checked)}}), u)));
+    el("input", {type: "checkbox", id: "u-" + u, checked: !locked.has(u), on: {change: e => set(u, e.target.checked)}}),
+    book.pictures?.[u] ? el("img", {src: "pictures/" + encodeURIComponent(book.pictures[u]), alt: "", loading: "lazy"}) : null, el("span", {}, u))));
+  const own = el("div", {class: "row", style: "margin-top:12px"},
+    el("button", {on: {click: act(async () => { const r = await api("pictures", {}); toast("Put pictures named like dragon.png or rage.png in " + r.folder); })}}, "Open pictures folder"),
+    el("button", {on: {click: act(async () => { await loadBook(); draw(); })}}, "Refresh pictures"));
   const recalc = el("button", {class: prof.setup_done ? "main" : "", on: {click: act(async () => {
     await save({built: true, setup_done: true});
     await loadBook(); draw();
@@ -206,9 +210,9 @@ function unlocks(shown) {
   })}}, "Recalculate armies");
   if (prof.setup_done) return card("", el("div", {class: "row", style: "justify-content:space-between"},
     el("details", {open: unlocks.open, style: "flex:1 1 300px", on: {toggle: e => unlocks.open = e.target.open}},
-      el("summary", {}, `What you have unlocked${locked.size ? ` (${locked.size} missing)` : ""}`), list), recalc));
+      el("summary", {}, `What you have unlocked${locked.size ? ` (${locked.size} missing)` : ""}`), list, own), recalc));
   return card("What have you unlocked?", el("p", {class: "dim"}, "Untick anything you do not have yet. The armies swap those for something you do have."),
-    list, el("div", {class: "row", style: "margin-top:14px"}, el("button", {class: "main", on: {click: async () => {
+    list, own, el("div", {class: "row", style: "margin-top:14px"}, el("button", {class: "main", on: {click: async () => {
       const now = book.presets.find(p => p.id === prof.preset.home);     // start with the best army of the level on screen
       await save({setup_done: true, ...(now?.level === level.home ? {} : {preset: {home: shown[0].id}})}); draw();
     }}}, "Done"), recalc));
@@ -298,7 +302,7 @@ function settings() {
         slider("walls.start_at", "Start when a storage is this full", "", 5, 100, 5, n => n + "%"),
         number("walls.min_spend_" + v, "Or, if the bar cannot be read, at", "Gold or elixir you can spend", 50000)),
       card("Collecting and stopping", slider("stop_after", "Stop by itself after", "8 hours is the most", 30, 480, 30, n => n / 60 + " h"),
-        slider("collect_every", "Collect every", "", 1, 120, 1, n => n + " min"),
+        slider("collect_hours", "Collect every", "Remembered between runs", 1, 12, 1, n => `${n} to ${n + 2} h`),
         number(`full.${v}.gold`, "Gold counts as full at", "0 = the macro notices by itself", 100000),
         number(`full.${v}.elixir`, "Elixir counts as full at", "0 = the macro notices by itself", 100000),
         home ? number("full.home.dark", "Dark elixir counts as full at", "0 = the macro notices by itself", 10000) : null,
@@ -394,7 +398,7 @@ const PAGES = {dash, attacks, settings, emus, teach};
 function draw() {
   for (const b of document.querySelectorAll("nav button")) b.toggleAttribute("aria-current", b.dataset.page === page);
   const need = page !== "emus" && (!me() || !prof);
-  $("#page").replaceChildren(...(need ? [card("No emulator yet", el("p", {style: "margin-bottom:14px"}, "Open LDPlayer and turn on ADB debugging: Settings, Other settings, ADB debugging, Open local connection. Save and restart it. Then find it on the Emulators page."),
+  $("#page").replaceChildren(...(need ? [card("No emulator yet", el("p", {style: "margin-bottom:14px"}, "LDPlayer needs no setup: find it on the Emulators page and press Start. For another emulator, open it and turn on ADB debugging in its settings. Then find it on the Emulators page."),
     el("button", {class: "main", on: {click: () => go("emus")}}, "Go to Emulators"))] : PAGES[page]()));
   live();
 }

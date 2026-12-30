@@ -109,6 +109,43 @@ def parse_list2(text):
     return out
 
 
+ADB_LOST = re.compile(r"^(error|adb(\.exe)?): .*(not found|offline|no devices|unauthorized|closed|protocol fault|"
+                      r"cannot connect|connection reset).*", re.M)
+ADB_KEY = re.compile(rb'("basicSettings\.adbDebug"\s*:\s*)(\d+|true|false)')
+
+
+def ld_config(folder, index):
+    """LDPlayer's settings file of one copy, or "" if it is somewhere else."""
+    path = os.path.join(folder, "vms", "config", f"leidian{index}.config")
+    return path if os.path.isfile(path) else ""
+
+
+def adb_setting(path):
+    """0 = off (also when it was never set), 1 = local connection, 2 = remote connection."""
+    with open(path, "rb") as fh:
+        m = ADB_KEY.search(fh.read())
+    value = m.group(2) if m else b"0"
+    return int(value) if value.isdigit() else int(value == b"true")
+
+
+def turn_on_adb(path):
+    """Changes only that one setting. The original is kept next to it. LDPlayer must be closed."""
+    with open(path, "rb") as fh:
+        old = fh.read()
+    new, n = ADB_KEY.subn(rb"\g<1>1", old, count=1)
+    if not n:
+        at = old.find(b"{") + 1
+        if not at:
+            raise DeviceError("LDPlayer's settings file could not be read, so ADB could not be turned on.")
+        comma = b"" if old[at:].strip() == b"}" else b","
+        new = old[:at] + b'\n    "basicSettings.adbDebug": 1' + comma + old[at:]
+    if not os.path.exists(path + ".before-macro"):
+        shutil.copyfile(path, path + ".before-macro")
+    with open(path + ".new", "wb") as fh:
+        fh.write(new)
+    os.replace(path + ".new", path)
+
+
 def adb_devices(adb, state="device"):
     out = _run([adb, "devices"]).stdout
     return [ln.split("\t")[0] for ln in out.splitlines()[1:] if ln.rstrip().endswith("\t" + state)]
@@ -154,7 +191,7 @@ class Device:
         self.ld_dir, self.ld_index = ld_folder(ld_dir), ld_index
         if not self.adb:
             raise DeviceError("adb.exe was not found. Set your LDPlayer folder on the Emulators page.")
-        self._touch, self._offline = None, 0
+        self._pinch, self._offline = None, 0
 
     # --- basics
     def _cmd(self, *args, timeout=15, text=True):
@@ -162,16 +199,55 @@ class Device:
 
     def shell(self, command, timeout=15):
         p = self._cmd("shell", command, timeout=timeout)
-        if p.returncode and ("not found" in p.stderr or "offline" in p.stderr or "no devices" in p.stderr):
-            raise DeviceError(f"{self.serial} is not connected")
+        lost = ADB_LOST.search(p.stderr) if p.returncode else None      # not "monkey: not found" from Android itself
+        if lost:
+            raise DeviceError(f"The connection to {self.serial} was lost ({lost.group(0).strip()}).")
         return p.stdout + p.stderr
 
-    def launch(self):
-        """Opens this LDPlayer copy. False when it is not an LDPlayer or its folder is unknown."""
+    def _ld(self, *args):
+        return _run([os.path.join(self.ld_dir, "ldconsole.exe"), *args, "--index", str(self.ld_index)])
+
+    def _running(self):
+        return any(r["running"] and r["index"] == self.ld_index for r in ld_list(self.ld_dir))
+
+    def launch(self, restart=False):
+        """Gets this LDPlayer copy open with ADB on. Returns what it did and how many seconds that can take, or
+        None when it is not an LDPlayer or its folder is unknown."""
         if self.ld_index is None or not self.ld_dir:
-            return False
-        _run([os.path.join(self.ld_dir, "ldconsole.exe"), "launch", "--index", str(self.ld_index)])
-        return True
+            return None
+        path, running = ld_config(self.ld_dir, self.ld_index), self._running()
+        off = bool(path) and adb_setting(path) == 0      # LDPlayer 14 can come with ADB off and the setting hidden
+        if off or restart:
+            if running:
+                self._ld("quit")
+                for _ in range(30):
+                    time.sleep(1)
+                    if not self._running():
+                        break
+                else:
+                    raise DeviceError("LDPlayer needs a restart, but it did not close. Close it yourself, then press Start.")
+                time.sleep(2)                            # it saves its settings while closing
+            if off:
+                turn_on_adb(path)
+            self._ld("launch")
+            return ("Turned on ADB in LDPlayer, which needs a restart" if off else
+                    "Restarting LDPlayer once, because it does not answer"), 180
+        if running:
+            return "Connecting to LDPlayer", 45
+        self._ld("launch")
+        return "Opening LDPlayer", 150
+
+    def report(self):
+        """What the macro can see, for the log, when it cannot connect."""
+        path = ld_config(self.ld_dir, self.ld_index) if self.ld_dir and self.ld_index is not None else ""
+        try:
+            copies = ld_list(self.ld_dir) if self.ld_dir else []
+            seen = _run([self.adb, "devices"]).stdout.split("\n", 1)[-1].split()
+        except (DeviceError, OSError) as e:
+            copies, seen = [], [str(e)]
+        return (f"LDPlayer folder: {self.ld_dir or 'not found'}. Copy {self.ld_index}, open: "
+                f"{[r['index'] for r in copies if r['running']]}. ADB setting: {adb_setting(path) if path else 'not found'}. "
+                f"ADB sees: {' '.join(seen) or 'nothing'}")
 
     def booted(self):
         return self.shell("getprop sys.boot_completed").strip() == "1"
@@ -194,13 +270,20 @@ class Device:
                 _run([self.adb, "connect", n], timeout=8)
         if ready():
             return
-        if not set(names) & set(adb_devices(self.adb, "offline")):
-            raise DeviceError(f"{self.serial} is not connected. Start the emulator and turn on ADB debugging "
-                              "(LDPlayer: Settings > Other settings > ADB debugging > Open local connection).")
-        # Seen but "offline": it is still starting, or ADB is stuck. LDPlayer 14 is known for this.
+        lists = {state: set(names) & set(adb_devices(self.adb, state)) for state in ("offline", "unauthorized")}
+        if lists["unauthorized"]:
+            raise DeviceError("LDPlayer is asking for permission. Look inside LDPlayer for 'Allow USB debugging?', tick "
+                              "'Always allow' and tap Allow. Then press Start.")
+        if not lists["offline"]:
+            if self.ld_index is None:
+                raise DeviceError(f"{self.serial} is not connected. Start the emulator and turn on ADB debugging in its settings.")
+            raise DeviceError("LDPlayer does not answer on ADB. Close every LDPlayer window (also LDPlayer 9 if you have it), "
+                              "then press Start and the macro opens it again.")
+        # Seen but "offline": it is still starting, or USB debugging is off inside Android. LDPlayer 14 is known for this.
         self._offline += 1
+        self._usb_debugging()
         _run([self.adb, "reconnect", "offline"], timeout=8)
-        if self._offline == 6 and not adb_devices(self.adb):     # never while another copy is connected
+        if self._offline == 3 and not adb_devices(self.adb):     # never while another copy is connected
             _run([self.adb, "kill-server"])
             _run([self.adb, "start-server"], timeout=20)
         time.sleep(1)
@@ -208,6 +291,17 @@ class Device:
             raise DeviceError("LDPlayer is open but ADB says it is offline. Inside LDPlayer, open Android's Settings > "
                               "System > Developer options and turn on USB debugging. No Developer options? Tap About > "
                               "Build number 7 times first. LDPlayer 14 can forget this when it restarts.")
+
+    def _usb_debugging(self):
+        """Turns on USB debugging inside Android with LDPlayer's own ld.exe, which works without ADB."""
+        ld = os.path.join(self.ld_dir, "ld.exe")
+        if self.ld_index is None or not os.path.isfile(ld):
+            return
+        for name in ("development_settings_enabled", "adb_enabled"):
+            try:
+                _run([ld, "-s", str(self.ld_index), "settings", "put", "global", name, "1"], timeout=8)
+            except DeviceError:
+                return
 
     def screenshot(self):
         """The screen as a BGR picture."""
@@ -243,22 +337,38 @@ class Device:
         self.shell("input keyevent 4")
 
     def zoom_out(self, times=2):
-        """Two-finger pinch. Returns False where the emulator does not allow it."""
-        if self._touch is None:
-            self._touch = self._find_touch() or False
-        if not self._touch:
-            return False
-        script = pinch_script(*self._touch)
-        for _ in range(times):
-            out = self.shell(f"({script}) 2>&1", timeout=30).lower()
-            if "denied" in out or "could not" in out or "not found" in out:
-                self._touch = False
-                return False
-            time.sleep(0.25)
-        return True
+        """Two-finger pinch. Android may block ADB from the touch panel, so LDPlayer's own ld.exe and the
+        emulator's root are tried too. Returns False when none of them works."""
+        ways = [self._pinch] if self._pinch else [w for w in ("adb", "ld", "root") if w != "ld" or self._ld_exe()]
+        for way in ways:
+            try:
+                touch = parse_touch(self._as(way, "getevent -pl"))
+                if not touch:
+                    continue
+                self.shell(f"echo '{pinch_script(*touch)}' > {PINCH_FILE}")
+                for _ in range(times):
+                    if self._as(way, f"sh {PINCH_FILE}").strip():      # it only prints when something went wrong
+                        break
+                    time.sleep(0.25)
+                else:
+                    self._pinch = way
+                    return True
+            except DeviceError:
+                if way == "adb":
+                    raise
+        self._pinch = None
+        return False
 
-    def _find_touch(self):
-        return parse_touch(self.shell("getevent -pl"))
+    def _ld_exe(self):
+        ld = os.path.join(self.ld_dir or "", "ld.exe")
+        return ld if self.ld_dir and self.ld_index is not None and os.path.isfile(ld) else None
+
+    def _as(self, way, command):
+        """Runs a command in Android through ADB, through ld.exe or as root."""
+        if way == "ld":
+            p = _run([self._ld_exe(), "-s", str(self.ld_index), *command.split()], timeout=20)
+            return p.stdout + p.stderr
+        return self.shell((f"su 0 {command}" if way == "root" else command) + " 2>&1", timeout=20)
 
     # --- the game
     def game_in_front(self):
@@ -266,7 +376,14 @@ class Device:
         return PACKAGE in out
 
     def start_game(self):
-        self.shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+        out = self.shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+        if "injected: 1" in out:
+            return
+        if "package:" not in self.shell(f"pm path {PACKAGE}"):
+            raise DeviceError("Clash of Clans is not installed in this LDPlayer copy.")
+        name = (self.shell(f"cmd package resolve-activity --brief {PACKAGE}").split() or [""])[-1]
+        if "/" in name:                                  # an Android without the monkey tool
+            self.shell(f"am start -n {name}")
 
     def stop_game(self):
         self.shell(f"am force-stop {PACKAGE}")
@@ -290,6 +407,9 @@ class Device:
         self.shell(f"wm size {h}x{w}" if (self.size() or (w, h))[0] < (self.size() or (w, h))[1] else f"wm size {w}x{h}")
         self.shell(f"wm density {dpi}")
         return "Resolution changed."
+
+
+PINCH_FILE = "/data/local/tmp/pinch.sh"
 
 
 def parse_touch(text):

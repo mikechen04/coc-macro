@@ -146,22 +146,57 @@ def test_ldplayer_14_next_to_9(tmp_path, monkeypatch):
     assert {r"C:\LDPlayer\LDPlayer14", r"E:\LDPlayer\LDPlayer9", r"D:\LDPlayer14"} <= set(REAL_FOLDERS)
 
 
-@pytest.mark.parametrize("cure", ["connect", "reconnect", "kill-server", None])
+@pytest.mark.parametrize("config,running,does", [
+    (b'{\r\n    "basicSettings.adbDebug": 0,\r\n    "x": "\xc3\xa9"\r\n}', True, ["quit", "launch"]),
+    (b'{"x": 1}', False, ["launch"]), (b'{"basicSettings.adbDebug": 1}', True, []),
+    (b'{"basicSettings.adbDebug": 2}', False, ["launch"]), (None, True, [])])
+def test_turns_on_hidden_adb(tmp_path, monkeypatch, config, running, does):
+    """LDPlayer 14 can have ADB off without showing the setting. Changed only while it is closed."""
+    for name in ("ldconsole.exe", "adb.exe"):
+        (tmp_path / name).write_text("")
+    path = tmp_path / "vms" / "config" / "leidian0.config"
+    path.parent.mkdir(parents=True)
+    if config:
+        path.write_bytes(config)
+    state, calls = [running], []
+
+    def run(cmd, timeout=15, text=True):
+        if cmd[1] in ("quit", "launch"):
+            calls.append(cmd[1])
+            state[0] = cmd[1] == "launch"
+            if cmd[1] == "quit":
+                assert path.read_bytes() == config
+        out = f"0,LDPlayer,1,2,{int(state[0])},3,4,1600,900,240" if cmd[1] == "list2" else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+    monkeypatch.setattr(adb, "_run", run)
+    monkeypatch.setattr(adb.time, "sleep", lambda s: None)
+    dev = adb.Device("emulator-5554", "", str(tmp_path), 0)
+    what, seconds = dev.launch()
+    assert calls == does and (seconds == 45) == (not does)
+    assert "LDPlayer folder" in dev.report()
+    if config and b"2}" not in config:
+        after = json.loads(path.read_bytes())
+        assert after == {**json.loads(config), "basicSettings.adbDebug": 1}
+
+
+@pytest.mark.parametrize("cure", ["connect", "ld.exe", "reconnect", "kill-server", None])
 def test_connects_when_adb_is_offline(tmp_path, monkeypatch, cure):
     """LDPlayer 14 can be listed as offline."""
     exe = tmp_path / "adb.exe"
     exe.write_text("")
+    for name in ("ld.exe", "ldconsole.exe"):
+        (tmp_path / name).write_text("")
     state, calls = ["offline"], []
 
     def run(cmd, timeout=15, text=True):
         calls.append(cmd[1])
-        if cmd[1] == cure:
+        if cmd[1] == cure or cure == "ld.exe" and "adb_enabled" in cmd:
             state[0] = "device"
         out = f"List of devices attached\nemulator-5554\t{state[0]}\n\n" if cmd[1] == "devices" else ""
         return subprocess.CompletedProcess(cmd, 0, out, "")
     monkeypatch.setattr(adb, "_run", run)
     monkeypatch.setattr(adb.time, "sleep", lambda s: None)
-    dev = adb.Device("127.0.0.1:5555", str(exe), ld_index=0)
+    dev = adb.Device("127.0.0.1:5555", str(exe), str(tmp_path), 0)
     for _ in range(8):
         try:
             dev.connect()
@@ -172,9 +207,9 @@ def test_connects_when_adb_is_offline(tmp_path, monkeypatch, cure):
 
 
 def test_settings_reject_nonsense():
-    c = config.merge(config.DEFAULTS, {"mode": "both", "collect_every": -5, "loot": {"gold": "x", "end_percent": 999},
+    c = config.merge(config.DEFAULTS, {"mode": "both", "collect_hours": -5, "loot": {"gold": "x", "end_percent": 999},
                                        "spend_gems": True})
-    assert c["mode"] == "home" and c["collect_every"] == 1 and c["loot"]["end_percent"] == 50
+    assert c["mode"] == "home" and c["collect_hours"] == 1 and c["loot"]["end_percent"] == 50
     assert c["loot"]["gold"] == [1_000_000, 0] and "spend_gems" not in c
 
 
@@ -379,13 +414,69 @@ def test_start_opens_ldplayer(tmp_path, wakes):
         if not (opened and wakes and bot.clock.time() > opened[0] + 20):
             raise adb.DeviceError("not connected")
     game.connect, game.booted = connect, lambda: True
-    game.launch = lambda: opened.append(bot.clock.time()) or True
+    game.launch = lambda restart: opened.append(bot.clock.time()) or ("Opening LDPlayer", 150)
+    game.report = lambda: "report"
     if wakes:
         bot.open_emulator()
     else:
-        with pytest.raises(Fatal, match="could not connect to LDPlayer"):
+        with pytest.raises(Fatal, match="Could not connect to LDPlayer. not connected"):
             bot.open_emulator()
     assert len(opened) == 1
+
+
+def test_restarts_ldplayer_that_does_not_answer(tmp_path):
+    """Open, ADB on, but silent (the setting was changed without a restart): one restart, then a clear stop."""
+    for works in (True, False):
+        game, bot = make(tmp_path)
+        calls = []
+
+        def connect():
+            if not (works and True in calls):
+                raise adb.DeviceError("silent")
+        game.connect, game.report = connect, lambda: "report"
+        game.launch = lambda restart: calls.append(restart) or (("Restarting", 180) if restart else ("Connecting", 45))
+        if works:
+            bot.open_emulator()
+        else:
+            with pytest.raises(Fatal, match="silent"):
+                bot.open_emulator()
+        assert calls == [False, True] and bot.clock.time() - 1000 < 260
+
+
+def test_connection_lost_at_the_start(tmp_path):
+    game, bot = make(tmp_path, None, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
+    real, lost = game.game_in_front, [1]
+
+    def front():
+        if lost:
+            raise adb.DeviceError(f"lost {lost.pop()}")
+        return real()
+    game.game_in_front = front
+    with pytest.raises(Stopped):
+        bot.run()
+    assert bot.stats["attacks"] == 1
+
+
+def test_android_errors_are_not_a_lost_connection(tmp_path, monkeypatch):
+    exe = tmp_path / "adb.exe"
+    exe.write_text("")
+    answers, sent = {"monkey": (127, "", "/system/bin/sh: monkey: inaccessible or not found"), "pm": (0, "package:/x.apk", ""),
+                     "cmd": (0, "priority=0\ncom.supercell.clashofclans/com.x.Game", "")}, []
+
+    def run(cmd, timeout=15, text=True):
+        sent.append(cmd[-1])
+        return subprocess.CompletedProcess(cmd, *answers.get(cmd[-1].split()[0], (0, "", "")))
+    monkeypatch.setattr(adb, "_run", run)
+    dev = adb.Device("emulator-5554", str(exe))
+    dev.start_game()
+    assert sent[-1] == "am start -n com.supercell.clashofclans/com.x.Game"
+    answers["pm"] = (1, "", "")
+    with pytest.raises(adb.DeviceError, match="not installed"):
+        dev.start_game()
+    for text in ("error: device 'emulator-5554' not found", "adb.exe: device offline", "adb: no devices/emulators found"):
+        answers["wm"] = (1, "", text)
+        with pytest.raises(adb.DeviceError, match="was lost"):
+            dev.size()
 
 
 def test_fuller_storage_pays_for_walls(tmp_path):
@@ -546,10 +637,12 @@ def test_builder_shapes(tmp_path, size):
         n = len(camps)
         assert len(game.deployed) == n and game.deployed_bad == 0
         s = size[1] / 1080
-        turn = sorted(math.atan2((y / s - 470) / 308, ((x - size[0] / 2) / s) / 478) for x, y in game.deployed)
+        turn = sorted(math.atan2((y / s - battle.BB_MID_Y) / battle.BB_HALF[1], (x - size[0] / 2) / s / battle.BB_HALF[0]) for x, y in game.deployed)
         gaps = [math.degrees((b - a) % (2 * math.pi)) for a, b in zip(turn, turn[1:] + turn[:1])]
         print(size, n, [round(g) for g in gaps])
-        assert all(abs(g - 360 / n) < 0.3 * 360 / n for g in gaps), (n, gaps)
+        # Evenly spread, except that the troop bar hides the platform's bottom corner (about 90 degrees).
+        assert min(gaps) > 0.6 * 360 / n and max(gaps) < 115, (n, gaps)
+        assert sorted(gaps)[-2] < 1.35 * 360 / n, (n, gaps)
 
 
 def test_never_switches_village_mid_session(tmp_path):
@@ -603,7 +696,210 @@ def test_window_server(tmp_path, monkeypatch):
     call("profile", {"id": "a", "set": {"preset": {"home": "th16-built-dragon"}, "locked": {"home": ["Dragon"]}}})
     assert m.preset_for("a")("home")["id"] == "th16-dragons", "an army that is gone falls back within its level"
     call("preset", {"id": "th16-built-edrag", "edit": {"sides": 2}})
+    (tmp_path / "pictures" / "dragon.png").write_bytes(b"picture")
+    assert call("presets", {"id": "a"})["pictures"] == {"Dragon": "dragon.png"}
+
+    def get(path):
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{srv.server_port}/{path}") as r:
+            return r.read()
+    assert get("pictures/dragon.png") == b"picture" and b"<html" in get("")
+    for bad in ("pictures/../settings.json", "pictures/%2e%2e/settings.json", "pictures/%2Fetc%2Fpasswd"):
+        with pytest.raises(urllib.error.HTTPError):
+            get(bad)
     for kw in ({"token": "wrong"}, {"host": "evil.example"}):
         with pytest.raises(urllib.error.HTTPError):
             call("state", {}, **kw)
     srv.shutdown()
+
+
+# ------------------------------------------------------------------ what went wrong in the real game
+@pytest.mark.parametrize("label", ["Battle", "Attack!"])
+@pytest.mark.parametrize("place", ["home", "builder"])
+def test_knows_the_village_by_its_new_button(place, label):
+    game = FakeGame(Clock(), place=place)
+    game.label = label
+    sc = Screen(game.screenshot())
+    assert classify(sc) == "village" and village(sc) == place
+
+
+def test_unknown_screen_is_logged_and_nothing_in_the_village_is_pressed(tmp_path, caplog):
+    """A lost macro used to tap the middle of the village (a wall) and press Back until the quit question came."""
+    caplog.set_level(logging.INFO)
+    game, bot = make(tmp_path)
+    game.label, taps, tap = "Something", [], game.tap
+    real = game.village
+
+    def no_build(dim=1.0):                               # neither corner button can be read
+        real(dim)
+        game.rect(1815, 975, 220, 200, (96, 140, 60))
+    game.village = no_build
+    game.tap = lambda x, y: (taps.append((x / game.sp.s, y / game.sp.s)), tap(x, y))
+    with pytest.raises(Exception, match="Could not get back"):
+        bot.go_village()
+    safe(game)
+    assert taps and all(x > 1700 or y > 600 for x, y in taps)
+    assert "Waiting for your village" in caplog.text and "Something" in caplog.text
+    assert "Pressed Cancel" in caplog.text
+
+
+def test_maxed_walls_are_skipped(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    game, bot = make(tmp_path, {"gold": 15_000_000, "elixir": 15_000_000},
+                     lambda g, b: g.attacks >= 3, walls={"start_at": 5})
+    game.rows = lambda: [("Hidden Tesla", 5_200_000, "gold"), ("Archer Tower x 3", 4_900_000, "gold")]
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    assert game.attacks == 3 and game.walls_done == 0
+    assert caplog.text.count("No walls to upgrade") == 2 and "Walls are skipped from now on" in caplog.text
+
+
+def test_wall_without_upgrade_more_is_skipped(tmp_path):
+    game, bot = make(tmp_path, {"gold": 15_000_000, "elixir": 15_000_000},
+                     lambda g, b: g.attacks >= 3, walls={"start_at": 5})
+    opened, real = [], game.draw_wall
+
+    def maxed(s):
+        opened.append(game.picked)
+        game.text("Wall (Level 19)", 960, 770, 34)
+    game.draw_wall = maxed
+    assert real
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    assert game.attacks == 3 and game.walls_done == 0
+    assert max(bot.wall_fails.values()) == 2             # not tried forever
+
+
+def test_zooms_out_first_everywhere(tmp_path):
+    game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1)
+    did, zoom, tap = [], game.zoom_out, game.tap
+    game.zoom_out = lambda times=2: (did.append(("zoom", game.state)), zoom(times))[1]
+    game.tap = lambda x, y: (did.append(("tap", game.state)), tap(x, y))
+    with pytest.raises(Stopped):
+        bot.run()
+    assert did[0] == ("zoom", "village")
+    for i, d in enumerate(did):                          # the first thing on every base is the zoom
+        if d[1] == "scout" and did[i - 1][1] != "scout":
+            assert d[0] == "zoom"
+
+
+def test_zoom_tries_other_ways(tmp_path, monkeypatch):
+    """Android can keep ADB away from the touch panel. LDPlayer's own ld.exe still works then."""
+    touch = "add device 1: /dev/input/event2\n  ABS_MT_POSITION_X : value 0, min 0, max 1920\n" \
+            "  ABS_MT_POSITION_Y : value 0, min 0, max 1080\n"
+    (tmp_path / "ld.exe").write_text("")
+    ran = []
+
+    def fake(cmd, timeout=15, text=True):
+        ran.append(" ".join(cmd))
+        denied = "ld.exe" not in cmd[0] and "sh /data" in ran[-1]
+        out = touch if "getevent" in ran[-1] else "sendevent: /dev/input/event2: Permission denied" if denied else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+    monkeypatch.setattr(adb, "_run", fake)
+    monkeypatch.setattr(adb.time, "sleep", lambda s: None)
+    dev = adb.Device.__new__(adb.Device)
+    dev.adb, dev.serial, dev.ld_dir, dev.ld_index, dev._pinch = "adb", "emulator-5554", str(tmp_path), 0, None
+    assert dev.zoom_out() and dev._pinch == "ld"
+    assert "ld.exe -s 0 sh /data/local/tmp/pinch.sh" in ran[-1]
+    dev.ld_dir, dev._pinch = "", None
+    assert dev.zoom_out() is False                       # and it is tried again next time
+
+
+def test_new_version_takes_over_the_settings(tmp_path):
+    def version(name, gold=None):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "ClashMacro.exe").write_text("")
+        if gold:
+            (tmp_path / name / "data" / "taught").mkdir(parents=True)
+            (tmp_path / name / "data" / "settings.json").write_text(gold)
+        return tmp_path / name / "data"
+    old = version("ClashMacro-windows", "main")
+    new = version("ClashMacro-windows (1)")
+    assert config.carry_over(str(new)) == str(old)
+    assert (new / "settings.json").read_text() == "main" and (new / "taught").is_dir() and old.is_dir()
+    third = version("ClashMacro-windows (2)")            # two old folders can be two accounts: never guess
+    assert config.carry_over(str(third)) is None and not third.exists()
+
+
+def test_collects_every_6_to_8_hours_across_runs(tmp_path):
+    kept, seen = {}, []
+    for start, due in ((1000, True), (1000 + 3 * 3600, False), (1000 + 9 * 3600, True)):
+        game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1)
+        game.clock.now = bot.stats["started"] = start
+        bot.next_collect = kept
+        with pytest.raises(Stopped):
+            bot.run()
+        seen.append(game.collected > 0)
+        assert seen[-1] is due
+        if due:
+            assert 6 * 3600 <= kept["home"] - start <= 8.2 * 3600
+
+
+def test_spell_numbers_are_read_and_spells_are_not_heroes(tmp_path):
+    game, bot = make(tmp_path)
+    game.army = [(113, "t"), (1, "t"), (None, "s"), (None, "h"), (None, "h"), (None, "h"), (None, "h"), (2, "p"), (7, "p")]
+    game.start_base()
+    sc = Screen(game.screenshot())
+    xs = sc.cards()
+    assert len(xs) == 9                                  # and none of the empty slots
+    kinds = [(c["kind"], c["count"]) for c in battle.name_cards(xs, sc.card_counts(xs, True), {"dragon": 14})]
+    assert kinds == [("troop", 113), ("troop", 1)] + [("hero", 1)] * 5 + [("spell", 2), ("spell", 7)]
+
+
+def test_opens_the_multiplayer_tab_when_another_one_is_open(tmp_path):
+    game, bot = make(tmp_path)
+    game.go("attack_menu")
+    menu, tap, pressed = game.menu_y, game.tap, []
+    game.menu_y = lambda: menu() if pressed else (None, None)
+
+    def press(x, y):
+        if not pressed and game.state == "attack_menu" and game.near(x, y, 273, 480, 200, 40):
+            return pressed.append(1)
+        tap(x, y)
+    game.tap = press
+    assert battle.start_search(bot) and pressed
+    safe(game)
+
+
+def test_skips_a_base_whose_loot_cannot_be_read(tmp_path, monkeypatch):
+    game, bot = make(tmp_path, {"bases": [{"gold": 9_000_000, "elixir": 9_000_000, "dark": 90_000},
+                                          {"gold": 1_400_000, "elixir": 1_250_000, "dark": 12_000}]})
+    game.go("clouds")
+    real = battle.read_loot
+    monkeypatch.setattr(battle, "read_loot", lambda sc: {} if game.base_i < 2 else real(sc))
+    assert battle.search(bot)["gold"] == 1_400_000 and game.base_i == 2 and not game.deployed
+
+
+def test_leaves_early_when_end_battle_is_read_as_two_words(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    game, bot = make(tmp_path, walls={"home": False}, loot={"need_star": True})
+    button, leave, tries = game.button, battle.leave, []
+
+    def split(text, x, y, w, h, *a, **k):
+        button("" if text == "End Battle" else text, x, y, w, h, *a, **k)
+        if text == "End Battle":
+            game.text("End", x - 60, y, 26)
+            game.text("Battle", x + 70, y, 26)
+    game.button = split
+
+    def flaky(b, sc):                                    # the first try does not work
+        tries.append(1)
+        return leave(b, sc) if len(tries) > 1 else False
+    monkeypatch.setattr(battle, "leave", flaky)
+    bot.go_village()
+    battle.home_attack(bot, bot.preset_of("home"))
+    assert len(tries) == 2 and "so the battle ends here" in caplog.text
+    safe(game)
+
+
+def test_own_troop_pictures(tmp_path, monkeypatch):
+    from cocmacro import config
+    monkeypatch.setenv("COCMACRO_DATA", str(tmp_path))
+    d = tmp_path / "pictures"
+    d.mkdir()
+    for f in ("Avatar_Dragon.png", "rage.png", "P.E.K.K.A.png", "Freeze_Spell_info.webp", "notes.txt", "baby-dragon.JPG"):
+        (d / f).write_bytes(b"x")
+    assert config.pictures([*presets.TROOPS, *presets.SPELLS]) == {
+        "Dragon": "Avatar_Dragon.png", "P.E.K.K.A": "P.E.K.K.A.png", "Baby Dragon": "baby-dragon.JPG",
+        "Rage Spell": "rage.png", "Freeze Spell": "Freeze_Spell_info.webp"}

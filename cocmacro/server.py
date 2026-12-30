@@ -8,8 +8,9 @@ import secrets
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote
 
-from . import adb, presets
+from . import adb, config, presets
 from .shell import HOTKEYS
 
 WEB = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -31,6 +32,7 @@ def make_server(manager, port=0):
                     "presets": presets.all_presets(m.edits.data, prof.get("locked"), prof.get("space")),
                     "limits": {th: presets.limits(th) for th in presets.TROOP_SPACE},
                     "swaps": sorted({u for t in presets.SWAPS.values() for u in t} | presets.built_units()),
+                    "pictures": config.pictures(u for t in units.values() for u in t),
                     "units": {k: {u: v[0] for u, v in t.items()} for k, t in units.items()}}
         if path == "preset":
             m.edit_preset(d["id"], d.get("edit"))
@@ -40,6 +42,12 @@ def make_server(manager, port=0):
             if "set" in d:
                 m.set_profile(d["id"], d["set"])
             return m.profile(d["id"])
+        if path == "pictures":
+            folder = os.path.join(config.data_dir(), "pictures")
+            os.makedirs(folder, exist_ok=True)
+            if hasattr(os, "startfile"):
+                os.startfile(folder)
+            return {"folder": folder}
         if path == "scan":
             m.scan(bool(d.get("probe")))
             return m.view()
@@ -74,6 +82,8 @@ def make_server(manager, port=0):
             m.worker(d["id"]).device().open_link(p["link"])
             return {}
         if path == "resolution":
+            if m.worker(d["id"]).state != "stopped":
+                raise ValueError("Press Stop first. Changing the size restarts LDPlayer.")
             w, h, dpi = (int(d[k]) for k in ("w", "h", "dpi"))
             if not (640 <= h <= 2160 or 640 <= w <= 3840) or not 960 <= w <= 3840 or not 540 <= h <= 2160 or w <= h:
                 raise ValueError("Use a wide size between 960x540 and 3840x2160")
@@ -100,8 +110,11 @@ def make_server(manager, port=0):
 
         def do_GET(self):
             path = self.path.split("?")[0].lstrip("/") or "index.html"
-            full = os.path.normpath(os.path.join(WEB, path))
-            if not self._ours() or not full.startswith(WEB + os.sep) or not os.path.isfile(full):
+            root = WEB
+            if path.startswith("pictures/"):             # your own troop pictures
+                root, path = os.path.join(config.data_dir(), "pictures"), unquote(path.removeprefix("pictures/"))
+            full = os.path.normpath(os.path.join(root, path))
+            if not self._ours() or not full.startswith(root + os.sep) or not os.path.isfile(full):
                 return self._send(404, b"{}")
             with open(full, "rb") as fh:
                 body = fh.read()
