@@ -12,7 +12,6 @@ import pytest
 from cocmacro import account, adb, battle, config, presets, walls
 from cocmacro.bot import Bot, Fatal, Stopped
 from cocmacro.manager import Accounts, Manager, Worker
-from cocmacro.profiles import Profiles
 from cocmacro.screens import classify, costs, village
 from cocmacro.server import make_server
 from cocmacro.shell import clean_hotkeys, parse_hotkey

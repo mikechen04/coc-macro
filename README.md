@@ -22,8 +22,8 @@ memory or network traffic.
 
 1. **LDPlayer:** nothing to set. The macro needs ADB debugging. If it is off, the first Start turns it on in
    LDPlayer's settings file and restarts LDPlayer once. LDPlayer 14 can hide this setting. In other emulators, turn it on yourself.
-   If the macro says LDPlayer is offline (LDPlayer 14 can do this), turn on USB debugging inside Android:
-   Settings > System > Developer options.
+   If the macro says LDPlayer does not accept commands (LDPlayer 14 can do this), open **LDPlayer won't connect** on
+   the Emulators page and follow the steps.
 2. **The game:** set the language to English.
 3. **The macro:** open the [Actions tab](../../actions), click the newest green run, download
    `SakuraMacro-windows`, unzip it and run `SakuraMacro.exe`. Windows may warn you because the file is
@@ -32,7 +32,7 @@ memory or network traffic.
    your settings by itself. Otherwise, copy the old `data` folder next to the new `SakuraMacro.exe`.
    To run from source instead, install Python 3.10 or newer and double-click `start.bat`.
 4. **Attacks page:** pick your Town Hall, untick what you have not unlocked, set your camps under **Army space** and press
-   **Use** on an army. Open its **Details**, press **Send army to game**, and save it in the game with the name `Main`.
+   **Use** on an army. Press **Send army to game**, and save it in the game with the name `Main`.
    Do the same for the backup army with the name `Backup`. The macro loads it when the main one does badly.
    Each run starts by loading `Main`. Before anything is dropped, the numbers on the troop bar and the siege machine must
    match the army you picked. If they do not, it loads the army again or stops and tells you. The first time it sees a
@@ -69,8 +69,8 @@ Each game account has its own profile with its settings and armies. Add, copy, r
 ## Two accounts at once
 
 Open **LDMultiPlayer** (it comes with LDPlayer) and add a new copy. Each copy is like a separate
-phone. Install the game in it, sign in with the other account, and turn on ADB debugging there too.
-Press Refresh on the Emulators page. Each copy gets its own tab with its own settings, army and Start
+phone. Install the game in it, and sign in with the other account. It shows up
+on the Emulators page. Each copy gets its own tab with its own settings, army and Start
 button. Each needs about 2 to 4 GB of memory.
 
 ## Good to know

@@ -278,7 +278,7 @@ function unlocks(here) {
   return card("Untick what you haven't unlocked", el("div", {style: "margin-top:14px"}, list),
     el("div", {class: "row", style: "margin-top:16px"}, el("button", {class: "main", on: {click: async () => {
       const now = book.presets.find(p => p.id === prof.preset.home);     // start with the best army of the level on screen
-      await save({setup_done: true, ...(now?.level === level.home ? {} : {preset: {home: here[0].id}})}); draw();
+      await save({setup_done: true, ...(now?.level === level.home ? {} : {preset: {home: here[0].id}})}); draw(); $("main").scrollTop = 0;
     }}}, "Done"), recalc, own));
 }
 function showCard(p, v) {
@@ -288,16 +288,17 @@ function showCard(p, v) {
     "Clan Castle: " + ([...list(p.castle), p.room.cc_sieges && "a siege machine"].filter(Boolean).join(", ") || "nothing")] : [];
   const changed = [p.swapped.length && "Swapped " + p.swapped.map(([a, b]) => b.length ? `${a} for ${b.join(" and ")}` : `out ${a}`).join(", "),
     p.resized && "Resized to fit your space", p.edited && "Edited by you"].filter(Boolean);
+  const send = p.link ? el("button", {on: {click: act(async () => { await api("army", {id: cur, preset: p.id}); toast(`Opened in the game. Save it there as ${p.id === book.backup ? prof.armies.backup : prof.armies.main}.`); })}}, "Send army to game") : null;
   return el("div", {class: "card army" + (on ? " on" : "")},
     el("div", {class: "row"}, el("h2", {}, p.name), on ? el("span", {class: "tag"}, "In use")
       : el("button", {on: {click: async () => { await save(nest("preset." + v, p.id)); draw(); }}, "aria-label": "Use " + p.name}, "Use")),
     home ? el("ul", {class: "units"}, Object.entries(p.army).map(([u, n]) => el("li", {}, picture(u), el("span", {}, el("b", {}, n), " " + u)))) : el("p", {class: "gap"}, p.fill),
     changed.length ? el("p", {class: "tag gap"}, changed.join(". ")) : null,
+    on && send ? el("div", {class: "row gap", style: "justify-content:start"}, send, el("span", {class: "dim"}, `Save it in the game as ${prof.armies.main}`)) : null,
     fold(p.id, "Details", "", el("div", {class: "gap"}, facts.map(f => el("p", {}, f)), p.note ? el("p", {}, p.note) : null,
         el("p", {class: "dim", style: "overflow-wrap:anywhere"}, "Source: " + p.source)),
       el("div", {class: "row gap", style: "justify-content:start"},
-        p.link ? el("button", {on: {click: act(async () => { await api("army", {id: cur, preset: p.id}); toast(`Opened in the game. Save it there as ${p.id === book.backup ? prof.armies.backup : prof.armies.main}.`); })}}, "Send army to game") : null,
-        el("button", {on: {click: () => { editing = structuredClone(p); draw(); }}}, "Edit"),
+        on ? null : send, el("button", {on: {click: () => { editing = structuredClone(p); draw(); }}}, "Edit"),
         p.edited ? el("button", {on: {click: act(async () => { await api("preset", {id: p.id}); await loadBook(); draw(); })}}, "Undo my edits") : null)));
 }
 function editCard(p) {
@@ -510,7 +511,7 @@ function teach() {
     view.onpointerup = () => from = null;
   }
   const grab = path => act(async () => { toast("Reading the screen"); box = null; shot = await api(path, {id: cur}); draw(); });
-  return [head("Teach"), card("", el("p", {}, "Take a screenshot, drag a box around one of these, then save it."),
+  return [head("Teach"), card("", el("p", {}, "Optional. Take a screenshot, drag a box around one of these, then save it."),
     el("div", {class: "row", style: "margin:14px 0"}, el("button", {class: "main", on: {click: grab("shot")}}, "Take screenshot"),
       el("button", {on: {click: grab("inspect")}}, "Show what the macro sees"),
       el("button", {on: {click: act(async () => { const r = await api("zoom", {id: cur}); toast(r.ok ? "Zoom gesture sent" : "This emulator blocks the zoom gesture. Zoom out by hand once."); })}}, "Test zoom out")),
