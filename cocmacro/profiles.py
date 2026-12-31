@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from . import config, presets
-from .account import same_hall, same_name, similar
+from .account import fold, nice, same_hall, same_name, similar
 from .vision import Taught, key
 
 
@@ -33,7 +33,7 @@ def numbers(d):
 
 
 def blank(pid, name=""):
-    return {"id": pid, "name": name, "auto": False, "names": [], "pictures": [], "tag": "", "settings": {}, "stats": {}, "next_collect": {},
+    return {"id": pid, "name": name, "auto": False, "typed": False, "names": [], "pictures": [], "tag": "", "settings": {}, "stats": {}, "next_collect": {},
             "on_backup": False}
 
 
@@ -85,6 +85,38 @@ class Profiles:
             d.pop("next_collect", None)
             d.pop("on_backup", None)
             settings.save()
+        for p in self.all.values():                      # names were kept as they were read before
+            if not own_name(p):
+                p["name"] = nice(p["name"])
+        self.join()
+
+    def join(self):
+        """Puts profiles together that are surely the same account, which misread names have made."""
+        for a in list(self.all.values()):
+            for b in list(self.all.values()):
+                if a is b or a["id"] not in self.all or b["id"] not in self.all or not same_account(a, b):
+                    continue
+                used = [p["id"] in self.uses.values() for p in (a, b)]
+                if all(used) or own_name(a) and own_name(b):
+                    continue
+                keep, gone = sorted((a, b), key=lambda p: (own_name(p), sum(p.get(w, {}).get("ok", False) for w in ("home", "builder")),
+                                                          p["id"] in self.uses.values(), p["stats"].get("attacks", 0)), reverse=True)
+                for k, v in gone["stats"].items():
+                    keep["stats"][k] = keep["stats"].get(k, 0) + v
+                keep["names"] = list(dict.fromkeys(gone["names"] + keep["names"]))[-8:]
+                keep["pictures"] = list(dict.fromkeys(gone["pictures"] + keep["pictures"]))[-4:]
+                keep["tag"] = keep["tag"] or gone["tag"]
+                for where in ("home", "builder"):
+                    if where not in keep and where in gone:
+                        keep[where] = {**gone[where], "ok": where == "builder" and gone[where].get("ok", False)}
+                have = {os.path.basename(f) for f in self.pictures(keep["id"])}
+                for f in self.pictures(gone["id"]):
+                    if os.path.basename(f) not in have:
+                        shutil.copy2(f, self.folder(keep["id"]))
+                self.uses.update({w: keep["id"] for w, p in self.uses.items() if p == gone["id"]})
+                del self.all[gone["id"]]
+                shutil.rmtree(self.folder(gone["id"]), ignore_errors=True)
+                self.store.save()
 
     # --- files
     def folder(self, pid):
@@ -125,7 +157,7 @@ class Profiles:
         if do in ("new", "copy", "pick") and running:
             raise ValueError("Press Stop first")
         if do == "rename":
-            self.all[pid].update(name=clean(name), auto=False)
+            self.all[pid].update(name=clean(name), auto=False, typed=True)
         elif do == "delete":
             if len(self.all) == 1:
                 raise ValueError("This is the last profile, so it stays")
@@ -151,6 +183,31 @@ def clean(name):
     return re.sub(r"[<>]", "", str(name or "")).strip()[:40]
 
 
+def own_name(p):
+    """The person gave it this name. Otherwise it is what the macro read in the game."""
+    return p["typed"] or fold(p["name"]) not in [fold(n) for n in p["names"]]
+
+
+def same_account(a, b):
+    """Only when it is sure: the same tag, or the same name letter for letter and nothing that differs."""
+    if a["tag"] and b["tag"]:
+        return a["tag"] == b["tag"]
+    both = [w for w in ("home", "builder") if w in a and w in b]
+    if any(a[w]["level"] != b[w]["level"] or not same_hall(unpack(a[w]["hall"]), unpack(b[w]["hall"])) for w in both):
+        return False
+    if not any(similar(m, n) for m in a["names"] for n in b["names"]):
+        return False
+    if a["pictures"] and b["pictures"]:
+        return any(same_name(cv2.cvtColor(unpack(p), cv2.COLOR_BGR2GRAY), strip_of(q)) for p in a["pictures"] for q in b["pictures"])
+    return bool(both) and any(fold(m) == fold(n) for m in a["names"] for n in b["names"])
+
+
+def strip_of(picture):
+    """The picture of a name back in the middle of an empty strip."""
+    img = cv2.cvtColor(unpack(picture), cv2.COLOR_BGR2GRAY)
+    return cv2.copyMakeBorder(img, 0, 0, 20, 20, cv2.BORDER_CONSTANT, value=0)
+
+
 class Accounts:
     """What the bot asks while it plays: whose village is this, and are these its settings?"""
 
@@ -173,7 +230,7 @@ class Accounts:
         all_ = [mine] + [p for p in self.p.all.values() if p is not mine]
         hits = [p for p in all_ if self.looks(p, seen)]
         if not hits:
-            hits = [p for p in all_ if not p["pictures"] and key(seen.name) and key(seen.name) in p["names"]]
+            hits = [p for p in all_ if not p["pictures"] and seen.name and fold(seen.name) in [fold(n) for n in p["names"]]]
         return hits[0] if len(hits) == 1 and self.ready(hits[0], where, seen) else None
 
     def looks(self, prof, seen):
@@ -200,7 +257,7 @@ class Accounts:
 
     def open(self, prof, seen=None):
         """Plays with this profile from now on."""
-        if seen and key(seen.name) and key(seen.name) not in prof["names"]:
+        if seen and fold(seen.name) and fold(seen.name) not in [fold(n) for n in prof["names"]]:
             prof["names"] = [*prof["names"], key(seen.name)][-8:]
         if seen and seen.picture is not None and not self.looks(prof, seen):
             prof["pictures"] = [*prof["pictures"], pack(seen.picture)][-4:]
@@ -241,4 +298,5 @@ class Accounts:
 
     def confirm(self, where):
         self.p.of(self.wid)[where]["ok"] = True
+        self.p.join()
         self.p.store.save()

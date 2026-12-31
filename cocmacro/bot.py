@@ -52,7 +52,9 @@ class Bot:
         self.action = "Starting"
         self.screen, self.known = None, Known()
         self.looks, self.read_before = [0, 0.0], tuple(Reader.spent)      # screenshots and the seconds they took
+        self.acts = {"tap": [0, 0.0], "pinch": [0, 0.0]}      # the same for what it does
         self.failures = self.refused = self.backed = 0
+        self.counted = None                              # when the storages were read last, and what was in them
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
         self.switch_failed = False                       # a saved army could not be loaded at the first try
         self.lost = 0                                    # connection problems since the last attack
@@ -74,6 +76,7 @@ class Bot:
         self.accounts = None                         # which accounts are known, set by the manager
         self.zoom_works = False
         self.sizes = {}                              # the button sizes measured in this window size
+        self.bb_down = []                            # Builder Base: the cards whose troops are out
         self.bb_ready, self.bb_icons = False, None   # Builder Base: army checked, pictures of its cards
         self.alert = self.log.warning                # the manager also shows a Windows notification
 
@@ -150,13 +153,44 @@ class Bot:
         self.screen = Screen(self.dev.screenshot(), ui=self.ui, known=self.known)
         self.looks[0] += 1
         self.looks[1] += time.perf_counter() - begin
+        if self.looks[0] == 60:                          # early, so it is in the log also when the macro runs on
+            self.log.info("%s", self.speed())
         return self.screen
+
+    def timed(self, what, act, *args):
+        begin = time.perf_counter()
+        try:
+            return act(*args)
+        finally:
+            self.acts[what][0] += 1
+            self.acts[what][1] += time.perf_counter() - begin
+
+    def until(self, done, seconds, every=0.2):
+        """Looks until done(screen) is true, this many seconds at most. True when it was."""
+        end = self.clock.time() + seconds
+        while self.clock.time() < end:
+            self.sleep(every)
+            if done(self.shot()):
+                return True
+        return False
+
+    def press(self, t, seconds):
+        """Taps a button that leads to another screen, and waits only until it is gone. False if it was not tapped."""
+        box = (max(0, t.x - t.h), max(0, t.y - t.h // 2), t.x + t.w + t.h, t.y + t.h * 3 // 2)
+        before = self.screen.patch(box).astype(np.int16)
+        if not self.tap_text(t):
+            return False
+        if self.until(lambda sc: float(np.abs(sc.patch(box) - before).mean()) > 15, seconds):
+            self.sleep(0.3)                              # the new screen slides in
+        return True
 
     def speed(self):
         """For the log: what looking at the game costs on this PC."""
         n, took = self.looks
         reads, reading = (now - was for now, was in zip(Reader.spent, self.read_before))
-        return f"Speed on this PC: a screenshot takes {took / max(1, n):.2f} s, reading {reading / max(1, n):.2f} s ({n} screenshots, {reads} pieces read)"
+        acts = ", ".join(f"a {k} {s / c:.2f} s" for k, (c, s) in self.acts.items() if c)
+        return (f"Speed on this PC: a screenshot takes {took / max(1, n):.2f} s, reading {reading / max(1, n):.2f} s ({n} screenshots, "
+                f"{reads} pieces read){', ' if acts else ''}{acts}")
 
     def measure(self, sc):
         """Learns how big this emulator draws the game's buttons. Returns the village screen to go on with."""
@@ -174,6 +208,16 @@ class Bot:
         self.log.debug("Button size: %.2f", ui)
         return self.shot()
 
+    def bar_shot(self):
+        """A look at a battle, with the button size corrected if the troop bar shows that it was measured wrong."""
+        sc = self.shot()
+        ui = sc.bar_size()
+        if ui:
+            self.log.info("The troop bar shows a button size of %.2f, not %.2f", ui, self.ui)
+            self.ui, self.sizes = ui, {}                 # only about right, so the next village measures it again
+            self.screen = sc = Screen(sc.img, ui=ui, known=self.known)
+        return sc
+
     def tap(self, pt, closing=False):
         """Every single tap goes through here. The resource list at the top right is off limits
         because its + buttons open the gem shop."""
@@ -182,7 +226,7 @@ class Bot:
         if not closing and sp.in_list(*pt):
             self.log.debug("Blocked a tap on the resource list")
             return False
-        self.dev.tap(*self.near(pt))
+        self.timed("tap", self.dev.tap, *self.near(pt))
         return True
 
     def tap_ref(self, x, y, anchor=None):
@@ -423,7 +467,7 @@ class Bot:
             """The last picture, and if anything moved. None if the gesture could not be sent."""
             any_move = False
             for _ in range(6):
-                if not self.dev.zoom_out(2):
+                if not self.timed("pinch", self.dev.zoom_out, 2):
                     return None, False
                 now = small()
                 if not moved(now, was):
@@ -431,7 +475,7 @@ class Bot:
                 was, any_move = now, True
             return was, any_move
         if quick and self.zoom_works:
-            self.dev.zoom_out(2)
+            self.timed("pinch", self.dev.zoom_out, 2)
             self.sleep(0.2)
             return True
         while True:
@@ -458,7 +502,7 @@ class Bot:
         """Once after each arrival in a village."""
         if not self.zoomed:
             self.zoomed = True
-            self.zoom_out()
+            self.zoom_out(quick=True)
 
     def resources(self, where, sc=None):
         """{'gold': n, 'elixir': n, 'dark': n}. Read twice, because the numbers count up."""
@@ -513,7 +557,7 @@ class Bot:
         self.go_village()
 
     def use_extra(self, name, button):
-        """Taps something taught on the Teach page, then its free button. Never a button with gems on it."""
+        """Taps something the macro knows by its picture, then its free button. Never a button with gems on it."""
         spot = self.taught.find(name, self.shot())
         if not spot:
             return
@@ -521,15 +565,27 @@ class Bot:
         self.sleep(1.2)
         sc = self.shot()
         t, s = sc.find(button), sc.space.s
+        cart = name == "elixir_cart" and sc.find("Defense Rewards")
+        if cart and not t:                               # a lone button is easily missed, so look at it up close
+            sc.add(sc.region((int(cart.cx + 200 * s), int(cart.cy - 30 * s), int(cart.cx + 660 * s), int(cart.cy + 120 * s))))
+            t = sc.find(button)
         if not t or sc.says("gems"):
             return
         around = (int(t.cx - 58 * s), int(t.y - 105 * s), int(t.cx + 58 * s), int(t.y - 2 * s))
         priced = any(ch.isdigit() for n in sc.region(around, max(1.5, 1620 / sc.h)) for ch in n.raw)
-        if priced or sc.price_colour(around) == "gems":          # a gem price always has a number
+        if priced or not cart and sc.price_colour(around) == "gems":          # a gem price always has a number
             self.log.info("Skipped the %s button because it shows gems", button)
             return
+        waits = battle.cart_elixir(sc) if name == "elixir_cart" else None
         self.tap_text(t)
         self.sleep(1.0)
+        if name == "elixir_cart":
+            left = battle.cart_elixir(self.shot())       # with full storages some of it stays in the cart
+            took = max(0, (waits or 0) - (left or 0))
+            self.stats["elixir"] += took
+            if took:
+                self.log.info("Collected %s elixir from the Elixir Cart", f"{took:,}")
+            self.go_village()
 
     def level_of_home(self):
         """The Town Hall, or 0 when nobody said it yet."""
@@ -564,7 +620,7 @@ class Bot:
         name = "boat_" + here
         pans = [None, ((1250, 300), (650, 750)), ((650, 750), (1250, 300)), ((650, 750), (1250, 300)),
                 ((650, 300), (1250, 750)), ((1250, 750), (650, 300))]
-        if name not in self.taught.have():
+        if not self.taught.knows(name):
             pans = pans[:1]                              # nothing to look for, so do not drag the village around
         for pan in pans:
             sc = self.shot()
@@ -631,9 +687,11 @@ class Bot:
         due = self.next_collect.get(where, 0)
         if self.clock.time() >= due or due - self.clock.time() > (cfg["collect_hours"] + 2) * 3600:
             self.collect(where)
+            self.counted = None
         if self.go_village() not in (where, None) and not self.travel(where):
             raise Fatal("The game is in the other village and the boat was not found.")
-        res = self.resources(where)
+        counted, self.counted = self.counted, None       # right after an attack they are known already
+        res = counted[1] if counted and self.clock.time() - counted[0] < 15 else self.resources(where)
         if cfg["walls"][where] and not self.walls_done(where) and walls.upgrade(self, where, res):
             self.go_village()
             res = self.resources(where)
@@ -668,12 +726,12 @@ class Bot:
                 self.bad, self.want = 0, "backup"
                 self.alert(f"{why}, so the macro switches to your backup army.")
         after = self.resources(where)
+        self.counted = (self.clock.time(), after)
         if where == "builder":
-            gained = {k: max(0, after.get(k, 0) - res.get(k, 0)) for k in ("gold", "elixir")}
-            for k, v in gained.items():
-                self.stats[k] += v
-            self.log.info("Builder Base attack %d done. Gold +%s, elixir +%s", self.stats["attacks"],
-                          f"{gained['gold']:,}", f"{gained['elixir']:,}")
+            if "gold" not in gained:                     # the result screen could not be read
+                gained = {"gold": max(0, after.get("gold", 0) - res.get("gold", 0))}
+            self.stats["gold"] += gained["gold"]
+            self.log.info("Builder Base attack %d done. Gold +%s", self.stats["attacks"], f"{gained['gold']:,}")
         # Two attacks in a row that did not fill anything mean the storages are full.
         self.full_hits = self.full_hits + 1 if self.is_full(where, after, gained, res) else 0
         return self.full_hits >= 2

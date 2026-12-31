@@ -40,11 +40,10 @@ memory or network traffic.
    The macro also remembers which account and Town Hall your settings are for. If it sees another one, it asks you a few
    questions first and keeps separate settings for each account.
    Each troop has a small drawing. To use your own pictures, press **Open pictures folder** and save them there with
-   the troop's name, like `dragon.png` or `rage.png`. The game's own art is not included, because it belongs to Supercell.
+   the troop's name, like `dragon.png` or `rage.png`. The game's own troop art is not included, because it belongs to Supercell.
 5. **Teach page:** press **Show what the macro sees**. If the numbers and buttons have boxes around
-   them, reading works. Then teach it the boat if you want the macro to sail between villages, and
-   the Loot Cart, Elixir Cart and Clock Tower if you want those used. Optional: an enemy Air Defense
-   and an Inferno Tower, so Lightning and Freeze aim at them instead of landing on fixed spots.
+   them, reading works. The macro already knows the boats, the Loot Cart, Elixir Cart and Clock Tower, an Air Defense
+   and an Inferno Tower from small pictures in `cocmacro/known`. If it misses one, teach it your own, which goes first.
 6. Press **Start**, or F6.
 
 It stops by itself after 4 hours. The slider goes up to 8 hours, never longer. It never starts a Ranked

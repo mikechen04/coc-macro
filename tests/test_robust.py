@@ -13,11 +13,11 @@ import urllib.request
 import numpy as np
 import pytest
 
-from cocmacro import adb, config, manager, server
-from cocmacro.bot import Bot, Fatal, Stopped, Stuck
+from cocmacro import adb, battle, config, manager, server
+from cocmacro.bot import BOAT_SPOT, Bot, Fatal, Stopped, Stuck
 from cocmacro.manager import Manager
 from cocmacro.profiles import Profiles, pack
-from cocmacro.screens import classify, village
+from cocmacro.screens import attack_button, classify, village
 from cocmacro.vision import Known, Screen, Text
 from fakegame import Clock, FakeGame
 from test_macro import make
@@ -406,7 +406,7 @@ def test_opens_with_damaged_files(data, name, text):
 
 def test_good_profiles_survive_a_damaged_one(data):
     m = Manager(lambda *a: None, lambda *a: [])
-    pid = m.profiles.add("Mike", {"mode": "builder"})
+    pid = m.profiles.add("mike", {"mode": "builder"})
     m.profiles.all[pid].update(tag="#2PYL", names=["mike"], stats={"gold": 5, "seconds": 1.5}, next_collect={"home": 9.5},
                                home={"level": 12, "hall": pack(np.zeros((70, 95, 3), np.uint8)), "ok": True})
     good = json.loads(json.dumps(m.profiles.all[pid]))
@@ -666,3 +666,75 @@ def test_the_clock_tells_a_battle_without_its_red_button():
     assert classify(again) == "battle" and again._texts is None, "only the clock was read the second time"
     dark = Screen(game.draw() // 3, known=known)
     assert classify(dark) != "battle", "a window on top is still seen"
+
+
+def test_press_waits_only_until_the_button_is_gone(tmp_path):
+    game, bot = make(tmp_path)
+    t = attack_button(bot.shot())
+    begin = game.clock.time()
+    assert bot.press(t, 10) and game.state == "attack_menu" and game.clock.time() - begin < 1.5
+    begin, game.tap = game.clock.time(), lambda x, y: None      # the game ignores this one
+    t = bot.shot().find("Find a Match")
+    assert bot.press(t, 3) and 2.5 < game.clock.time() - begin < 5
+
+
+def test_storages_are_not_read_twice_between_attacks(tmp_path):
+    game, bot = make(tmp_path, walls={"home": False}, stop=lambda g, b: g.attacks >= 2)
+    reads, real = [], bot.resources
+    bot.resources = lambda *a: (reads.append(1), real(*a))[1]
+    with pytest.raises(Stopped):
+        bot.run()
+    assert len(reads) == 2, "before and after the first attack, not again before the second"
+
+
+def test_a_boat_off_screen_is_looked_for(tmp_path):
+    """Nothing was taught, but the macro comes with a picture of the boat, so it is worth moving the map."""
+    game, bot = make(tmp_path, {"place": "builder"})
+    go, drags, swipe = game.go, [], game.swipe
+    game.go = lambda s: go(s) if s != "sailing" or drags else None
+    game.swipe = lambda a, b, ms=500: (drags.append(a), swipe(a, b, ms))
+    bot.taught.find = lambda name, sc: game.sp.pt(*BOAT_SPOT["builder"]) if len(drags) >= 2 else None
+    assert bot.travel("home") and len(drags) == 2 and game.place == "home"
+
+
+def test_loot_that_cannot_be_read_does_not_skip_forever(tmp_path, monkeypatch):
+    """Every Next costs gold."""
+    game, bot = make(tmp_path)
+    game.start_base()
+    nexts, tap = [], bot.tap_text
+
+    def press(t, **k):
+        nexts.append(t)
+        assert len(nexts) < 12, "it goes on forever"
+        return tap(t, **k)
+    bot.tap_text = press
+    monkeypatch.setattr(battle, "read_loot", lambda sc: {})
+    with pytest.raises(Stuck, match="could not be read"):
+        battle.search(bot)
+    assert len(nexts) == 7
+
+
+def test_size_from_the_troop_bar_is_measured_again_in_the_village(tmp_path):
+    """The bar only gives about the right size. It was kept for the rest of the run."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18), "place": "builder"})
+    bot.ui, game.camps = 1.0, "tttt"
+    game.start_base()
+    bot.bar_shot()
+    assert bot.ui > 1.0
+    game.go("village")
+    bot.measure(bot.shot())
+    assert abs(bot.ui - 1.18) < 0.015
+
+
+@pytest.mark.parametrize("place", ["home", "builder"])
+def test_something_green_near_the_resource_list(place):
+    """A tree or a bush that looks like a + moved the measured button size, and hid which village it is."""
+    game = FakeGame(Clock(), size=(1594, 900, 1.18), place=place)
+    clean = game.draw()
+    for y, x in ((285, 1290), (300, 1395), (330, 1340)):
+        img = clean.copy()
+        img[y - 15:y + 15, x - 15:x + 15] = (60, 190, 60)
+        img[y - 10:y + 10, x - 3:x + 3] = img[y - 3:y + 3, x - 10:x + 10] = 255
+        sc = Screen(img, ui=1.18)
+        assert abs(sc.ui_size() - 1.18) < 0.03
+        assert village(sc) in (place, None)

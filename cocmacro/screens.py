@@ -94,12 +94,12 @@ def village(sc: Screen):
     """'home' or 'builder', from the resource list at the top right: only the home village has dark
     elixir, which pushes the gem counter with its green + down to a fourth row. None = not sure. A number that
     could not be read never counts as proof of the Builder Base."""
-    rows, gap = sc.list_rows()
-    if gap is None:
+    rows, plus, size = sc.list_rows()
+    if size is None:
         return None
-    def nth(y):                                          # the first row's middle is 0.75 rows from the top
-        return round(y / gap - 0.75)
-    plus = sc.plus_buttons()
+
+    def nth(y):                                          # 0 is the first row
+        return round((y / size - 48) / 62.4)
     if plus:
         return {2: "builder", 3: "home"}.get(nth(plus[0]))
     return "home" if any(nth(y) == 3 for y in rows) else None
@@ -172,6 +172,8 @@ def read_screen(sc: Screen) -> str:
         return "under_attack"
     if tap_hint(sc):
         return "chest"
+    if says("fense rewards"):                          # the Elixir Cart: Collect does not close it, the X does
+        return "window"
     if find("Claim Reward") or find("Return Home") or (find("Return") and find("Home")):
         return "results"
     if (find("Find a Match") or find("Multiplayer") and find("Single Player", "Practice")) and not says(*GEM_WORDS):

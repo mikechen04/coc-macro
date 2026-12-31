@@ -9,11 +9,22 @@ import numpy as np
 
 from .presets import TROOP_SPACE
 from .screens import classify, normal_match
+from .vision import key
 
 LEVELS = {"home": list(TROOP_SPACE), "builder": list(range(4, 11))}
 HALL = {"home": "Town Hall", "builder": "Builder Hall"}
 TAG = re.compile(r"#\s*([0-9A-Z]{6,11})\b")
 TAG_FIX = str.maketrans("OBSIZ", "08512")                # letters that no tag has, and what they were
+
+
+def nice(name):
+    """The name as it is shown, in lower case. The game's small l looks like a capital I, so that is what gets read."""
+    return re.sub(r"(?<=\w)I", "l", name.strip()).lower()
+
+
+def fold(name):
+    """A name for comparing: letters and digits that look the same count as the same."""
+    return key(name).translate(str.maketrans("i10", "llo"))
 
 
 class Seen:
@@ -30,7 +41,7 @@ class Seen:
                 reads.append(words[0])                   # anything further right is the village
         same = lambda t: sum(r.key == t.key for r in reads)
         best = max(reads, key=lambda t: (same(t), t.score), default=None)
-        self.name = best.raw.strip() if best else ""
+        self.name = nice(best.raw) if best else ""
         # The white letters themselves. They look the same every time, however they are read.
         self.strip = cv2.resize((sc.patch(box).min(axis=2) > 200).astype(np.uint8) * 255, (430, 52), interpolation=cv2.INTER_AREA)
         self.picture = None
@@ -63,8 +74,8 @@ def same_name(picture, strip):
 
 def similar(a, b):
     """The same name with a letter or two misread. Other digits make it another name, like mike1 and mike2."""
-    return bool(a and b) and re.sub(r"\D", "", a) == re.sub(r"\D", "", b) and \
-        difflib.SequenceMatcher(None, a, b).ratio() >= 0.75
+    return bool(a and b) and (fold(a) == fold(b) or re.sub(r"\D", "", a) == re.sub(r"\D", "", b) and
+                              difflib.SequenceMatcher(None, fold(a), fold(b)).ratio() >= 0.75)
 
 
 def same_hall(a, b):
