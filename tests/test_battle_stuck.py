@@ -311,9 +311,25 @@ def test_green_troop_that_was_refused_still_waits(tmp_path):
     sc = bot.shot()
     x, s = sc.cards()[1], sc.space.s
     before = battle._art(sc, x)
-    sc.img[sc.space.y(916):sc.space.y(946), int(x - 45 * s):int(x + 45 * s)] = (250, 70, 200)       # the strip of a waiting card
     sc.img[sc.space.y(948):sc.space.y(975), int(x - 45 * s):int(x + 45 * s)] = (70, 190, 90)
     assert sc.health_bar(x) and not battle._came_out(before, sc, x) and x in battle.still_there(bot, sc)
+
+
+@pytest.mark.parametrize("ui", [1.12, 1.18, 1.25])
+def test_waiting_builder_cards_are_found_even_when_counted_as_out(tmp_path, monkeypatch, ui):
+    """Seen in a real game: two troops were refused, but the macro was sure that all four were out and left them on the bar."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18), "place": "builder"})
+    bot.ui, game.camps = 1.18, "tttt"
+    game.start_base()
+    xs = bot.shot().cards()
+    game.cards[1][0] = game.cards[3][0] = 0
+    bot.ui, bot.bb_down = ui, list(xs)
+    sc = bot.shot()
+    monkeypatch.setattr(Screen, "cards", lambda sc: xs[1:3])                 # raised and picked cards are often missed
+    assert battle.still_there(bot, sc) == [xs[0], xs[2]]
+    bot.bb_slots = xs
+    monkeypatch.setattr(Screen, "cards", lambda sc: [])
+    assert battle.still_there(bot, sc) == [xs[0], xs[2]]
 
 
 def test_clan_castle_can_be_kept(tmp_path):

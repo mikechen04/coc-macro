@@ -832,6 +832,8 @@ class FakeGame:
             if n <= 0 and k != "x" and (self.place == "builder" or k == "h"):           # stays coloured: its ability can be used
                 fill = tuple(c // 2 for c in colours[k])
             self.d.rectangle(box, fill=fill, outline=(245, 245, 245), width=max(2, round(3 * s)))
+            if self.place == "builder" and k != "x":     # like the real one: a blue lower edge while the troop waits
+                self.d.rectangle((x - 52 * s, sp.y(1058), x + 52 * s, sp.y(1067)), fill=(55, 110, 200) if n > 0 else (75, 129, 34))
             if k == "s" and n > 0:
                 self.siege_art(x, sp.y(980), self.siege)
             if k == "h" and i in getattr(self, "landed", {}) and self.place == "home" and self.health_bars:
