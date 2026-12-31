@@ -606,7 +606,7 @@ class FakeGame:
         self.text("Build", 1815, 1018, 32, dim=dim)
         self.text(f"{self.builders}/5", 1776, 868, 30, dim=dim)
         self.text(self.name, 235, 70, 30, anchor="lt", dim=dim)
-        self.rect(84, 105, 123, 123, (205, 195, 160), "lt")
+        self.rect(84, 105, 123, 123, tuple(int(c * dim) for c in (205, 195, 160)), "lt")
         rnd = np.random.default_rng(self.hall + 100 * (self.place == "builder"))
         for _ in range(10):
             self.rect(84 + rnd.integers(-35, 35), 118 + rnd.integers(-25, 25), rnd.integers(12, 34), rnd.integers(12, 34),

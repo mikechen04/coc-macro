@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 import pytest
 
-from cocmacro import account, adb, battle, config, presets, vision, walls
+from cocmacro import account, adb, battle, config, presets, profiles, vision, walls
 from cocmacro.bot import Bot, Fatal, Stopped
 from cocmacro.manager import Accounts, Manager, Worker
 from cocmacro.screens import classify, costs, village
@@ -1271,7 +1271,7 @@ def test_setup_asks_once_for_each_account(tmp_path, monkeypatch, size):
 def test_a_misread_name_is_still_the_same_account(tmp_path, monkeypatch):
     """The reader made FRANCE of a name that it had read right before."""
     m, game, run = setup_world(tmp_path, monkeypatch, {})
-    game.name = "aheriez"
+    game.name = "bramlet"
     run()
     real, wrong = account.Seen.__init__, ["FRANCE"]
 
@@ -1281,13 +1281,36 @@ def test_a_misread_name_is_still_the_same_account(tmp_path, monkeypatch):
     monkeypatch.setattr(account.Seen, "__init__", misread)
     game.tag = ""                                        # not even the tag can be read
     assert run() == [] and len(m.profiles.all) == 1 and game.windows == 1
-    game.name, wrong[0], game.tag = "aheriex", "aheriez", "#PQ0LYRC2"     # another account that is read as the first one
+    game.name, wrong[0], game.tag = "bramlex", "bramlet", "#PQ0LYRC2"     # another account that is read as the first one
     assert "level" in run() and len(m.profiles.all) == 2
-    game.name, wrong[0] = "aheriez", "aheriex"
+    game.name, wrong[0] = "bramlet", "bramlex"
     assert run() == [] and m.profiles.uses["a"] == "p1"
     m.profiles.all["p1"]["pictures"].clear()             # saved by an older version: it asks before it makes a new one
-    game.name, game.tag, wrong[0] = "aheriez", "", "XQZ"
+    game.name, game.tag, wrong[0] = "bramlet", "", "XQZ"
     assert run() == ["yesno"] and len(m.profiles.all) == 2 and m.profiles.uses["a"] == "p1"
+
+
+@pytest.mark.parametrize("popup", ["star", "pack", "news"])
+def test_a_popup_does_not_make_it_a_new_account(tmp_path, monkeypatch, popup):
+    """A chest often comes up right after the village: the name shines through it, but everything is darker."""
+    m, game, run = setup_world(tmp_path, monkeypatch, {})
+    check = account.check
+
+    def late(bot, where):
+        game.popups, game.pack = [popup], 0
+        check(bot, where)
+    monkeypatch.setattr(account, "check", late)
+    assert run() == ["level", "attacks", "army"] and game.windows == 1
+    home = m.profiles.all["p1"]["home"]
+    assert not account.dark(profiles.unpack(home["hall"]))
+    assert run() == [] and run() == [] and game.windows == 1
+    dim = cv2.convertScaleAbs(profiles.unpack(home["hall"]), alpha=0.5)
+    home["hall"] = profiles.pack(dim)                    # an older version saved it like this
+    assert account.dark(dim) and run() == [] and game.windows == 1
+    assert not account.dark(profiles.unpack(m.profiles.all["p1"]["home"]["hall"]))
+    game.hall, game.name = 13, "Chief"                   # another drawing: only the level is asked
+    assert run() == ["level"] and len(m.profiles.all) == 1
+    safe(game)
 
 
 def test_setup_after_a_town_hall_upgrade(tmp_path, monkeypatch):
@@ -1378,7 +1401,7 @@ def test_profiles_page_and_old_settings(tmp_path, monkeypatch):
 
 
 def test_close_names_do_not_share_a_profile(tmp_path):
-    assert account.similar("aheriez", "aheriezi") and not account.similar("mike1", "mike2") and not account.similar("", "")
+    assert account.similar("bramlet", "bramleti") and not account.similar("mike1", "mike2") and not account.similar("", "")
     assert account.read_tag([Text("#2PYLQGBR", 0, 0, 1, 1, 1.0)]) == "#2PYLQG8R" and account.read_tag([Text("#1 Clan", 0, 0, 1, 1, 1.0)]) == ""
 
 
