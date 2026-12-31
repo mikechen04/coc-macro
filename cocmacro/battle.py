@@ -787,7 +787,8 @@ class Drop:
 
     def heroes(self):
         """The heroes that came along. One that is upgrading is simply not on the troop bar."""
-        return [c for c in self.plain() if c["x"] in self.bars] or [c for c in self.cards if c["kind"] == "hero"]
+        named = [c for c in self.cards if c["kind"] == "hero"]
+        return [c for c in self.plain() if c["x"] in self.bars or c in named and c["x"] in self.used] or named
 
     def seen(self, card):
         """Where a card is on the screen now, or None if it is past an edge."""
