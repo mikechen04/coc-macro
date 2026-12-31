@@ -7,7 +7,7 @@ import re
 import cv2
 import numpy as np
 
-from .presets import TROOP_SPACE
+from .presets import TROOP_SPACE, limits, room
 from .screens import classify, normal_match
 from .vision import key
 
@@ -27,13 +27,17 @@ def fold(name):
     return key(name).translate(str.maketrans("i10", "llo"))
 
 
+def hall_picture(sc):
+    """The Town Hall or Builder Hall at the top left of a village."""
+    return cv2.resize(sc.patch(sc.space.box(42, 88, 95, 70, "l")), (95, 70), interpolation=cv2.INTER_AREA)
+
+
 class Seen:
     """What the top left corner of the village shows: the name, a picture of the name, and one of the Town Hall."""
 
     def __init__(self, sc):
         box = sc.space.box(135, 45, 430, 52, "l")
-        hall = sc.patch(sc.space.box(42, 88, 95, 70, "l"))
-        self.hall = cv2.resize(hall, (95, 70), interpolation=cv2.INTER_AREA)
+        self.hall = hall_picture(sc)
         reads = []
         for grow in (1.5, 1.0, 2.2):                     # the reader gets letters wrong, so the best of three counts
             words = sorted((t for t in sc.region(box, max(grow, grow * 1080 / sc.h)) if t.key), key=lambda t: t.x)
@@ -133,6 +137,46 @@ def camps(sc, level=None):
     return out
 
 
+# Where the army screen says how full everything is.
+SPACE_NAMES = {"troops": "troops", "spells": "spells", "cc_troops": "Clan Castle troops", "cc_spells": "Clan Castle spells",
+               "cc_sieges": "Clan Castle siege machines"}
+SPACE_AT = {"troops": (931, 298), "spells": (922, 524), "cc_troops": (931, 763), "cc_spells": (1073, 763), "cc_sieges": (1181, 763)}
+
+
+def spaces(sc, level):
+    """{'troops': 280, 'cc_troops': 45, ...}: the room this account has, by where each number stands on the army
+    screen. Only what is possible at this level."""
+    out, top, s = {}, limits(level), sc.space.s
+    for t in sc.region(sc.space.box(830, 260, 900, 540, "cc"), max(1.0, 1080 / sc.h)) + sc.texts:
+        m = re.search(r"(\d{1,3})\s*/\s*(\d{1,3})(?!\d)", t.raw)
+        if not m or int(m.group(1)) > int(m.group(2)):
+            continue
+        n = int(m.group(2))
+        for k, at in SPACE_AT.items():
+            x, y = sc.space.pt(*at, "cc")
+            if abs(t.cx - x) < 55 * s and abs(t.cy - y) < 30 * s and max(1, top[k] / 3 if "troops" in k else 1) <= n <= top[k]:
+                out[k] = n
+    return out
+
+
+def fit_space(bot, level):
+    """Corrects the army space in the settings when the game shows other numbers. True if something changed."""
+    if not bot.accounts:
+        return False
+    have, off = room(level, bot.cfg["space"]), {}
+    for _ in range(2):                                   # a misread number does not look the same twice
+        was, off = off, {k: n for k, n in spaces(bot.screen, level).items() if n != have[k]}
+        if not off or was == off:
+            break
+        bot.shot()
+    if not off or was != off:
+        return False
+    bot.log.info("Army space changed to what the game shows: %s", ", ".join(f"{SPACE_NAMES[k]} {n}" for k, n in off.items()))
+    top = limits(level)
+    bot.accounts.set_space({k: -1 if n == top[k] else n for k, n in off.items()})
+    return True
+
+
 def read_camps(bot):
     """Looks at the army screen without starting anything."""
     from . import battle
@@ -147,6 +191,7 @@ def read_camps(bot):
             bot.sleep(1.5)
         elif state == "army":
             found = camps(sc)
+            found["all"] = {level: spaces(sc, level) for level in TROOP_SPACE}      # the level is only known later
             bot.go_village()
             return found
         else:
@@ -183,8 +228,12 @@ def setup(bot, where, seen, tag, level, prof):
     bot.log.info("Setup: %s is new here, or its %s or army changed", who, hall)
     space = read_camps(bot) if where == "home" else {}
     fits = [th for th, top in TROOP_SPACE.items() if top == space.get("troops")]
-    guess = level or (fits[0] if len(fits) == 1 else None)
-    level = bot.confirm(f"Which {hall} does {who} have?", seen.hall, kind="level", levels=LEVELS[where], guess=guess)
+    picked = bot.accounts.picked(where) if prof is None else None       # you said it when you made this profile
+    guess = level or picked or (fits[0] if len(fits) == 1 else None)
+    if not picked or level not in (None, picked) or where == "home" and space.get("troops", 0) > TROOP_SPACE[picked]:
+        level = bot.confirm(f"Which {hall} does {who} have?", seen.hall, kind="level", levels=LEVELS[where], guess=guess)
+    else:
+        level = picked
     if level not in LEVELS[where]:
         raise Fatal(f"Stopped: the macro has no attacks for this {hall}, only for {LEVELS[where][0]} to {LEVELS[where][-1]}.")
     if where == "home" and space.get("troops", 0) > TROOP_SPACE[level]:

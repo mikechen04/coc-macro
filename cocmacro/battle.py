@@ -60,6 +60,31 @@ def builder_gold(bot, sc):
     return was
 
 
+def star_bonus(bot, sc):
+    """What the Star Bonus window gives, as {'gold': 140000, 'elixir': 0}. Two looks have to agree."""
+    was = None
+    for _ in range(4):
+        title, s, now = sc.find("Star Bonus received"), sc.space.s, []
+        if not title:
+            return {}
+        for t in sorted(sc.region((max(0, int(title.cx - 440 * s)), int(title.cy + 48 * s), int(title.cx + 440 * s), int(title.cy + 122 * s)),
+                                  max(1.0, 1080 / sc.h)), key=lambda t: t.x):
+            if not re.fullmatch(r"[\dOo ,.]+", t.raw.strip()):
+                continue
+            if now and t.x - now[-1][1] < 30 * s:         # "1 400" and "000"
+                now[-1] = (now[-1][0] + t.raw, t.x + t.w)
+            else:
+                now.append((t.raw, t.x + t.w))
+        now = [to_number(raw) for raw, _ in now]
+        if now and now == was:
+            break
+        was = now
+        bot.sleep(0.3)
+        sc = bot.shot()
+    names = ("gold", "elixir") if bot.cfg["mode"] == "builder" else LOOT
+    return dict(zip(names, was)) if was and len(was) == len(names) and None not in was else {}
+
+
 def cart_elixir(sc):
     """What waits in the Elixir Cart, from its window: the first number of "300000 / 300000", or None."""
     title, s = sc.find("Defense Rewards"), sc.space.s
@@ -432,6 +457,10 @@ def start_search(bot):
         if state == "village":
             normal = False
             open_menu(bot)
+        elif state == "builder_menu":                    # only the Builder Base has this one
+            if not bot.travel("home", here="builder"):
+                raise Fatal("The game is in the Builder Base, and the macro could not sail home. Sail there by hand, then press Start.")
+            end = bot.clock.time() + 100
         elif state == "attack_menu":
             t = normal_match(sc)
             if t:
@@ -451,6 +480,10 @@ def start_search(bot):
                 raise Fatal("Stopped: could not tell if this army screen is for a normal battle. Ranked is never started.")
             bot.close_window(sc)
         elif state == "army":
+            if not bot.space_read:                       # once per run
+                bot.space_read, plan = True, bot.army("home")
+                if account.fit_space(bot, plan["level"]) and bot.army("home")["army"] != plan["army"] and not bot.want:
+                    bot.want = "backup" if bot.on_backup else "main"     # an army that was made for the other size
             if bot.want:
                 switch_army(bot, sc)
                 continue
@@ -1120,6 +1153,7 @@ def builder_attack(bot, preset):
     from .bot import Fatal, Stuck
     bot.do("Opening the Builder Base attack menu")
     start, stage, fighting_since, hero, last_ability, lost, again = bot.clock.time(), 0, 0, None, 0, 0, 0
+    opened = moved = 0
     bot.bb_icons = gold = None
     while bot.clock.time() - start < 480:
         sc = bot.shot()
@@ -1128,7 +1162,16 @@ def builder_attack(bot, preset):
         if state == "village":
             if stage:
                 break
+            opened += 1
+            if opened > 5:
+                bot.save_shot("builder-menu")
+                raise Stuck("The Battle button did not open the Builder Base menu")
             open_menu(bot)
+        elif state == "attack_menu":                     # only the home village has this one
+            moved += 1
+            if moved > 2 or not bot.travel("builder", here="home"):
+                raise Fatal("The game is in the home village, and the macro could not sail to the Builder Base. Sail there by hand, then press Start.")
+            opened = 0
         elif state == "builder_menu":
             if not bot.bb_ready:
                 fill_builder_army(bot)
@@ -1231,8 +1274,21 @@ def _camps(sc, xs):
     return out
 
 
+def _waits(sc, x):
+    """True if this card's troop is surely still to be dropped: the strip at its top is blue or purple. It turns dark
+    when the troop is out."""
+    s = sc.space.s
+    strip = sc.patch((int(x - 40 * s), sc.space.y(924), int(x + 40 * s), sc.space.y(944)))
+    if not strip.size:
+        return False
+    h, sat, v = np.median(cv2.cvtColor(strip, cv2.COLOR_BGR2HSV).reshape(-1, 3), axis=0)
+    return 100 < h < 156 and sat > 140 and v > 180
+
+
 def _came_out(before, sc, x):
     """Did this card's troop land? Then it gets a health bar or turns grey. A selected card only moves a little."""
+    if _waits(sc, x) and not sc.health_bar(x):
+        return False
     s, core = sc.space.s, before[4:-4, 4:-4]
     after = sc.patch((max(0, int(x - 54 * s)), sc.space.y(898), int(x + 54 * s), sc.space.y(1008)))
     if after.shape[0] < core.shape[0] or after.shape[1] < core.shape[1]:
@@ -1244,7 +1300,7 @@ def _came_out(before, sc, x):
 
 def still_there(bot, sc):
     """The cards on the bar that are neither grey nor known to be out."""
-    return [x for x in sc.cards() if not sc.card_used(x) and all(abs(x - d) > 50 * sc.space.s for d in bot.bb_down)]
+    return [x for x in sc.cards() if not sc.card_used(x) and (_waits(sc, x) and not sc.health_bar(x) or all(abs(x - d) > 50 * sc.space.s for d in bot.bb_down))]
 
 
 def builder_bar(bot):
@@ -1267,13 +1323,16 @@ BB_TRIES = ((0, 1.06), (3, 1.0), (-3, 1.0), (0, 0.9), None, (7, 1.06), (-7, 1.06
             None, (18, 1.06), (-18, 1.06), (25, 1.0), (-25, 1.0), (0, 0.74), (36, 1.06))
 
 
+BB_GAP = 1.0                                             # seconds between two Builder Base troops
+
+
 def drop_builder(bot, stage):
-    """The hero first, then every camp quickly after it, each at its own corner of a shape around the whole
+    """The hero first, then one camp each second, each at its own corner of a shape around the whole
     base. Every card on the bar is dropped, whatever troop it is. Cards of dead troops are grey, so in stage 2
     only survivors and reinforcements count. Returns the hero's card, if there is one."""
     first = not bot.bb_down
-    if stage == 1 and first:
-        bot.zoom_out(quick=True)
+    if first:
+        bot.zoom_out_battle(stage)
     sc, xs = builder_bar(bot)
     live = still_there(bot, sc)
     if not xs:                                           # drop blindly: a tap on an empty place does nothing
@@ -1312,8 +1371,11 @@ def drop_builder(bot, stage):
         return int(mid[0] + (px - mid[0]) * near), int(mid[1] + (py - mid[1]) * near)
 
     def drop(cards, to):
-        """All in one go. Nothing is selected when a battle starts, so each card is tapped first."""
-        bot.taps([p for x in cards for p in [(x, y)] + [spot(x, to)] * counts.get(x, 1)], gap=0.1)
+        """One troop each second. Nothing is selected when a battle starts, so each card is tapped first."""
+        for i, (x, card) in enumerate((x, n == 0) for x in cards for n in range(counts.get(x, 1))):
+            if i:
+                bot.sleep(BB_GAP)
+            bot.taps([(x, y), spot(x, to)] if card else [spot(x, to)], gap=0.1)
     drop(live, (0, 1.0))
     left = live
     for to in (*BB_TRIES, "look"):

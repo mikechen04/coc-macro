@@ -40,6 +40,9 @@ class Fatal(Exception):
     """Something only the user can fix."""
 
 
+ZOOMS = set()                                    # emulators where the zoom gesture works, until the macro is closed
+
+
 class Bot:
     def __init__(self, device, cfg, preset_of, taught, log=None, shots_dir=None, clock=time):
         self.dev, self.cfg, self.preset_of, self.taught = device, cfg, preset_of, taught
@@ -74,8 +77,11 @@ class Bot:
         self.listed, self.imported = False, False    # looked through the saved armies; opened the army's link
         self.question, self.questions = None, 0          # waits for an answer in the window
         self.accounts = None                         # which accounts are known, set by the manager
-        self.zoom_works = False
+        self.zoom_works = getattr(dev, "serial", None) in ZOOMS - {None}      # proven in an earlier run
         self.sizes = {}                              # the button sizes measured in this window size
+        self.bb_half = {}                            # how wide the platform is in each stage when zoomed all the way out
+        self.space_read = False                      # the army space was compared with the game
+        self.bonus, self.bonus_at = 0, -999          # gold from the star bonus since the last attack, and when it was counted
         self.bb_down = []                            # Builder Base: the cards whose troops are out
         self.bb_ready, self.bb_icons = False, None   # Builder Base: army checked, pictures of its cards
         self.alert = self.log.warning                # the manager also shows a Windows notification
@@ -358,6 +364,13 @@ class Bot:
         elif state == "loading":
             self.sleep(1)
         elif state == "dialog":
+            if sc.says("star bonus") and self.clock.time() - self.bonus_at > 30:      # not again if Okay was missed
+                self.bonus_at, got = self.clock.time(), battle.star_bonus(self, sc)
+                for r, n in got.items():
+                    self.stats[r] += n
+                self.bonus += got.get("gold", 0)
+                if any(got.values()):
+                    self.log.info("Star bonus: %s", ", ".join(f"+{n:,} {'dark elixir' if r == 'dark' else r}" for r, n in got.items() if n))
             self.press_safe(sc)
         else:
             self.unknown(sc, tries)
@@ -405,8 +418,7 @@ class Bot:
             state = classify(sc)
             if state == "village":
                 self.mine = False
-                here = village(self.measure(sc))
-                return "home" if here == "builder" and self.low else here
+                return self.which(self.measure(sc))
             self.zoomed = False
             if state in ("unknown", "loading"):
                 self.waiting("your village", sc, state)
@@ -427,6 +439,15 @@ class Bot:
             self.handle(state, sc, tries)
         self.save_shot("stuck")
         raise Stuck(f"Could not get back to the village (last screen: {last})")
+
+    def which(self, sc):
+        """Which village this is: 'home', 'builder' or None (not sure). By the hall at the top left if it was seen
+        before, and by the resource list. When the two do not agree, it is not sure."""
+        listed = village(sc)
+        if listed == "builder" and self.low:
+            listed = "home"
+        hall = self.accounts.village_of(account.hall_picture(sc)) if self.accounts else None
+        return None if hall and listed and hall != listed else hall or listed
 
     def restart_game(self, why, count=True):
         if count:
@@ -453,6 +474,30 @@ class Bot:
         self.failures = self.lost = 0
 
     # ------------------------------------------------------------------ village chores
+    def zoom_out_battle(self, stage):
+        """All the way out before troops are dropped. The game moves the view itself when a battle opens and ignores
+        fingers meanwhile, so it only counts when nothing moves twice in a row and the platform is as small as before."""
+        def seen():
+            self.sleep(0.25)
+            img = self.shot().img
+            return cv2.resize(img[:int(img.shape[0] * 0.8)], (96, 54), interpolation=cv2.INTER_AREA).astype(np.int16)
+        was, still = seen(), 0
+        for _ in range(8):
+            if not self.timed("pinch", self.dev.zoom_out, 1):
+                self.zoom_out()                          # says what to do by hand
+                return
+            now = seen()
+            still = still + 1 if float(np.abs(now - was).mean()) < 4 else 0
+            was = now
+            if still >= 2:
+                half = battle.platform(self.screen)[2]
+                least = self.bb_half.get(stage)
+                if not least or half < least * 1.05:
+                    self.bb_half[stage] = min(half, least or half)
+                    return
+                still = 0
+        self.log.info("Not sure that it is zoomed all the way out")
+
     def zoom_out(self, quick=False):
         """All the way out: pinches until the picture stops changing. quick = two pinches without looking, once
         it is proven that the game reacts to them. Each pinch covers the whole zoom range."""
@@ -485,14 +530,15 @@ class Bot:
             if not any_move and not self.zoom_works:     # already at the limit, or the game ignores the gesture?
                 self.dev.zoom_in()
                 near = small()
+                until_still(near)                        # and all the way out again
                 if not moved(near, now):
                     if self.dev.other_zoom():
                         continue
                     break
-                until_still(near)
             if not self.zoom_works:
                 self.log.info("Zoomed all the way out")
             self.zoom_works = True
+            ZOOMS.add(getattr(self.dev, "serial", None))
             return True
         self.once("zoom", "Could not zoom out: the game does not react to the zoom gesture. Zoom out once by hand "
                           "(LDPlayer: hold Ctrl and scroll down).")
@@ -592,16 +638,34 @@ class Bot:
         return self.preset_of("home")["level"] if self.cfg["setup_done"] else 0
 
     def battle_menu(self):
-        """What the Battle button opens: 'attack_menu' at home, 'builder_menu' in the Builder Base."""
-        battle.open_menu(self)
-        state = classify(self.shot())
-        self.go_village()
-        return state
+        """What the Battle button opens: 'attack_menu' at home, 'builder_menu' in the Builder Base, or None."""
+        for _ in range(2):
+            battle.open_menu(self)
+            for _ in range(4):
+                state = classify(self.shot())
+                if state in ("attack_menu", "builder_menu"):
+                    self.go_village()
+                    return state
+                self.sleep(0.4)
+            self.go_village()
+        return None
 
-    def travel(self, to):
-        """Sails to the other village. True when there. Only when two looks in a row are sure that this is the
-        wrong one: if it is not clear, the mode you picked is trusted."""
-        self.low = False
+    def travel(self, to, here=None):
+        """Makes sure that the game is in this village, and sails there if it is not. True when there. here = the
+        village it is in, if that is known for sure."""
+        if here is None:
+            self.low = False
+            here = self.locate(to)
+        else:
+            self.go_village()
+            self.village_zoom()
+        if here == to:
+            return True
+        return self.sail(here, to)
+
+    def locate(self, to):
+        """Which village this is. If the screen does not say it, the Battle button does: its menu is another one in
+        each village."""
         here = self.go_village()
         self.village_zoom()
         for _ in range(2):
@@ -611,10 +675,17 @@ class Bot:
         if here == "builder" and (to == "home" or self.level_of_home() < DARK_FROM) and self.battle_menu() == "attack_menu":
             here, self.low = "home", True                # no dark elixir yet, so its resource list looks the same
         if here is None:
-            self.once("which-village", "Could not tell which village this is, so it goes by the mode you picked")
+            here = {"attack_menu": "home", "builder_menu": "builder"}.get(self.battle_menu())
+            self.low = here == "home" and village(self.screen) == "builder"
+            if here and self.accounts:                   # the hall was once saved for the wrong village
+                self.accounts.not_the("builder" if here == "home" else "home", account.hall_picture(self.screen))
+        if here is None:
             self.save_shot("which-village")
-        if here in (to, None):
-            return True
+            raise Fatal("Could not tell if this is the home village or the Builder Base. Go to the right one by hand, then press Start.")
+        return here
+
+    def sail(self, here, to):
+        """Taps the boat. True when the other village is there."""
         self.log.info("The game is in the %s", "home village" if here == "home" else "Builder Base")
         self.do("Sailing to the Builder Base" if to == "builder" else "Sailing home")
         name = "boat_" + here
@@ -636,17 +707,22 @@ class Bot:
                 spot = sc.space.pt(*BOAT_SPOT[here])
             if spot is None:
                 continue
+            hall = account.hall_picture(sc)
             self.tap(spot)
-            end = self.clock.time() + 14
-            while self.clock.time() < end:
-                self.sleep(2)
+            end, same = self.clock.time() + 14, 0
+            while self.clock.time() < end and same < 3:
+                self.sleep(1.2)
                 sc = self.shot()
                 state = classify(sc)
                 if state == "village":
-                    if village(sc) == to:
+                    if self.which(sc) == to:
                         return True
-                    if to == "home" and self.battle_menu() == "attack_menu":
-                        self.low = True
+                    if account.same_hall(hall, account.hall_picture(sc)):
+                        same += 1                        # still here: the boat was not hit
+                        continue
+                    menu = self.battle_menu()
+                    if menu == ("attack_menu" if to == "home" else "builder_menu"):
+                        self.low = to == "home" and village(self.screen) == "builder"
                         return True
                 elif state not in ("unknown", "loading"):
                     self.handle(state, sc)
@@ -704,6 +780,7 @@ class Bot:
         if self.time_left() < 300:
             raise TimeUp                             # no time left for a whole attack
         attack = battle.home_attack if where == "home" else battle.builder_attack
+        self.bonus = 0
         gained = attack(self, self.army(where))
         self.go_village()
         if gained is None:
@@ -729,7 +806,7 @@ class Bot:
         self.counted = (self.clock.time(), after)
         if where == "builder":
             if "gold" not in gained:                     # the result screen could not be read
-                gained = {"gold": max(0, after.get("gold", 0) - res.get("gold", 0))}
+                gained = {"gold": max(0, after.get("gold", 0) - res.get("gold", 0) - self.bonus)}
             self.stats["gold"] += gained["gold"]
             self.log.info("Builder Base attack %d done. Gold +%s", self.stats["attacks"], f"{gained['gold']:,}")
         # Two attacks in a row that did not fill anything mean the storages are full.

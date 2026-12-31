@@ -27,7 +27,7 @@ def notify(title, text):
     if sys.platform != "win32":
         return
     script = ("Add-Type -AssemblyName System.Windows.Forms;$n=New-Object System.Windows.Forms.NotifyIcon;"
-              "$n.Icon=[System.Drawing.SystemIcons]::Information;$n.Visible=$true;"
+              "$n.Icon=[System.Drawing.SystemIcons]::Information;$n.Visible=$true;[System.Media.SystemSounds]::Exclamation.Play();"
               "$n.ShowBalloonTip(10000,$env:COC_T,$env:COC_M,'Info');Start-Sleep 11;$n.Dispose()")
     try:
         subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
@@ -298,10 +298,10 @@ class Manager:
             self.edits.data[pid] = {**self.edits.data.get(pid, {}), **presets.clean_edit(edit, base)}
         self.edits.save()
 
-    def change_profile(self, wid, do, pid="", name=""):
+    def change_profile(self, wid, do, pid="", name="", levels=None):
         w = self.worker(wid)
         self.profiles.change(wid, do, pid, name, w.state != "stopped",
-                             [self.profiles.uses.get(i) for i in self.workers if i != wid])
+                             [self.profiles.uses.get(i) for i in self.workers if i != wid], levels)
 
     # --- looking at the screen
     def grab(self, wid):

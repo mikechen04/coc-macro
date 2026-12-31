@@ -983,7 +983,7 @@ def dragged(game):
 
 
 @pytest.mark.parametrize("hidden", ["gems", "everything"])
-def test_unclear_village_goes_by_the_picked_mode(tmp_path, monkeypatch, hidden):
+def test_unclear_village_is_told_by_the_battle_button(tmp_path, monkeypatch, hidden):
     """The gem count could not be read, so the home village was taken for the Builder Base: the macro dragged the
     village around looking for a boat and tapped the elixir counter."""
     game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
@@ -1564,3 +1564,88 @@ def test_home_base_without_room_on_the_top_right(tmp_path, room):
     game.full, game.level = room, 0
     battle.drop_army(bot, bot.preset_of("home"))
     assert not [c for c in game.cards if c[0] and c[1] != "p"], game.cards
+
+
+# ------------------------------------------------------------------ which village is it?
+def test_builder_mode_in_the_home_village_sails(tmp_path, monkeypatch):
+    """The home village was taken for the Builder Base: the attack menu opened and closed forever."""
+    game, bot = make(tmp_path, {"builder": True}, lambda g, b: b.stats["attacks"] >= 1, mode="builder", walls={"builder": False})
+    first, real, opened = [True], bot.which, []
+    monkeypatch.setattr(bot, "which", lambda sc: "builder" if first[0] and game.place == "home" else real(sc))
+    go = game.go
+    game.go = lambda s: (opened.append(s), go(s))[1]
+    with pytest.raises(Stopped):
+        bot.run()
+    safe(game)
+    assert game.place == "builder" and opened.count("attack_menu") <= 2 and game.attacks == 1
+
+
+def test_village_that_cannot_be_told_stops_with_a_message(tmp_path, monkeypatch):
+    game, bot = make(tmp_path, {})
+    monkeypatch.setattr(bot, "which", lambda sc: None)
+    monkeypatch.setattr(bot, "battle_menu", lambda: None)
+    with pytest.raises(Fatal, match="Could not tell if this is the home village"):
+        bot.run()
+    assert not game.attacks and not game.deployed
+
+
+def test_the_hall_tells_the_village(tmp_path, monkeypatch):
+    m, game, run = setup_world(tmp_path, monkeypatch, {"level": 12})
+    run()
+    acc = Accounts(m, "a")
+    bot = m.workers["a"].bot
+    home = account.hall_picture(bot.shot())
+    assert acc.village_of(home) == "home" and bot.which(bot.screen) == "home"
+    monkeypatch.setattr("cocmacro.bot.village", lambda sc: "builder")
+    assert bot.which(bot.screen) is None                 # the two do not agree
+    m.profiles.of("a")["builder"] = dict(m.profiles.of("a")["home"])       # saved for both by mistake
+    assert acc.village_of(home) is None
+    acc.not_the("builder", home)
+    assert acc.village_of(home) == "home"
+
+
+def test_builder_troops_come_one_each_second(tmp_path):
+    game, bot = make(tmp_path, {"place": "builder"}, mode="builder")
+    game.camps, times, taps = "htttt", [], bot.taps
+    bot.taps = lambda spots, gap=0.1: (times.append(bot.clock.time()), taps(spots, gap))[1]
+    assert battle.builder_attack(bot, bot.army("builder")) is not None
+    gaps = np.diff(times[:5])
+    assert (gaps >= 1).all() and (gaps < 2).all()
+
+
+# ------------------------------------------------------------------ new account, army space, star bonus
+def test_new_account_profile(tmp_path, monkeypatch):
+    m, game, run = setup_world(tmp_path, monkeypatch, {})
+    m.change_profile("a", "new", name="New account", levels={"home": 12, "builder": 9})
+    prof = m.profile("a")
+    assert presets.original(prof["preset"]["home"])["level"] == 12 and presets.original(prof["preset"]["builder"])["level"] == 9
+    assert m.profiles.view()[-1]["th"] == 12 and m.profiles.view()[-1]["bh"] == 9
+    game.camp, game.clan, game.castle = ("260/260", "11/11"), "0/35", ("0/1", "0/1")
+    assert run() == ["attacks", "army"]                  # the level is not asked again
+    assert m.profile("a")["space"] == {"troops": 260, "spells": -1, "cc_troops": 35, "cc_spells": 1, "cc_sieges": -1}
+    assert m.profiles.of("a")["name"] == "New account"
+    m.change_profile("a", "new", name="Third", levels={"home": 9, "builder": 5})
+    game.name, game.tag, game.hall = "Other One", "#PQ0LYRC2", 12
+    assert run()[0] == "level"                           # the camps hold more than Town Hall 9 can have
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1594, 900, 1.18)])
+def test_space_is_corrected_from_the_army_screen(tmp_path, monkeypatch, size):
+    m, game, run = setup_world(tmp_path, monkeypatch, {}, size=size)
+    run()
+    bot = m.workers["a"].bot
+    m.set_profile("a", {"space": {"troops": 200, "cc_spells": -1}})
+    game.camp, game.castle = ("240/240", "9/9"), ("2/2", "1/1")
+    game.state = "army"
+    bot.shot()
+    assert account.fit_space(bot, 12)
+    assert m.profile("a")["space"] == {"troops": 240, "spells": 9, "cc_troops": presets.limits(12)["cc_troops"] and -1, "cc_spells": -1, "cc_sieges": -1}
+    assert not account.fit_space(bot, 12)
+
+
+@pytest.mark.parametrize("place,want", [("home", (140000, 0, 1200)), ("builder", (140000, 0, 0))])
+@pytest.mark.parametrize("size", [(1920, 1080), (1594, 900, 1.18)])
+def test_star_bonus_is_income(tmp_path, size, place, want):
+    game, bot = make(tmp_path, {"size": size, "place": place, "popups": ["star"]}, mode=place)
+    bot.go_village()
+    assert tuple(bot.stats[r] for r in ("gold", "elixir", "dark")) == want and not game.popups

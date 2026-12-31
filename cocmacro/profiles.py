@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from . import config, presets
-from .account import fold, nice, same_hall, same_name, similar
+from .account import LEVELS, fold, nice, same_hall, same_name, similar
 from .vision import Taught, key
 
 
@@ -27,6 +27,10 @@ def level_of(preset_id):
     return (presets.original(preset_id) or {}).get("level")
 
 
+def best_army(where, level):
+    return next(p["id"] for p in presets.BUILTIN if p["village"] == where and p["level"] == level)
+
+
 def numbers(d):
     """Only the entries that are numbers."""
     return {k: v for k, v in d.items() if isinstance(v, (int, float))} if isinstance(d, dict) else {}
@@ -34,7 +38,7 @@ def numbers(d):
 
 def blank(pid, name=""):
     return {"id": pid, "name": name, "auto": False, "typed": False, "names": [], "pictures": [], "tag": "", "settings": {}, "stats": {}, "next_collect": {},
-            "on_backup": False}
+            "on_backup": False, "picked": {}}
 
 
 def mended(pid, saved):
@@ -52,6 +56,7 @@ def mended(pid, saved):
     except (TypeError, ValueError, AttributeError, cv2.error):
         p["pictures"] = []
     p["stats"], p["next_collect"] = numbers(p["stats"]), numbers(p["next_collect"])
+    p["picked"] = {k: v for k, v in p["picked"].items() if v in LEVELS.get(k, ())}
     for where in ("home", "builder"):                    # without it, the setup simply asks again
         try:
             if where in p and (unpack(p[where]["hall"]) is None or not isinstance(p[where]["level"], int)):
@@ -145,11 +150,12 @@ class Profiles:
         return pid
 
     def view(self):
-        return [{"id": p["id"], "name": p["name"], "tag": p["tag"], "th": p.get("home", {}).get("level", 0),
-                 "bh": p.get("builder", {}).get("level", 0)} for p in self.all.values()]
+        return [{"id": p["id"], "name": p["name"], "tag": p["tag"], "th": p.get("home", {}).get("level") or p["picked"].get("home", 0),
+                 "bh": p.get("builder", {}).get("level") or p["picked"].get("builder", 0)} for p in self.all.values()]
 
-    def change(self, wid, do, pid, name, running, others):
-        """The buttons of the Profiles page. others = the profiles that other emulators use."""
+    def change(self, wid, do, pid, name, running, others, levels=None):
+        """The buttons of the Profiles page. others = the profiles that other emulators use. levels = the Town Hall
+        and Builder Hall of a new one: {"home": 12, "builder": 9}."""
         if do in ("new", "copy", "rename") and not clean(name):
             raise ValueError("Give the profile a name")
         if do != "new" and pid not in self.all:
@@ -169,7 +175,12 @@ class Profiles:
         elif do == "pick":
             self.uses[wid] = pid
         elif do == "new":
-            self.uses[wid] = self.add(name, {})
+            picked = {k: v for k, v in (levels or {}).items() if v in LEVELS.get(k, ())}
+            start = {"preset": {k: best_army(k, v) for k, v in picked.items()}}
+            if "home" in picked:
+                start.update(presets.loot_for(picked["home"]))
+            self.uses[wid] = new = self.add(name, start)
+            self.all[new].update(picked=picked, typed=True)
         elif do == "copy":
             self.uses[wid] = new = self.add(name, self.all[pid]["settings"])
             for f in self.pictures(pid):
@@ -233,6 +244,26 @@ class Accounts:
             hits = [p for p in all_ if not p["pictures"] and seen.name and fold(seen.name) in [fold(n) for n in p["names"]]]
         return hits[0] if len(hits) == 1 and self.ready(hits[0], where, seen) else None
 
+    def village_of(self, hall):
+        """'home' or 'builder' if this Town Hall or Builder Hall was seen before. None if it is new, or if it was
+        saved for both by mistake."""
+        found = {where for p in self.p.all.values() for where in ("home", "builder") if where in p and same_hall(unpack(p[where]["hall"]), hall)}
+        return found.pop() if len(found) == 1 else None
+
+    def not_the(self, where, hall):
+        """This picture was saved for the wrong village: the setup asks for it again."""
+        for p in self.p.all.values():
+            if where in p and same_hall(unpack(p[where]["hall"]), hall):
+                del p[where]
+
+    def picked(self, where):
+        """The level you gave a new profile that no account belongs to yet, or None."""
+        mine = self.p.of(self.wid)
+        return None if mine["names"] else mine["picked"].get(where)
+
+    def set_space(self, change):
+        self.m.set_profile(self.wid, {"space": change})
+
     def looks(self, prof, seen):
         return any(same_name(cv2.cvtColor(unpack(t), cv2.COLOR_BGR2GRAY), seen.strip) for t in prof["pictures"])
 
@@ -286,14 +317,16 @@ class Accounts:
         prof[where] = {"level": level, "hall": pack(seen.hall), "ok": False}
         change, now = {}, self.m.profile(self.wid)
         if level_of(now["preset"][where]) != level:
-            best = next(p["id"] for p in presets.BUILTIN if p["village"] == where and p["level"] == level)
-            change = {"preset": {where: best}, **({"setup_done": False} if where == "home" else {})}
+            change = {"preset": {where: best_army(where, level)}, **({"setup_done": False} if where == "home" else {})}
         top = space.get("troops")
         if where == "home" and any(now["loot"][r] != v for r, v in presets.loot_for(level)["loot"].items()) and \
                 any(all(now["loot"][r] == v for r, v in presets.loot_for(th)["loot"].items()) for th in presets.TROOP_SPACE):
             change.update(presets.loot_for(level))       # only when you never set limits yourself
-        if where == "home" and top and top * 2 >= presets.TROOP_SPACE[level]:
-            change["space"] = {"troops": top if top < presets.TROOP_SPACE[level] else -1}
+        if where == "home":
+            room, most = dict(space.get("all", {}).get(level, {})), presets.limits(level)
+            if top and top * 2 >= most["troops"]:
+                room["troops"] = min(top, most["troops"])
+            change["space"] = {k: n if n < most[k] else -1 for k, n in room.items()}
         self.m.set_profile(self.wid, change)
 
     def confirm(self, where):

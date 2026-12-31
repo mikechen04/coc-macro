@@ -70,7 +70,7 @@ def make_server(manager, port=0):
             getattr(m.worker(d["id"]), path)()
             return {}
         if path == "profiles":
-            m.change_profile(d["id"], d["do"], d.get("profile", ""), d.get("name", ""))
+            m.change_profile(d["id"], d["do"], d.get("profile", ""), d.get("name", ""), d.get("levels"))
             return m.view()
         if path == "answer":
             m.worker(d["id"]).answer(d["question"], d["answer"])

@@ -556,7 +556,7 @@ def pinch_script(dev, mx, my, steps=9, inward=True):
     against the screen; a pinch through the centre zooms out either way."""
     ev = []
     for i in range(steps + 1):
-        d = 0.30 - 0.25 * (i if inward else steps - i) / steps
+        d = 0.24 - 0.19 * (i if inward else steps - i) / steps      # further out are buttons and the troop bar, which swallow a finger
         for slot, sign in ((0, -1), (1, 1)):
             ev.append((3, 47, slot))
             if i == 0:
