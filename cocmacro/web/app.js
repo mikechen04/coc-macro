@@ -365,7 +365,7 @@ function settings() {
           toggle("loot.need_star", "Get one star first")] : []),
         slider("safety.bad_share", "A bad attack takes less than", 5, 60, 5, n => n + "%"),
         slider("safety.max_bad", "Switch army after more than", 0, 20, 1, n => n ? n + " bad" : "never")] : []),
-      ...(prof.attack[v] ? [slider("drop_ms", "Wait after each tap in an attack", 500, 2000, 100, n => n / 1000 + " s")] : [])],
+      ...(prof.attack[v] ? [toggle("attack_full", "Attack with full storages", "For testing"), slider("drop_ms", "Wait after each tap in an attack", 500, 2000, 100, n => n / 1000 + " s")] : [])],
     walls: () => [toggle("walls." + v, "Upgrade walls", "", true),
       ...(prof.walls[v] ? [home && field("Pay with", "", choice("walls.pay", "Pay with", [["gold", "Gold"], ["elixir", "Elixir"], ["both", "Both"]])),
         slider("walls.start_at", "Start when storage is", 5, 100, 5, n => n + "% full"),

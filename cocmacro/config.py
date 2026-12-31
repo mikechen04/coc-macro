@@ -23,6 +23,7 @@ DEFAULTS = {
     },
     "simple": True,                                  # weaker attacks: one plain line, and they leave earlier
     "drop_siege": True,                              # False keeps the siege machine and the clan's troops in it
+    "attack_full": False,                            # goes on attacking when the storages are full, for trying things out
     "drop_ms": 700,                                  # the pause after every tap in an attack
     "hero_low": 40,                                  # percent health at which a hero uses its ability
     "stop_after": 240,                               # minutes. 8 hours is the hard maximum

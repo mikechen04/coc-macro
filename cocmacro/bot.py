@@ -761,6 +761,8 @@ class Bot:
     # ------------------------------------------------------------------ the main loop
     def is_full(self, where, res, gained, before):
         """Full when the amount you set is reached, or when loot came in but the storage did not grow."""
+        if self.cfg["attack_full"]:
+            return False
         caps = self.cfg["full"][where]
         names = ["gold", "elixir"] + (["dark"] if where == "home" and not self.low else [])
         out = []
