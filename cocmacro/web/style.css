@@ -46,6 +46,7 @@ nav button[aria-current]{background:var(--pink);color:#43242f;font-weight:500}
 .head h2 .dim{margin-left:10px;font-weight:400}
 ol{margin:0;padding-left:22px}ol li{padding:4px 0}
 .done{background:var(--soft);border-radius:6px;padding:12px 16px;margin-bottom:18px!important}
+.done .link{margin-left:12px;min-height:0;padding:0}
 .error .link{margin-left:12px;min-height:0;padding:0}
 .naming input{flex:1 1 160px}
 .naming select,.naming button{flex:none;width:auto}

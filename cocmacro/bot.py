@@ -524,8 +524,10 @@ class Bot:
             calm, was = float(np.abs(now - was).mean()) < 4, now
             if calm:
                 break
-        for _ in range(10):
+        for n in range(10):
+            self.dev.gentle = n % 4 > 1                  # two quick ones, two slow ones: the game misses a finger now and then
             if not self.timed("pinch", self.dev.zoom_out, 1):
+                self.dev.gentle = False
                 self.zoom_out()                          # says what to do by hand
                 return
             now = seen()
@@ -537,9 +539,12 @@ class Bot:
                 least = self.bb_half.get(stage)
                 if half < (least * 1.05 if least else 760):
                     self.bb_half[stage] = min(half, least or half)
+                    self.dev.gentle = False
+                    self.log.debug("Zoomed out after %d pinches, the platform is %d wide", n + 1, 2 * half)
                     return
             if still >= 8:                               # it does not get better: something hides the floor
                 break
+        self.dev.gentle = False
         self.log.info("Not sure that it is zoomed all the way out")
         if stage not in self.bb_unsure:
             self.bb_unsure.add(stage)

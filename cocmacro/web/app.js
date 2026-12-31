@@ -138,6 +138,17 @@ async function ask(q) {
       attacks: () => [open],
     }[q.kind]()));
 }
+/* A new version: one press installs it. */
+function news(u) {
+  const box = $("#update"), sig = JSON.stringify(u || "");
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.hidden = !u?.new;
+  if (box.hidden) return;
+  if (u.state) return box.replaceChildren(u.state === "loading" ? `Updating to version ${u.new}: ${u.done}%` : "Starting the new version");
+  box.replaceChildren(u.error || `Version ${u.new} is ready.`,
+    el("button", {class: "link", on: {click: act(async () => { state = await api("update"); live(); })}}, u.error ? "Try again" : "Update"));
+}
 let lastLog = "", touched = 0;
 for (const e of ["wheel", "pointerdown", "touchmove", "keydown"])
   addEventListener(e, ev => { if (ev.target.closest?.("#log")) touched = Date.now(); }, {passive: true});
@@ -155,6 +166,7 @@ function live() {
     $("#error").replaceChildren(why, /on ADB|USB debugging/.test(w.error) && w.kind === "LDPlayer"
       ? el("button", {class: "link", on: {click: () => { unfolded.add("usb"); go("emus"); $("#usb")?.scrollIntoView({block: "center"}); }}}, "Show me how") : "");
   }
+  news(state.update);
   ask(w && w.question);
   const sig = JSON.stringify(state.workers.map(x => [x.id, x.name, x.state, x.online, x.running, x.id === cur]));
   if ($("#picker").dataset.sig !== sig) {
@@ -405,7 +417,8 @@ function hotkeys() {
           draw();
         }}}))),
     field("Keep running when closed", "Right-click the icon next to the clock to quit", el("input", {type: "checkbox", class: "switch", checked: app.tray,
-      "aria-label": "Keep running when closed", on: {change: act(async e => { app = await api("app", {set: {tray: e.target.checked}}); })}}))];
+      "aria-label": "Keep running when closed", on: {change: act(async e => { app = await api("app", {set: {tray: e.target.checked}}); })}})),
+    ...(state.update?.build ? [field("Version", "New versions show up here by themselves", el("b", {}, state.update.build))] : [])];
 }
 
 /* ---------- profiles: one per game account, with its own settings and armies ---------- */
@@ -580,7 +593,7 @@ async function poll() {
   draw();
   const again = () => setTimeout(async () => {
     try { await poll(); lost = 0; } catch (e) {
-      if (++lost > 1) { $("#error").hidden = false; $("#error").className = "error"; $("#error").dataset.text = ""; $("#error").textContent = "Sakura Macro was closed. Open it again."; }
+      if (++lost > 1) { $("#error").hidden = false; $("#error").className = "error"; $("#error").dataset.text = ""; $("#error").textContent = state?.update?.state ? "Starting the new version" : "Sakura Macro was closed. Open it again."; }
     }
     again();
   }, 1200);

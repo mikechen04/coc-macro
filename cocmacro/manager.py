@@ -12,7 +12,7 @@ import time
 
 import cv2
 
-from . import adb, config, presets
+from . import adb, config, presets, update
 from .bot import Bot, Fatal, Stopped
 from .profiles import Accounts, Profiles, pack
 from .screens import classify, village
@@ -197,6 +197,7 @@ class Manager:
         self.profiles = Profiles(self.settings, config.Store("stats.json", {}).data)
         self.workers, self.lock = {}, threading.RLock()
         self.shots, self.ui = {}, {}
+        self.update = update.Updater()
         self.current = None                           # the tab that is open: hotkeys act on it
         self.hotkeys = Hotkeys(self.press)
         for emu in self.settings.data.get("last", []):
@@ -339,4 +340,4 @@ class Manager:
         with self.lock:
             return {"workers": [w.view() for w in self.workers.values()], "profiles": self.profiles.view(),
                     "taught": self.profiles.taught(self.current).have() if self.current in self.workers else [],
-                    "teachable": TEACHABLE, "hotkeys_busy": self.hotkeys.failed}
+                    "teachable": TEACHABLE, "hotkeys_busy": self.hotkeys.failed, "update": self.update.view()}
