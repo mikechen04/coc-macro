@@ -57,6 +57,7 @@ class Bot:
         self.looks, self.read_before = [0, 0.0], tuple(Reader.spent)      # screenshots and the seconds they took
         self.acts = {"tap": [0, 0.0], "pinch": [0, 0.0]}      # the same for what it does
         self.failures = self.refused = self.backed = 0
+        self.seen_at = None
         self.counted = None                              # when the storages were read last, and what was in them
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
         self.switch_failed = False                       # a saved army could not be loaded at the first try
@@ -77,7 +78,7 @@ class Bot:
         self.listed, self.imported = False, False    # looked through the saved armies; opened the army's link
         self.question, self.questions = None, 0          # waits for an answer in the window
         self.accounts = None                         # which accounts are known, set by the manager
-        self.zoom_works = getattr(dev, "serial", None) in ZOOMS - {None}      # proven in an earlier run
+        self.zoom_works = getattr(device, "serial", None) in ZOOMS - {None}      # proven in an earlier run
         self.sizes = {}                              # the button sizes measured in this window size
         self.bb_half = {}                            # how wide the platform is in each stage when zoomed all the way out
         self.space_read = False                      # the army space was compared with the game
@@ -113,6 +114,7 @@ class Bot:
     def taps(self, pts, gap=0.0):
         for i in range(0, len(pts), 12):                 # a few at a time, so that Stop does not wait for all
             self.check()
+            self.seen_at = None
             self.dev.taps([self.near(p) for p in pts[i:i + 12]], gap=gap)
 
     def sleep(self, seconds):
@@ -161,9 +163,18 @@ class Bot:
         self.looks[1] += time.perf_counter() - begin
         if self.looks[0] == 60:                          # early, so it is in the log also when the macro runs on
             self.log.info("%s", self.speed())
+        self.seen_at = self.clock.time()
         return self.screen
 
+    def recent(self):
+        """The last picture if nothing was pressed since and it is less than a second old, else a new one. On a real PC
+        a picture takes half a second."""
+        self.check()
+        fresh = self.screen is not None and self.seen_at is not None and self.clock.time() - self.seen_at < 0.8
+        return self.screen if fresh else self.shot()
+
     def timed(self, what, act, *args):
+        self.seen_at = None                              # a tap or a pinch: the last picture is old now
         begin = time.perf_counter()
         try:
             return act(*args)
@@ -293,7 +304,7 @@ class Bot:
         self.sleep(0.6)
 
     def back(self):
-        self.backed = self.clock.time()
+        self.backed, self.seen_at = self.clock.time(), None
         self.dev.back()
 
     def handle(self, state, sc, tries=0):
@@ -414,7 +425,7 @@ class Bot:
         """Gets back to a village from anywhere. Returns 'home', 'builder' or None (not sure)."""
         start, tries, last = self.clock.time(), 0, None
         while self.clock.time() - start < timeout:
-            sc = self.shot()
+            sc = self.recent()
             state = classify(sc)
             if state == "village":
                 self.mine = False
@@ -554,7 +565,7 @@ class Bot:
         """{'gold': n, 'elixir': n, 'dark': n}. Read twice, because the numbers count up."""
         prev = None
         for _ in range(3):
-            sc = sc or self.shot()
+            sc = sc or (self.shot() if prev is not None else self.recent())
             s, now = sc.space.s, {}
             for y, v in sc.numbers(sc.space.box(1590, 20, 260, 240, "r")):
                 name = "gold" if y < 80 * s else "elixir" if y < 140 * s else "dark" if y < 205 * s else None
@@ -579,13 +590,17 @@ class Bot:
     def collect(self, where):
         self.do("Collecting resources")
         self.village_zoom()
-        sc = self.shot()
-        spots = sc.bubbles()
+        def in_the_way(spot):
+            """A button that must never be pressed is where the bubble is: the last tap selected something."""
+            sc, d = self.recent(), int(230 * self.screen.space.s)
+            x, y = spot
+            return any(t.key in NEVER for t in sc.near((max(0, x - d), max(0, y - d), min(sc.w, x + d), min(sc.h, y + d))))
+        spots = self.recent().bubbles()
         for spot in spots.values():
-            if any(t.key in NEVER for t in self.shot().texts):       # the last tap selected something: let go of it first
+            if in_the_way(spot):                         # let go of it first
                 self.tap_ref(*SAFE_SPOT[where])
                 self.sleep(0.8)
-                if any(t.key in NEVER for t in self.shot().texts):
+                if in_the_way(spot):
                     break
             self.tap(spot)
             self.sleep(0.5)
@@ -604,7 +619,7 @@ class Bot:
 
     def use_extra(self, name, button):
         """Taps something the macro knows by its picture, then its free button. Never a button with gems on it."""
-        spot = self.taught.find(name, self.shot())
+        spot = self.taught.find(name, self.recent())
         if not spot:
             return
         self.tap(spot)
