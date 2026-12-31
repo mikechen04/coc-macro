@@ -209,8 +209,9 @@ class Bot:
         n, took = self.looks
         reads, reading = (now - was for now, was in zip(Reader.spent, self.read_before))
         acts = ", ".join(f"a {k} {s / c:.2f} s" for k, (c, s) in self.acts.items() if c)
-        return (f"Speed on this PC: a screenshot takes {took / max(1, n):.2f} s, reading {reading / max(1, n):.2f} s ({n} screenshots, "
-                f"{reads} pieces read){', ' if acts else ''}{acts}")
+        ways = self.dev.picture_ways() if hasattr(self.dev, "picture_ways") else ""
+        return (f"Speed on this PC: a screenshot takes {took / max(1, n):.2f} s{ways}, reading {reading / max(1, n):.2f} s ({n} screenshots, "
+                f"{reads} pieces read by {Reader.engine}){', ' if acts else ''}{acts}")
 
     def measure(self, sc):
         """Learns how big this emulator draws the game's buttons. Returns the village screen to go on with."""
@@ -535,7 +536,6 @@ class Bot:
             return was, any_move
         if quick and self.zoom_works:
             self.timed("pinch", self.dev.zoom_out, 2)
-            self.sleep(0.2)
             return True
         while True:
             now, any_move = until_still(small())
