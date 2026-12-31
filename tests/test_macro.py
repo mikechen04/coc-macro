@@ -332,6 +332,17 @@ def test_stops_when_full(tmp_path):
     assert "full" in bot.action and bot.stats["attacks"] == 2
 
 
+@pytest.mark.parametrize("mode", ["home", "builder"])
+def test_can_go_on_attacking_with_full_storages(tmp_path, mode):
+    full = {"gold": 5_000_000, "elixir": 5_000_000, "dark": 200_000, "cap": 5_000_000, "bars": True, "place": mode}
+    game, bot = make(tmp_path, full, lambda g, b: b.stats["attacks"] >= 3, walls={mode: False}, mode=mode, attack_full=True)
+    game.cap_dark = 200_000
+    with pytest.raises(Stopped):
+        bot.run()
+    assert bot.stats["attacks"] == 3
+    safe(game)
+
+
 @pytest.mark.parametrize("dark,attacks", [(200_000, 0), (180_000, 2)])
 def test_waits_for_dark_elixir(tmp_path, dark, attacks):
     game, bot = make(tmp_path, {"gold": 5_000_000, "elixir": 5_000_000, "dark": dark, "cap": 5_000_000, "bars": True,
