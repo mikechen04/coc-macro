@@ -1,6 +1,7 @@
 """What goes wrong on other computers and at bad moments: stopping, lost connections, damaged files, other emulators."""
 
 import json
+import os
 import socket
 import struct
 import subprocess
@@ -738,3 +739,9 @@ def test_something_green_near_the_resource_list(place):
         sc = Screen(img, ui=1.18)
         assert abs(sc.ui_size() - 1.18) < 0.03
         assert village(sc) in (place, None)
+
+
+def test_programs_do_not_hold_the_macros_folder():
+    """adb's server stays open after the macro, and Windows does not delete a folder that a program was started in."""
+    where = adb._run([sys.executable, "-c", "import os; print(os.getcwd())"]).stdout.strip()
+    assert os.path.realpath(where) == os.path.realpath(os.path.expanduser("~"))
