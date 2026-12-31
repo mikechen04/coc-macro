@@ -100,7 +100,7 @@ def _scroll(bot, sc, pages):
     a, b = sc.space.pt(1650, 780), sc.space.pt(1650, 330)
     for _ in range(abs(pages)):
         bot.dev.swipe(*((a, b) if pages > 0 else (b, a)), 700 if pages > 0 else 200)
-        bot.sleep(0.8 if pages > 0 else 0.3)
+        bot.sleep(0.5 if pages > 0 else 0.3)
 
 
 def one_batch(bot, where, money, failed, full):
@@ -108,9 +108,9 @@ def one_batch(bot, where, money, failed, full):
     from .bot import BUILD_BUTTON
     none = (0, 0, None, 0)
     bot.tap_ref(*BUILD_BUTTON)
-    bot.sleep(0.7)
+    bot.sleep(0.5)
     bot.tap_ref(*TAB[where])
-    bot.sleep(0.6)
+    bot.sleep(0.4)
     sc = bot.shot()
     if classify(sc) not in ("build_panel", "window"):
         bot.log.info("The Build list did not open, so no walls this time")
@@ -150,11 +150,9 @@ def one_batch(bot, where, money, failed, full):
     price, count, y, r = pick
     fail = (0, 0, r, price)
     bot.tap((sc.space.x(1600), y), closing=True)         # a row inside the panel, not the resource list
-    bot.sleep(1.2)
-
     s = sc.space.s
     area = sc.space.box(250, 780, 1150, 210, "c")
-    sc = bot.shot()
+    sc = bot.look(lambda now: now.find("Upgrade More", "More", box=area), 1.2)
     more = sc.find("Upgrade More", "More", box=area)
     if not more:                                         # small words get lost when a whole screen is read
         sc.add(sc.region(area, max(1.5, 1620 / sc.h)))
@@ -165,7 +163,7 @@ def one_batch(bot, where, money, failed, full):
         return fail
     spot = (more.cx, int(more.y - 45 * s))
     bot.tap(spot)
-    bot.sleep(1.0)
+    bot.sleep(0.6)
     want = max(1, min(count, money[r] // price, bot.cfg["walls"]["max_batch"]))
     for _ in range(want - 1):                            # "Add Wall" now sits where Upgrade More was
         bot.tap(spot)
@@ -181,14 +179,11 @@ def one_batch(bot, where, money, failed, full):
         bot.log.info("No %s button for these walls", r)
         return fail
     bot.tap((button.cx, int(button.y - 25 * s)))
-    bot.sleep(1.2)
-
-    sc = bot.shot()
+    sc = bot.look(lambda now: classify(now) == "wall_question", 2)
     amount, named = parse_question(" ".join(t.raw for t in sc.texts))
     if classify(sc) == "wall_question" and named == r and amount and amount <= money[r]:
         bot.tap_text(sc.find("Okay"))
-        bot.sleep(1.3)
-        sc = bot.shot()
+        sc = bot.look(lambda now: classify(now) != "wall_question", 2)
         if classify(sc) in ("gem_offer", "wall_question"):
             bot.handle(classify(sc), sc)
             return fail

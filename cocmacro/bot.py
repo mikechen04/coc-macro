@@ -40,6 +40,7 @@ class Fatal(Exception):
     """Something only the user can fix."""
 
 
+SIZES = {}                                       # how big each emulator draws the buttons, also until then
 ZOOMS = set()                                    # emulators where the zoom gesture works, until the macro is closed
 
 
@@ -79,7 +80,8 @@ class Bot:
         self.question, self.questions = None, 0          # waits for an answer in the window
         self.accounts = None                         # which accounts are known, set by the manager
         self.zoom_works = getattr(device, "serial", None) in ZOOMS - {None}      # proven in an earlier run
-        self.sizes = {}                              # the button sizes measured in this window size
+        self.sizes = SIZES.get(getattr(device, "serial", None), {})      # the button sizes measured in this window size
+        self.ui = self.sizes.get("ui", 1.0)
         self.bb_half = {}                            # how wide the platform is in each stage when zoomed all the way out
         self.space_read = False                      # the army space was compared with the game
         self.bonus, self.bonus_at = 0, -999          # gold from the star bonus since the last attack, and when it was counted
@@ -191,14 +193,20 @@ class Bot:
                 return True
         return False
 
+    def look(self, ok, seconds=1.5):
+        """After a tap: a new picture as soon as ok(screen) is true, or the last one after this many seconds."""
+        if not self.until(ok, seconds, 0.35):
+            self.log.debug("Did not see what was expected after a tap")
+        return self.screen
+
     def press(self, t, seconds):
-        """Taps a button that leads to another screen, and waits only until it is gone. False if it was not tapped."""
+        """Taps a button that leads to another screen, and waits only until it is gone. False if it was not tapped. The
+        picture that shows this is new enough to go on with, see recent()."""
         box = (max(0, t.x - t.h), max(0, t.y - t.h // 2), t.x + t.w + t.h, t.y + t.h * 3 // 2)
         before = self.screen.patch(box).astype(np.int16)
         if not self.tap_text(t):
             return False
-        if self.until(lambda sc: float(np.abs(sc.patch(box) - before).mean()) > 15, seconds):
-            self.sleep(0.3)                              # the new screen slides in
+        self.until(lambda sc: float(np.abs(sc.patch(box) - before).mean()) > 15, seconds, 0.35)
         return True
 
     def speed(self):
@@ -223,6 +231,9 @@ class Bot:
         if abs(ui - self.ui) < 0.03:
             return sc
         self.ui = ui
+        self.sizes["ui"] = ui                            # the next start begins with it
+        if getattr(self.dev, "serial", None):
+            SIZES[self.dev.serial] = self.sizes
         self.log.debug("Button size: %.2f", ui)
         return self.shot()
 
@@ -302,7 +313,7 @@ class Bot:
             self.tap_text(t)
         else:
             self.back()
-        self.sleep(0.6)
+        self.sleep(0.4)
 
     def back(self):
         self.backed, self.seen_at = self.clock.time(), None
@@ -318,7 +329,7 @@ class Bot:
             self.log.info("The game asked if you want to quit. Pressed Cancel.")
             t = sc.find("Cancel", "No")
             self.tap_text(t) if t else self.dev.back()
-            self.sleep(0.8)
+            self.sleep(0.5)
         elif state in ("wall_question", "builder_menu", "attack_menu", "army", "build_panel", "window"):
             self.close_window(sc)
         elif state == "gem_offer":
@@ -366,7 +377,7 @@ class Bot:
             t = sc.find("Claim Reward", "Return Home") or sc.find("Return", "Home", box=sc.space.box(560, 700, 800, 380))
             if t:
                 self.tap_text(t)
-            self.sleep(1.5)
+            self.sleep(0.8)
         elif state in ("prepare", "battle") and not self.mine:
             self.do("Waiting: a battle is running that the macro did not start")
             self.once("not-mine", "A battle is running that the macro did not start, so it is left alone until it ends")
@@ -374,7 +385,7 @@ class Bot:
         elif state in ("scouting", "prepare", "battle"):
             battle.leave(self, sc)
         elif state == "loading":
-            self.sleep(1)
+            self.sleep(0.4)
         elif state == "dialog":
             if sc.says("star bonus") and self.clock.time() - self.bonus_at > 30:      # not again if Okay was missed
                 self.bonus_at, got = self.clock.time(), battle.star_bonus(self, sc)
@@ -396,13 +407,16 @@ class Bot:
             self.backed = 0
             no = sc.find("Cancel", "No")
             self.tap_text(no) if no else self.dev.back()
-            self.sleep(1.0)
+            self.sleep(0.5)
             return
         if t and costs(sc, t):
             self.log.info('Closed a window because its "%s" button shows a price', t.raw)
             t = None
-        self.tap_text(t) if t else self.close_window(sc)
-        self.sleep(1.0)
+        if t:
+            self.tap_text(t)
+            self.sleep(0.5)
+        else:
+            self.close_window(sc)
 
     def unknown(self, sc, tries):
         """Gentle first, rougher later: wait, tap empty forest (talking characters), Back, restart. Never the
@@ -412,7 +426,7 @@ class Bot:
             self.dev.start_game()
             self.sleep(12)
         elif tries < 3:
-            self.sleep(1.5)
+            self.until(lambda new: classify(new) != "unknown", 1.5)
         elif tries % 3 == 0:
             self.tap_ref(*SAFE_SPOT[None])
             self.sleep(1)
@@ -574,7 +588,7 @@ class Bot:
             if now == prev:
                 break
             prev, sc = now, None
-            self.sleep(0.4)
+            self.sleep(0.1)
         return prev or {}
 
     def free_builders(self, sc):
@@ -603,7 +617,7 @@ class Bot:
                 if in_the_way(spot):
                     break
             self.tap(spot)
-            self.sleep(0.5)
+            self.sleep(0.3)
         extras = {"home": (("loot_cart", "Collect"),),
                   "builder": (("elixir_cart", "Collect"), ("clock_tower", "Boost"))}[where]
         for name, button in extras:

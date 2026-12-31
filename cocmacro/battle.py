@@ -477,7 +477,7 @@ def start_search(bot):
     bot.do("Opening the attack menu")
     end, army_taps, normal, unsure, lost, switches = bot.clock.time() + 100, 0, False, 0, 0, 0
     while bot.clock.time() < end:
-        sc = bot.shot()
+        sc = bot.recent()
         state = classify(sc)
         if state == "scouting" or state == "prepare" and bot.mine:
             bot.refused = 0
@@ -623,8 +623,16 @@ def switch_army(bot, sc):
         if not ready and share is not None:
             bot.log.info("The army in the game is not %s", plan["name"])
         if recipes.use_saved(bot, sc, name, army, least):
-            return bot.go_village() if army else loaded_now(bot, back)
-        return bot.go_village()
+            if not army:
+                loaded_now(bot, back)
+            elif classify(bot.screen) != "army":         # the army screen without its Attack! button
+                bot.go_village()
+        elif link:                                       # no way around it, so right from here
+            bot.imported, bot.listed = True, False       # some screens only save it, so then it is on the list
+            recipes.import_army(bot, plan)
+        else:
+            bot.go_village()
+        return
     elif link:
         bot.imported, bot.listed = True, False           # some screens only save it, so then it is on the list
         recipes.import_army(bot, plan)
@@ -655,8 +663,7 @@ def request_troops(bot, sc):
     if float(((p[..., 0] > 32) & (p[..., 0] < 50) & (p[..., 1] > 110)).mean()) < 0.25:
         return                                           # not the green button (already asked, or no clan)
     bot.tap_ref(1705, 838, "r")
-    bot.sleep(1.2)
-    sc = bot.shot()
+    sc = bot.look(lambda s: s.find("Send"))
     send = sc.find("Send")
     if send and sc.says("request") and not sc.says("gems"):
         bot.tap_text(send)
@@ -1117,12 +1124,12 @@ def leave(bot, sc):
         return False
     bot.tap_text(t)
     for _ in range(4):
-        bot.sleep(0.8)
+        bot.sleep(0.5)
         sc = bot.shot()
         ok = sc.find("Okay", "Yes")
         if ok and not sc.says("gems"):
             bot.tap_text(ok)
-            bot.sleep(1.5)
+            bot.sleep(0.8)
             return True
         if classify(sc) in ("results", "village"):
             return True
@@ -1179,8 +1186,7 @@ def fill_builder_army(bot):
         bot.log.info("No Edit Army button here, so the Builder Base army stays as it is")
         return
     bot.tap_text(t)
-    bot.sleep(1.5)
-    sc = bot.shot()
+    sc = bot.look(lambda s: s.says("choose army"), 2)
     if not sc.says("choose army"):
         bot.save_shot("builder-army")
         bot.log.info("Could not open the Builder Base army, so it stays as it is")
@@ -1226,7 +1232,7 @@ def builder_attack(bot, preset):
     opened = moved = 0
     bot.bb_icons = gold = None
     while bot.clock.time() - start < 480:
-        sc = bot.shot()
+        sc = bot.recent()
         state = classify(sc)
         now = bot.clock.time()
         if state == "village":

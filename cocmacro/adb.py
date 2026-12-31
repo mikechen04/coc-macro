@@ -532,11 +532,13 @@ class Device:
                     continue
                 self._touch[way] = touch
                 script = self._pinch_file(touch, inward)
-                for _ in range(times):
+                for i in range(times):
+                    if i:
+                        time.sleep(0.1)
                     if self._as(way, f"sh {script}").strip():      # it only prints when something went wrong
                         break
-                    time.sleep(0.25)
                 else:
+                    time.sleep(0.25)                     # the view still moves a little
                     self._pinch = way
                     return True
             except DeviceError:

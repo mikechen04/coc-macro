@@ -123,8 +123,8 @@ class Card:
         self.id = (tuple(self.numbers), key(self.name) if y > sp.y(300, "cc") else "")     # the top one's name can be cut off
 
 
-def cards(bot):
-    sc = bot.shot()
+def cards(bot, sc=None):
+    sc = sc or bot.shot()
     return [Card(sc, t) for t in sorted(sc.texts, key=lambda t: t.cy) if t.key == "use" and t.cx > sc.space.x(1500, "c")
             and not sc.dimmed(t)], sc
 
@@ -134,15 +134,21 @@ def scroll(bot, down):
     sp = bot.screen.space
     a, b = sp.pt(1000, 760, "cc"), sp.pt(1000, 460, "cc")
     bot.dev.swipe(*((a, b) if down else (b, a)), 900)
-    bot.sleep(1.0)
+    bot.sleep(0.6)
 
 
-def find(bot, name, army, least=FITS):
+def open_list(bot, tab):
+    """Opens the Saved Recipes tab. Its first picture."""
+    bot.tap_text(tab) if tab else bot.tap_ref(954, 177, "cc")
+    return bot.look(lambda s: any(t.key == "use" for t in s.texts) or s.says("create"), 2)
+
+
+def find(bot, name, army, least=FITS, sc=None):
     """Goes through the open list and picks the army with the right troops. Among equals, or if the numbers cannot be
     read, the name decides. None if nothing is right."""
     best, rank, seen, last = None, 0, set(), None
     for _ in range(25):
-        now, sc = cards(bot)
+        now, sc = cards(bot, sc)
         new = [c for c in now if c.id not in seen]
         for c in new:
             seen.add(c.id)
@@ -154,7 +160,7 @@ def find(bot, name, army, least=FITS):
         still = last is not None and len(set(where) & set(last)) > 0.6 * len(where)
         if rank > 1.005 or (still and not new) or sc.says("create"):        # one that is only half on the screen has no Use yet
             break
-        last = where
+        last, sc = where, None
         scroll(bot, True)
     bot.log.info("Looked at %d saved armies%s", len(seen), f": {best.name or 'one without a readable name'} fits" if best else ", none fits")
     for _ in range(25 if best else 0):                   # back to where it was
@@ -169,12 +175,7 @@ def find(bot, name, army, least=FITS):
 def use_saved(bot, sc, name, army, least=FITS):
     """Loads the right army from the Saved Recipes tab. True if it is loaded."""
     tab = sc.find("Saved Recipes")
-    if tab:
-        bot.tap_text(tab)
-    else:
-        bot.tap_ref(954, 177, "cc")
-    bot.sleep(1.5)
-    card = find(bot, name, army, least)
+    card = find(bot, name, army, least, open_list(bot, tab))
     if not card:
         bot.save_shot("saved-armies")
         return False
@@ -186,10 +187,11 @@ def use(bot, card):
     bot.do(f"Loading your saved army {card.name}")
     if not bot.tap((card.use.cx, card.use.cy), closing=True):
         return False                                     # closing: the list lies over the resources, so this is no + button
-    for _ in range(6):
-        bot.sleep(1.0)
+    for _ in range(8):
+        bot.sleep(0.6)
         sc = bot.shot()
-        if classify(sc) == "army":
+        mine = sc.find("My Army") and sc.find("Cookbook") and not any(t.key == "use" for t in sc.texts)
+        if classify(sc) == "army" or mine and any(loaded(sc)):      # opened by an army link, it has no Attack! button
             bot.log.info("Loaded your saved army %s", card.name)
             return True
         ok = next((t for t in sc.texts if sc.same(t, "Okay") and not sc.dimmed(t)), None)
@@ -227,8 +229,8 @@ def import_army(bot, preset):
     bot.do(f"Loading {preset['name']} into the game")
     bot.dev.open_link(preset["link"])
     begin, pressed, tried, quiet, again, shown = bot.clock.time(), [], {}, 0, False, False
-    while bot.clock.time() - begin < 90 and quiet < 8:
-        bot.sleep(1.2)
+    while bot.clock.time() - begin < 90 and quiet < 12:
+        bot.sleep(0.7)
         sc = bot.shot()
         state = classify(sc)
         if state == "village":
@@ -311,9 +313,7 @@ def keep(bot, name, army):
     sc = bot.screen
     tab = sc.find("Saved Recipes")
     if tab:
-        bot.tap_text(tab)
-        bot.sleep(1.5)
-        card = find(bot, name, army)
+        card = find(bot, name, army, sc=open_list(bot, tab))
         if card:                                         # it is there already, so no second copy
             if bot.new_slot and key(card.name) != key(name):
                 rename(bot, name, army)
@@ -321,18 +321,18 @@ def keep(bot, name, army):
         tab = bot.screen.find("My Army")
     if tab:
         bot.tap_text(tab)
-        bot.sleep(1.0)
+        bot.sleep(0.6)
     if classify(bot.shot()) != "army":
         return bot.go_village()
     bot.tap_ref(671, 178, "cc")                          # the save button on the My Army tab
-    bot.sleep(1.5)
+    bot.look(lambda s: s.says(SAVE_SCREEN), 2)
     t = to_empty(bot)
     if not t:
         bot.save_shot("keep")
         bot.log.info("There was no empty place to save the army in the game, so it is only loaded")
         return bot.go_village()
     bot.tap_text(t)
-    bot.sleep(2.0)
+    bot.sleep(1.2)
     if not rename(bot, name, army):
         bot.save_shot("keep")
         bot.log.info('Saved the army, but could not name it. You can call it "%s" in the game yourself', name)
@@ -348,8 +348,7 @@ def rename(bot, name, army):
     tab = sc.find("Saved Recipes")
     if not tab:
         return False
-    bot.tap_text(tab)
-    bot.sleep(1.5)
+    open_list(bot, tab)
     last, now = None, []
     for _ in range(25):
         now, sc = cards(bot)
@@ -360,7 +359,7 @@ def rename(bot, name, army):
     if not now or (fit(now[-1].numbers, army) or 0) < FITS or not re.search(r"army\d*$", key(now[-1].name)):
         return False                                     # not surely the new one
     bot.tap(now[-1].pencil)
-    bot.sleep(1.5)
+    bot.sleep(1.0)
     sc = bot.shot()
     bot.save_shot("rename")
     if sc.says(*RISKY_WORDS, "gem"):
@@ -373,7 +372,7 @@ def rename(bot, name, army):
         if not ok or sc.says(*RISKY_WORDS, "gem") or costs(sc, ok):
             break
         bot.tap_text(ok)
-        bot.sleep(1.5)
+        bot.sleep(0.9)
     if any(key(c.name) == key(name) for c in cards(bot)[0]):
         bot.log.info("Saved the army in the game as %s", name)
         return True
