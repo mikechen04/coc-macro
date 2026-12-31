@@ -17,7 +17,7 @@ from cocmacro import adb, config, manager, server
 from cocmacro.bot import Bot, Fatal, Stopped, Stuck
 from cocmacro.manager import Manager
 from cocmacro.profiles import Profiles, pack
-from cocmacro.screens import classify, village
+from cocmacro.screens import attack_button, classify, village
 from cocmacro.vision import Known, Screen, Text
 from fakegame import Clock, FakeGame
 from test_macro import make
@@ -666,3 +666,13 @@ def test_the_clock_tells_a_battle_without_its_red_button():
     assert classify(again) == "battle" and again._texts is None, "only the clock was read the second time"
     dark = Screen(game.draw() // 3, known=known)
     assert classify(dark) != "battle", "a window on top is still seen"
+
+
+def test_press_waits_only_until_the_button_is_gone(tmp_path):
+    game, bot = make(tmp_path)
+    t = attack_button(bot.shot())
+    begin = game.clock.time()
+    assert bot.press(t, 10) and game.state == "attack_menu" and game.clock.time() - begin < 1.5
+    begin, game.tap = game.clock.time(), lambda x, y: None      # the game ignores this one
+    t = bot.shot().find("Find a Match")
+    assert bot.press(t, 3) and 2.5 < game.clock.time() - begin < 5
