@@ -1,7 +1,9 @@
 """What goes wrong on other computers and at bad moments: stopping, lost connections, damaged files, other emulators."""
 
 import json
+import logging
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -883,3 +885,35 @@ def test_pictures_take_the_faster_way(tmp_path, monkeypatch):
     dev.screenshot()
     assert "| nc" not in ran[-2], "not tried again"
     dev._picture.close()
+
+
+def test_says_why_it_finished(tmp_path, caplog):
+    """The macro stopped because everything was full and maxed, which looked like it was stuck."""
+    caplog.set_level(logging.INFO)
+    game, bot = make(tmp_path, {"place": "builder"}, mode="builder", walls={"home": False, "builder": True})
+    bot.no_walls["builder"], bot.round = 2, lambda where: True
+    bot.run()
+    assert "storages are full and all walls are maxed" in bot.done and bot.done in caplog.text
+
+
+def test_a_short_wait_is_not_reported(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    game, bot = make(tmp_path)
+    game.clock.now += 100
+    sc = bot.shot()
+    sc._texts = []
+    for _ in range(3):
+        bot.waiting("your village", sc, "unknown")
+        game.clock.now += 1
+    assert "Waiting for" not in caplog.text
+    for _ in range(4):
+        game.clock.now += 5
+        bot.waiting("your village", sc, "unknown")
+    assert "Waiting for your village" in caplog.text
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node.js")
+def test_the_window_script_can_be_read():
+    """One doubled name in it leaves the whole window empty."""
+    file = os.path.join(os.path.dirname(server.__file__), "web", "app.js")
+    assert subprocess.run(["node", "--check", file], capture_output=True).returncode == 0

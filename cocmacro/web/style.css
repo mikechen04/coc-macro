@@ -45,6 +45,7 @@ nav button[aria-current]{background:var(--pink);color:#43242f;font-weight:500}
 .head{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;margin-bottom:18px}
 .head h2 .dim{margin-left:10px;font-weight:400}
 ol{margin:0;padding-left:22px}ol li{padding:4px 0}
+.done{background:var(--soft);border-radius:6px;padding:12px 16px;margin-bottom:18px!important}
 .error .link{margin-left:12px;min-height:0;padding:0}
 .naming input{flex:1 1 160px}
 .naming select,.naming button{flex:none;width:auto}
@@ -65,10 +66,10 @@ dl{margin:0}dt{color:var(--dim)}dd{margin:0;font-variant-numeric:tabular-nums}
 .facts{display:flex;flex-wrap:wrap;gap:6px 32px;margin:0 4px 22px}
 .facts div{display:flex;gap:8px}.facts dd{font-weight:600}
 #log{height:max(300px,calc(100vh - 470px));overflow:auto;margin:0;padding:0;list-style:none;font-size:14px}
-#log li{display:grid;grid-template-columns:70px minmax(0,1fr);gap:10px;padding:5px 0;overflow-wrap:anywhere}
+#log li{display:grid;grid-template-columns:88px minmax(0,1fr);gap:10px;padding:5px 0;overflow-wrap:anywhere}
 #log .none{display:block}
 #log time{color:var(--dim);font-variant-numeric:tabular-nums}
-#log .warning{color:var(--warn)}#log .error{all:unset;display:grid;grid-template-columns:70px minmax(0,1fr);gap:10px;padding:5px 0;color:var(--bad)}
+#log .warning{color:var(--warn)}#log .error{all:unset;display:grid;grid-template-columns:88px minmax(0,1fr);gap:10px;padding:5px 0;color:var(--bad)}
 
 /* Fields */
 .field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 20px;align-items:center;padding:12px 0;min-height:60px}

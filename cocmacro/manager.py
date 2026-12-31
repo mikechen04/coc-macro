@@ -103,7 +103,7 @@ class Worker:
             self.bot.collected = self.m.settings.save
             self.bot.accounts = Accounts(self.m, self.emu["id"])
             self.bot.run()
-            notify("Sakura Macro finished", f"{name}: {self.bot.action}")
+            notify("Sakura Macro finished", f"{name}: {self.bot.done or self.bot.action}")
         except Stopped:
             self.log.info("Stopped")
         except (Fatal, adb.DeviceError) as e:
@@ -179,7 +179,8 @@ class Worker:
             if picture is not None:
                 picture = "data:image/png;base64," + pack(cv2.resize(picture, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))
             ask = {**{k: ask[k] for k in ("id", "text", "kind", "levels", "guess")}, "image": picture}
-        return {**self.emu, "profile": prof["id"], "question": ask, "state": self.state, "error": self.error, "action": b.action if b and live else "",
+        return {**self.emu, "profile": prof["id"], "question": ask, "state": self.state, "error": self.error, "done": b.done if b and not live else "",
+                "action": b.action if b and live else "",
                 "stats": stats, "seconds": run_time, "total": total, "log": list(self.lines)[-120:]}
 
 
