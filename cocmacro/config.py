@@ -116,28 +116,34 @@ def pictures(units):
 
 
 def carry_over(new):
-    """A new version was unzipped into its own folder: copies the settings of the old one next to it. Only when
-    there is exactly one old folder, so the settings of two separate copies are never mixed. Returns its path."""
-    here = os.path.dirname(new)
-    around = os.path.dirname(here)
-    try:
-        old = [os.path.join(around, n, "data") for n in sorted(os.listdir(around))]
-    except OSError:
+    """A new version was unzipped into its own folder: copies the settings of the old one next to it. With more
+    than one, the one that was used last. The old folders stay as they are. Returns its path."""
+    old = old_folders(new)
+    if not old:
         return None
-    old = [d for d in old if os.path.normcase(os.path.dirname(d)) != os.path.normcase(here)
-           and os.path.isfile(os.path.join(d, "settings.json"))
-           and any(os.path.isfile(os.path.join(os.path.dirname(d), n + ".exe")) for n in ("SakuraMacro", "ClashMacro"))]
-    if len(old) != 1:
-        return None
+    last = max(old, key=lambda d: os.path.getmtime(os.path.join(d, "settings.json")))
     part = new + ".copying"
     try:
         shutil.rmtree(part, ignore_errors=True)
-        shutil.copytree(old[0], part, ignore=shutil.ignore_patterns("screens", "log-*", "*.tmp", "*.broken", "*.lock"))
+        shutil.copytree(last, part, ignore=shutil.ignore_patterns("screens", "log-*", "*.tmp", "*.broken", "*.lock"))
         os.replace(part, new)
     except OSError:                                      # start fresh rather than with half of the files
         shutil.rmtree(part, ignore_errors=True)
         return None
-    return old[0]
+    return last
+
+
+def old_folders(data):
+    """The data folders of other versions of the macro, next to this one."""
+    here = os.path.dirname(data)
+    around = os.path.dirname(here)
+    try:
+        old = [os.path.join(around, n, "data") for n in sorted(os.listdir(around))]
+    except OSError:
+        return []
+    return [d for d in old if os.path.normcase(os.path.dirname(d)) != os.path.normcase(here)
+           and os.path.isfile(os.path.join(d, "settings.json"))
+           and any(os.path.isfile(os.path.join(os.path.dirname(d), n + ".exe")) for n in ("SakuraMacro", "ClashMacro"))]
 
 
 def patient(do, tries=20):
@@ -201,9 +207,9 @@ class Store:
 _held = []
 
 
-def only_one():
-    """False if this copy of the macro is already open: two of them would play on the same emulator."""
-    fh = open(os.path.join(data_dir(), "open.lock"), "a+b")
+def hold(path):
+    """Keeps a lock file until the program ends. None if another program has it."""
+    fh = open(path, "a+b")
     try:
         if sys.platform == "win32":
             import msvcrt
@@ -214,6 +220,26 @@ def only_one():
             fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         fh.close()
-        return False
-    _held.append(fh)                                     # Windows lets go of it when the program ends
-    return True
+        return None
+    return fh
+
+
+def only_one():
+    """False if the macro is already open, also when that is another version in a folder next to this one: closing
+    its window only hides it, and two of them would play on the same emulator."""
+    if getattr(sys, "frozen", False):                    # before data_dir copies settings that may still change
+        for d in old_folders(os.path.join(os.path.dirname(sys.executable), "data")):
+            path = os.path.join(d, "open.lock")
+            try:
+                if not os.path.isfile(path):
+                    continue
+                fh = hold(path)
+                if not fh:
+                    return False
+                fh.close()                               # only a look
+            except OSError:                              # a folder that may not be used says nothing
+                continue
+    fh = hold(os.path.join(data_dir(), "open.lock"))
+    if fh:
+        _held.append(fh)                                 # Windows lets go of it when the program ends
+    return bool(fh)

@@ -689,6 +689,8 @@ class Drop:
         bar = bot.bar or {"pictures": {}, "move": 0}
         self.move, self.at = bar["move"], 0              # how far the bar can slide, and where it is now
         self.start = {c["x"]: bar["pictures"].get(c["x"], sc.patch(sc.card_box(c["x"]))).copy() for c in self.cards}
+        # Cards that look like they have a health bar already, or that are past the edge, where that is not known.
+        self.green = {c["x"] for c in self.cards if c["x"] > sc.w - 50 * self.space.s or sc.health_bar(c["x"])}
         self.sides = SIDE_ORDER[:preset["sides"]]
         self.out, self.proved, self.over = bot.drop_out, False, False      # how far out, does that work, did the battle end
         self.bars, self.used, self.down, self.moved = {}, set(), set(), set()     # hero cards: health bars, abilities used, dropped
@@ -790,17 +792,20 @@ class Drop:
     def out_now(self, sc, card):
         """True if a card without a number looks used or different than before the battle."""
         x = card["x"] - self.at
-        return sc.card_used(x) or _new_bar(self.start[card["x"]], sc, x)
+        return bool(sc.card_used(x) or _new_bar(self.start[card["x"]], sc, x) or card["x"] not in self.green and sc.health_bar(x))
 
     def drop(self, card, how, count=None):
         """Drops `count` (or all) of a card. If nothing comes out, moves further out and retries."""
         bot = self.bot
         want = min(count or card["count"], card["count"])
-        for out in dict.fromkeys((self.out, 1.05, 1.12, 0.97, 0.9, 1.2)):      # maps are not the same size on every screen
+        mine, outs = self.sides, tuple(dict.fromkeys((self.out, 1.05, 1.12, 1.2, 0.97, 0.9)))      # maps are not the same size on every screen
+        other = [[s] for s in SIDE_ORDER if s not in mine]                  # the base can leave no room on this side
+        for sides, out in [(mine, o) for o in outs] + [(s, o) for o in (self.out, 1.12) for s in other]:
+            self.sides = sides
             pts = self.points(how, want, out)
             bot.check()
             if not pts:
-                return False
+                continue
             bot.taps([self.spot(card), *pts], gap=0.03)
             if self.proved and want < card["count"]:      # only a part of them: the rest follows and is checked
                 card["count"] -= want
@@ -822,6 +827,9 @@ class Drop:
                     return True
                 continue
             now = sc.count_of(card["x"] - self.at)
+            if now is None and want < card["count"]:      # not readable: more of them now would come out too early
+                card["count"] -= want
+                return True
             if now is not None and now < card["count"]:
                 left_of_want = want - (card["count"] - now)
                 card["count"] = now
@@ -830,6 +838,8 @@ class Drop:
                 if left_of_want <= 0:
                     return True
                 want = left_of_want                      # some landed on a bad spot: do the rest again
+        if card["count"]:
+            self.sides = mine
         return card["count"] == 0
 
     def drop_heroes(self):
@@ -1250,6 +1260,13 @@ def builder_bar(bot):
     return sc, xs
 
 
+# Where a refused troop goes next: how many places along the ring, and how far out compared to it. Outward first, then
+# further and further to both sides, because some bases reach the edge of the platform in many places. In between closer
+# to the base, in case the platform was measured too big. None = next to a troop that did land.
+BB_TRIES = ((0, 1.06), (3, 1.0), (-3, 1.0), (0, 0.9), None, (7, 1.06), (-7, 1.06), (12, 1.0), (-12, 1.0), (0, 0.82),
+            None, (18, 1.06), (-18, 1.06), (25, 1.0), (-25, 1.0), (0, 0.74), (36, 1.06))
+
+
 def drop_builder(bot, stage):
     """The hero first, then every camp quickly after it, each at its own corner of a shape around the whole
     base. Every card on the bar is dropped, whatever troop it is. Cards of dead troops are grey, so in stage 2
@@ -1269,7 +1286,8 @@ def drop_builder(bot, stage):
     if not live:
         return None
     counts = _camps(sc, xs)
-    corners = shape(ring(sc), min(len(live) + len(bot.bb_down), MOST_CORNERS))[-len(live):]
+    around = ring(sc)
+    corners = shape(around, min(len(live) + len(bot.bb_down), MOST_CORNERS))[-len(live):]
     if not corners:
         return None
     hero = find_hero(bot, sc, [x for x in live if x not in counts])
@@ -1279,26 +1297,34 @@ def drop_builder(bot, stage):
     mid = platform(sc)[:2]
     y = sc.space.y(978)                                  # above the button that swaps the troop
     before = {x: _art(sc, x) for x in live}
-    place = {x: corners[i % len(corners)] for i, x in enumerate(live)}
+    place = {x: around.index(corners[i % len(corners)][0]) for i, x in enumerate(live)}
+    last, landed = {}, []                                # where each card was tried last, and where troops came out
 
-    def spot(x, attempt):
-        """Its own corner first, then closer to the base, then the places next to it."""
-        side, near = ((0, 1), (0, 0.9), (1, 1), (2, 1), (0, 0.82), (0, 1.05), (3, 1), (4, 1), (0, 0.74))[attempt]
-        px, py = place[x][min(side, len(place[x]) - 1)]
+    def spot(x, to):
+        if to is None:
+            along, near = landed[live.index(x) % len(landed)] if landed else (place[x], 0.95)
+            along += 1 - 2 * (live.index(x) % 2)         # not on the very same tile
+        else:
+            along, near = place[x] + to[0], to[1]
+        along = next(along + d for i in range(STEPS) for d in (i, -i) if around[(along + d) % STEPS])      # not on a button
+        last[x] = along, near
+        px, py = around[along % STEPS]
         return int(mid[0] + (px - mid[0]) * near), int(mid[1] + (py - mid[1]) * near)
 
-    def drop(cards, attempt):
+    def drop(cards, to):
         """All in one go. Nothing is selected when a battle starts, so each card is tapped first."""
-        bot.taps([p for x in cards for p in [(x, y)] + [spot(x, attempt)] * counts.get(x, 1)], gap=0.1)
-    drop(live, 0)
+        bot.taps([p for x in cards for p in [(x, y)] + [spot(x, to)] * counts.get(x, 1)], gap=0.1)
+    drop(live, (0, 1.0))
     left = live
-    for attempt in range(1, 9):
+    for to in (*BB_TRIES, "look"):
         bot.sleep(0.3)
         sc = bot.shot()
-        left = [x for x in left if not sc.card_used(x) and not _came_out(before[x], sc, x)]
-        if not left:
-            break
-        drop(left, attempt)
+        refused = [x for x in left if not sc.card_used(x) and not _came_out(before[x], sc, x)]
+        landed += [last[x] for x in left if x not in refused]
+        left = refused
+        if not left or to == "look" or classify(sc) not in ("battle", "prepare", "unknown"):
+            break                                        # the last look only counts, or the battle is over
+        drop(left, to)
     bot.bb_down += [x for x in live if x not in left]
     bot.log.info("Dropped %d of %d cards", len(live) - len(left), len(live))
     if left:

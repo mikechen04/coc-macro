@@ -69,6 +69,7 @@ class FakeGame:
         self.menu, self.ranked_started = "normal", 0    # attack menu: normal, swapped (Ranked on top) or ranked_only
         self.map_size = 1                               # smaller: the map ends closer to the middle, and woods are no place to drop
         self.rewards, self.cart = True, 300_000          # the result screen says what was won; what waits in the Elixir Cart
+        self.full = None                                 # where a base that fills the map still leaves room
         self.floor = (568, 690)                          # Builder Base platform: middle, half its width
         self.bb_army, self.bb_locked, self.second = None, False, "xxtt" + "tt"     # stage 2: x = dead in stage 1
 
@@ -399,6 +400,8 @@ class FakeGame:
     def outside(self, x, y):
         px = (x - self.sp.w / 2) / self.sp.map + 960
         py = y / self.sp.map
+        if self.full and not self.full(px, py):          # the base reaches the edge of the map here
+            return False
         if self.level and self.place == "home":         # zoomed in: the base is bigger
             px, py = 960 + (px - 960) / (1 + 0.25 * self.level), 525 + (py - 525) / (1 + 0.25 * self.level)
         if self.place == "builder":
@@ -806,9 +809,9 @@ class FakeGame:
                 self.siege_art(x, sp.y(980), self.siege)
             if k == "h" and i in getattr(self, "landed", {}) and self.place == "home" and self.health_bars:
                 hp = self.hero_health(i)
-                self.d.rectangle((x - 46 * s, sp.y(1040), x + 46 * s, sp.y(1050)), fill=(25, 25, 25))
+                self.d.rectangle((x - 54 * s, sp.y(926), x + 54 * s, sp.y(951)), fill=(25, 25, 25))      # like the real one
                 if hp > 0:
-                    self.d.rectangle((x - 46 * s, sp.y(1040), x - 46 * s + 92 * s * hp, sp.y(1050)),
+                    self.d.rectangle((x - 54 * s, sp.y(926), x - 54 * s + 108 * s * hp, sp.y(951)),
                                      fill=(80, 210, 40) if hp > .5 else (240, 200, 40) if hp > .25 else (225, 40, 30))
             if k == "o":                                 # one card for two camps
                 y, t = sp.y(938), f"{n}x"

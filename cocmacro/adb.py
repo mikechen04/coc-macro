@@ -519,7 +519,11 @@ class Device:
         if self.ld_index is not None and self.ld_dir:
             ld = os.path.join(self.ld_dir, "ldconsole.exe")
             _run([ld, "quit", "--index", str(self.ld_index)])
-            time.sleep(4)
+            for _ in range(30):                          # while it is still open, it ignores the new size
+                time.sleep(1)
+                if not self._running():
+                    break
+            time.sleep(2)
             _run([ld, "modify", "--index", str(self.ld_index), "--resolution", f"{w},{h},{dpi}"])
             _run([ld, "launch", "--index", str(self.ld_index)])
             return "LDPlayer is restarting with the new size."

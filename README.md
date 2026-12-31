@@ -28,8 +28,8 @@ memory or network traffic.
 3. **The macro:** open the [Actions tab](../../actions), click the newest green run, download
    `SakuraMacro-windows`, unzip it and run `SakuraMacro.exe`. Windows may warn you because the file is
    not signed. You need to be signed in to GitHub to download it.
-   **Updating:** unzip the new version next to the old folder. If there is exactly one old folder there, it copies
-   your settings by itself. Otherwise, copy the old `data` folder next to the new `SakuraMacro.exe`.
+   **Updating:** quit the old version first (right-click its icon next to the clock), then unzip the new one next to the
+   old folder. It copies your settings by itself, from the folder you used last.
    To run from source instead, install Python 3.10 or newer and double-click `start.bat`.
 4. **Attacks page:** pick your Town Hall, untick what you have not unlocked, set your camps under **Army space** and press
    **Use** on an army. The macro loads that army in the game by itself: it looks through your saved armies for
