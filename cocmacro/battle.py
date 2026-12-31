@@ -1256,7 +1256,7 @@ def drop_builder(bot, stage):
     only survivors and reinforcements count. Returns the hero's card, if there is one."""
     first = not bot.bb_down
     if stage == 1 and first:
-        bot.zoom_out()
+        bot.zoom_out(quick=True)
     sc, xs = builder_bar(bot)
     live = still_there(bot, sc)
     if not xs:                                           # drop blindly: a tap on an empty place does nothing
