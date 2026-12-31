@@ -49,6 +49,16 @@ const ICONS = (() => {
   const witch = (c, hair) => person(c, "#e9c9b8", short(hair) + line("M41 18v28", WOOD, 3) + skull(41, 12, .7), long(hair) + p("M10 13L4 3l12 5zM38 13", c));
   const bowler = c => p("M4 47c0-14 6-19 20-19s20 5 20 19z", c) + dot(24, 19, 12, c) + p("M13 11l-5-6 9 2z", "#eee3c8") + p("M35 11l5-6-9 2z", "#eee3c8") + eyes("#fff", 18) + line("M18 25h12", D, 2) + dot(36, 37, 9, "#8b8f9a") + dot(33, 34, 2, "#6c707c") + dot(39, 39, 2.500, "#6c707c");
 
+  const crown = c => p("M12 13L10 1l7 5 7-6 7 6 7-5-2 12z", c) + dot(24, 9, 2, "#e0483e");
+  const heroes = {
+    "Barbarian King": person("#5b6472", S, crown("#ffc93c") + p("M12 24c0-6 2-10 4-11h16c2 1 4 5 4 11l-3-6H15z", "#f2c230") + stache("#f2c230") + sword),
+    "Archer Queen": person("#6b3fa0", S, short("#7a3fb8") + crown("#ffc93c") + bow, long("#7a3fb8")),
+    "Minion Prince": minion("#3a56b8") + p("M15 10l-2-9 6 4 5-5 5 5 6-4-2 9z", "#ffc93c"),
+    "Grand Warden": person("#8a3fa8", S, hood("#a04fc4") + beard("#f1ece0") + line("M41 14v32", WOOD, 3) + dot(41, 11, 5, "#ffd84d")),
+    "Royal Champion": person("#c9973a", "#8a5a3a", short("#3a2a2a") + p("M13 15l11-9 11 9-11-3z", "#ffc93c") + line("M41 4v42", "#d9a63a", 3) + p("M41 0l4 9h-8z", STEEL) + dot(9, 38, 7, "#c9d2de") + dot(9, 38, 2.5, "#ffc93c"), long("#3a2a2a")),
+    "Dragon Duke": dragon("#c43a3a", "#f3c25a", "#ecdcb4") + p("M15 13l-2-9 5 3 4-6 4 6 5-3-2 9z", "#ffc93c"),
+  };
+
   const troops = {
     "Barbarian": barbarian("#f2c230"),
     "Archer": archer("#d8437f"),
@@ -122,5 +132,5 @@ const ICONS = (() => {
     "Overgrowth Spell": spell("#3c8a3f", p("M24 42c-9-2-10-9-8-14 6 1 9 5 8 14zM25 42c0-7 2-10 8-11 1 6-2 10-8 11z", W)),
     "Revive Spell": spell("#e2553f", p("M24 42c-6-4-9-7-9-10.500 0-4.500 6-6 9-1.500 3-4.500 9-3 9 1.500 0 3.500-3 6.500-9 10.500z", W)),
     "Totem Spell": spell("#b3743c", box(19, 27, 10, 15, W) + dot(22, 31, 1.300, D) + dot(26, 31, 1.300, D) + line("M21 35h6M21 38.500h6", D, 1.5))};
-  return {...troops, ...sieges, ...spells};
+  return {...heroes, ...troops, ...sieges, ...spells};
 })();

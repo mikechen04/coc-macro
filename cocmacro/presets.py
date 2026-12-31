@@ -509,7 +509,10 @@ def all_presets(edits, locked=None, space=None):
             q["room"] = room(q["level"], space)
             q = fit(q, q["room"], mine_not)
             q["castle"] = castle(q["room"])
-            q["link"] = army_link(q["army"], q["castle"], hero_code(q["level"], q["heroes"], kind_of_army(q["army"]) == "air"))
+            air = kind_of_army(q["army"]) == "air"
+            heroes = team(q["level"], q["heroes"], air, mine_not)
+            q["team"] = [HERO_NAMES[h] for h in heroes]
+            q["link"] = army_link(q["army"], q["castle"], hero_code(q["level"], heroes, air))
         q["housing"] = housing(q["army"])
         out.append(q)
     return out
@@ -567,14 +570,23 @@ HEROES_IN_LINKS = {
 }
 
 
-def hero_code(level, wanted, air):
-    """The heroes for the link: the army's own ones first, then others until all places are taken."""
+HERO_NAMES = {"King": "Barbarian King", "Queen": "Archer Queen", "Minion Prince": "Minion Prince", "Warden": "Grand Warden",
+              "Royal Champion": "Royal Champion", "Dragon Duke": "Dragon Duke"}
+
+
+def team(level, wanted, air, locked=()):
+    """The heroes of an army: its own ones first, then others until all places are taken."""
     order = ["Queen", "Minion Prince", "Warden", "Royal Champion", "King"] if air else \
         ["King", "Queen", "Warden", "Royal Champion", "Minion Prince"]
     order = [h for h in HEROES_IN_LINKS if h in wanted] + [h for h in order if h not in wanted]
     places = 1 if level < 9 else 2 if level < 11 else 3 if level < 13 else 4
+    return [h for h in order if HEROES_IN_LINKS[h][1] <= level and HERO_NAMES[h] not in locked][:places]
+
+
+def hero_code(level, heroes, air):
+    """These heroes as the link has them."""
     out = []
-    for h in [h for h in order if HEROES_IN_LINKS[h][1] <= level][:places]:
+    for h in heroes:
         n, _, gear, pet = HEROES_IN_LINKS[h]
         out.append(f"{n}{'m1' if h == 'Warden' and air else ''}{f'p{pet}' if level >= 15 else ''}{f'e{gear}' if level >= 8 else ''}")
     return "h" + "-".join(out) if out else ""

@@ -359,16 +359,25 @@ class Screen:
             elif not on and start is not None:
                 edges.append((start + x - 1) / 2)
                 start = None
-        out, i = [], 0
-        while i < len(edges):
-            right = next((e for e in edges[i + 1:] if 96 * s <= e - edges[i] <= 122 * s), None)
-            if right is None:
-                i += 1
-                continue
-            out.append(round((edges[i] + right) / 2))
-            i = next(j for j, e in enumerate(edges) if e >= right - 1)
-            if edges[i] == right and i + 1 < len(edges) and edges[i + 1] - right < 20 * s:
-                i += 1                                   # skip the gap to the next card
+
+        def pairs_of(low, high):
+            out, i = [], 0
+            while i < len(edges):
+                right = next((e for e in edges[i + 1:] if low <= e - edges[i] <= high), None)
+                if right is None:
+                    i += 1
+                    continue
+                out.append((edges[i], right))
+                i = next(j for j, e in enumerate(edges) if e >= right - 1)
+                if edges[i] == right and i + 1 < len(edges) and edges[i + 1] - right < 20 * s:
+                    i += 1                               # skip the gap to the next card
+            return out
+        found = pairs_of(96 * s, 122 * s)
+        if len(found) > 2:                               # all cards are equally wide, and lines in a drawing are not
+            wide = float(np.median([b - a for a, b in found]))
+            same = pairs_of(wide - 4 * s, wide + 4 * s)
+            found = same if len(same) >= len(found) else found
+        out = [round((a + b) / 2) for a, b in found]
         for a, b in zip(out, out[1:]):                   # a hole as wide as one card: look again, less strictly
             if 205 * s < b - a < 290 * s:
                 near = [x for x in range(int(a + 45 * s), int(b - 45 * s)) if edge[x] > 0.5]

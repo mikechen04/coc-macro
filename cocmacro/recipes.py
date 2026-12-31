@@ -13,6 +13,7 @@ from .vision import key, reader
 # What the game writes on its buttons after an army link is not known for sure, so every likely one is listed.
 YES = ("Okay", "Confirm", "Continue", "Yes")
 USE = ("Save and Use", "Save & Use", "Use Army Recipe", "Use Recipe", "Use Army", "Use", "Apply", "Load Army", "Load", "Copy Army", "Copy")
+EXACT = 0.97                                             # the army that you picked, not one that looks like it
 FITS = 0.65                                              # how much of the army must be right
 SAVE_SCREEN = "Save army as new"                         # "... recipe", which can be read in two pieces
 
@@ -135,7 +136,7 @@ def scroll(bot, down):
     bot.sleep(1.0)
 
 
-def find(bot, name, army):
+def find(bot, name, army, least=FITS):
     """Goes through the open list and picks the army with the right troops. Among equals, or if the numbers cannot be
     read, the name decides. None if nothing is right."""
     best, rank, seen = None, 0, set()
@@ -145,7 +146,7 @@ def find(bot, name, army):
         for c in new:
             seen.add(c.id)
             named, share = key(c.name) == key(name), fit(c.numbers, army) if army else None
-            score = 0.5 if share is None and named else share + 0.01 * named if share and share >= FITS else 0
+            score = 0.5 if share is None and named else share + 0.01 * named if share and share >= least else 0
             if score > rank:
                 best, rank = c, score
         if rank > 1.005 or not new or sc.says("create"):
@@ -161,7 +162,7 @@ def find(bot, name, army):
     return None
 
 
-def use_saved(bot, sc, name, army):
+def use_saved(bot, sc, name, army, least=FITS):
     """Loads the right army from the Saved Recipes tab. True if it is loaded."""
     tab = sc.find("Saved Recipes")
     if tab:
@@ -169,7 +170,7 @@ def use_saved(bot, sc, name, army):
     else:
         bot.tap_ref(954, 177, "cc")
     bot.sleep(1.5)
-    card = find(bot, name, army)
+    card = find(bot, name, army, least)
     if not card:
         bot.save_shot("saved-armies")
         return False

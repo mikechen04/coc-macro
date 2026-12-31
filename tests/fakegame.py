@@ -50,6 +50,7 @@ class FakeGame:
         self.slid = 0                                   # the troop bar, when it is wider than the screen
         self.camps = "htttttt"                          # Builder Base: hero and six camps
         self.saved, self.loaded, self.camp = {"Sakura 1": self.army}, "Sakura 1", ("280/280", "11/11")
+        self.event = False                             # double loot
         self.star = (140000, 0, 1200)                  # Star Bonus: gold, elixir, dark elixir
         self.castle = ()                               # the Clan Castle's spells and siege machines
         self.clan = "30/45"                             # Clan Castle
@@ -778,6 +779,9 @@ class FakeGame:
             self.text("Available Loot:", 130, 90, 28)
             for y, k in ((128, "gold"), (176, "elixir"), (224, "dark")):
                 k in self.loot and self.text(f"{self.loot[k]:,}".replace(",", " "), 180, y, 30)
+                if self.event and k in self.loot:        # a cupcake with "2x"
+                    self.text("00", 262, y - 4, 16)
+                    self.text("2x", 300, y + 5, 30)
             if self.state == "scout":
                 self.button("Next", 1775, 820, 230, 70, (250, 180, 50))
         else:

@@ -230,6 +230,69 @@ def test_an_army_without_heroes_gets_them(tmp_path):
     assert game.team == 4 and len(game.links) == 1 and "=h1" in game.links[0]
 
 
+def test_an_army_that_only_looks_like_the_chosen_one_is_replaced(tmp_path):
+    """13 Dragons and 2 Healers were taken for 15 Dragons and 2 Balloons, so the chosen army was never loaded."""
+    game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    right = game.army
+    near = [(max(1, n - n // 6), k) if n else (n, k) for n, k in right]
+    assert near != right
+    game.link_army, game.link_flow, game.army, game.saved = right, "open", near, {"Army 1": near}
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.army == right and len(game.links) == 1
+    untouched(game, {"Army 1": near})
+
+
+def test_another_army_after_the_first_attack_is_noticed(tmp_path):
+    game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 2, walls={"home": False})
+    right, done = game.army, []
+    game.saved = {"Mine": right, "War": OTHER}
+    attack = battle.home_attack
+
+    def after(b, preset):
+        if len(done) == 1:
+            game.army = OTHER                            # someone picked another one in the game
+        done.append(1)
+        return attack(b, preset)
+    battle.home_attack = after
+    try:
+        with pytest.raises(Stopped):
+            bot.run()
+    finally:
+        battle.home_attack = attack
+    assert game.army == right and game.loaded == "Mine"
+
+
+def test_armies_have_heroes():
+    for p in presets.all_presets({}):
+        if p["village"] == "home" and p["level"] >= 4:
+            assert p["team"] and "=h" in p["link"], p["id"]
+    p = presets.get({}, "th16-dragons", {"home": ["Archer Queen"], "builder": []})
+    assert len(p["team"]) == 4 and "Archer Queen" not in p["team"] and "=h1" not in p["link"]
+
+
+@pytest.mark.parametrize("size", [(1600, 900), (1594, 900, 1.18)])
+def test_loot_event_beside_the_numbers(tmp_path, size):
+    """A cupcake and "2x" stand behind each number while a loot event runs."""
+    game, bot = make(tmp_path, {"size": size})
+    game.start_base()
+    want, game.event = battle.read_loot(bot.shot()), True
+    assert len(want) == 3 and battle.read_loot(bot.shot()) == want
+
+
+def test_green_troop_that_was_refused_still_waits(tmp_path):
+    """The Baby Dragon's green picture was taken for a health bar, so a refused one counted as placed."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18), "place": "builder"})
+    bot.ui, game.camps = 1.18, "tttt"
+    game.start_base()
+    sc = bot.shot()
+    x, s = sc.cards()[1], sc.space.s
+    before = battle._art(sc, x)
+    sc.img[sc.space.y(916):sc.space.y(946), int(x - 45 * s):int(x + 45 * s)] = (250, 70, 200)       # the strip of a waiting card
+    sc.img[sc.space.y(948):sc.space.y(975), int(x - 45 * s):int(x + 45 * s)] = (70, 190, 90)
+    assert sc.health_bar(x) and not battle._came_out(before, sc, x) and x in battle.still_there(bot, sc)
+
+
 def test_clan_castle_can_be_kept(tmp_path):
     for keep in (False, True):
         game, bot = make(tmp_path / str(keep), drop_siege=not keep)
