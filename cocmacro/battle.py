@@ -1463,7 +1463,7 @@ def drop_builder(bot, stage):
         if not left or to == "look" or classify(sc) not in ("battle", "prepare", "unknown"):
             break                                        # the last look only counts, or the battle is over
         drop(left, to)
-        if landed and i > 1 and to is not None:          # there is room next to a troop that did land
+        if landed and i and to is not None:          # there is room next to a troop that did land
             beside[0] += 1
             bot.sleep(0.3)
             sc = bot.shot()
