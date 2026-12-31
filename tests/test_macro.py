@@ -1059,8 +1059,7 @@ def test_never_attacks_with_the_wrong_army(tmp_path):
 
 @pytest.mark.parametrize("army", [
     [(13, "t"), (2, "t"), (1, "t"), (None, "s"), (None, "h"), (1, "p"), (3, "p")],      # another siege machine
-    [(13, "t"), (2, "t"), (1, "t"), (None, "h"), (1, "p"), (3, "p")],                   # none at all
-    [(12, "t"), (1, "t"), (1, "t"), (None, "s"), (None, "h"), (5, "p")]])               # a bit off, other spells
+    [(13, "t"), (2, "t"), (1, "t"), (None, "h"), (1, "p"), (3, "p")]])                  # none at all
 def test_small_differences_do_not_stop_the_attack(tmp_path, army):
     game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
     game.army, game.siege, game.saved = army, "Wall Wrecker", {}

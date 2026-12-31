@@ -89,7 +89,8 @@ def self_test():
     import cv2
     import numpy as np
 
-    from .vision import Screen
+    from .vision import Screen, reader
+    reader._load("openvino")
     img = np.full((900, 1600, 3), 60, np.uint8)
     cv2.putText(img, "Return Home", (560, 460), cv2.FONT_HERSHEY_SIMPLEX, 2, (255, 255, 255), 5)
     ok = Screen(img).find("Return Home") is not None
@@ -102,6 +103,8 @@ def _scan(m):
         m.scan()
     except Exception as e:
         logging.getLogger("coc").warning("Could not look for emulators: %s", e)
+    from .vision import reader
+    reader.ready()                                       # takes a few seconds, so before you press Start
 
 
 if __name__ == "__main__":

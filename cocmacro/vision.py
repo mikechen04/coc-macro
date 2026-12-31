@@ -7,8 +7,10 @@ visual changes in the game do not break it. The game must be set to English.
 import collections
 import difflib
 import hashlib
+import logging
 import os
 import re
+import sys
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -18,6 +20,7 @@ import numpy as np
 
 from .space import Space
 
+log = logging.getLogger("coc")
 OCR_THREADS = min(6, max(2, (os.cpu_count() or 4) // 2))      # leaves the PC usable
 SMALLEST = 64                                            # smaller pieces are enlarged before looking for words
 _LOOKALIKE = str.maketrans({"O": "0", "o": "0", "Q": "0", "D": "0", "l": "1", "I": "1", "|": "1", "i": "1",
@@ -64,6 +67,7 @@ class Reader:
 
     _engine, _lock = None, threading.Lock()
     _seen = collections.OrderedDict()                    # the last pictures: windows stand still
+    engine = "onnxruntime"                               # or OpenVINO, for the log
     spent = [0, 0.0]                                     # how many pictures were read, and the seconds that took
 
     def read(self, img, shrink=1.0):
@@ -83,15 +87,59 @@ class Reader:
         Reader.spent[1] += time.perf_counter() - begin
         return [replace(t) for t in out]
 
+    def ready(self):
+        with Reader._lock:
+            if Reader._engine is None:
+                Reader._engine = self._faster()
+
     def _read(self, img, shrink):
-        from rapidocr.ch_ppocr_rec import TextRecInput
         if Reader._engine is None:
-            from rapidocr import RapidOCR
-            e = RapidOCR(params={"Global.log_level": "critical", "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS})
-            find, spell = e._load_det_model(), e._load_rec_model()
-            find.limit_side_len = 1                      # else every small piece is blown up to 736 pixels first
-            Reader._engine = find, spell, e.crop_text_regions
-        find, spell, cut = Reader._engine
+            Reader._engine = self._faster()
+        return self._look(Reader._engine, img, shrink)
+
+    @staticmethod
+    def _load(kind):
+        """The two halves of the text reader (finding words, spelling them), run by onnxruntime or by OpenVINO."""
+        from rapidocr import EngineType, RapidOCR
+        params = {"Global.log_level": "critical", "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS}
+        if kind == "openvino":
+            sys.modules.setdefault("openvino_telemetry", None)       # it would report to Google Analytics. OpenVINO runs without it
+            params |= {"Det.engine_type": EngineType.OPENVINO, "Rec.engine_type": EngineType.OPENVINO,
+                       "EngineConfig.openvino.inference_num_threads": OCR_THREADS}
+        e = RapidOCR(params=params)
+        find, spell = e._load_det_model(), e._load_rec_model()
+        find.limit_side_len = 1                          # else every small piece is blown up to 736 pixels first
+        return find, spell, e.crop_text_regions
+
+    def _faster(self):
+        """Both programs read the same with the same model, but which one is faster depends on the processor. So both
+        read a made-up screen, and the faster one stays."""
+        usual = self._load("onnxruntime")
+        try:
+            other = self._load("openvino")
+            page = np.full((900, 1600, 3), (70, 120, 90), np.uint8)
+            for i in range(12):
+                cv2.putText(page, f"Gold {i}23 456", (60 + i % 3 * 520, 120 + i // 3 * 220), cv2.FONT_HERSHEY_DUPLEX, 1.2, (255, 255, 255), 2)
+            pieces = (page, 0.64), (page[:300, :800], 1.0), (page[250:450, 500:1100], 1.0)
+            took = []
+            for engine in (usual, other):
+                for _ in range(2):                       # the first round only warms up
+                    begin = time.perf_counter()
+                    words = [[t.raw for t in self._look(engine, img, shrink)] for img, shrink in pieces]
+                    spent = time.perf_counter() - begin
+                took.append((spent, words))
+            log.debug("Reading a test screen: %.2f s with onnxruntime, %.2f s with OpenVINO", took[0][0], took[1][0])
+            if took[1][1] == took[0][1] and took[1][0] < took[0][0] * 0.9:
+                Reader.engine = "OpenVINO"
+                return other
+        except Exception as e:                           # not installed, or this processor cannot run it
+            log.debug("OpenVINO does not work here: %s", e)
+        return usual
+
+    @staticmethod
+    def _look(engine, img, shrink):
+        from rapidocr.ch_ppocr_rec import TextRecInput
+        find, spell, cut = engine
         h, w = img.shape[:2]
         if min(h, w) < 4:
             return []
@@ -359,16 +407,25 @@ class Screen:
             elif not on and start is not None:
                 edges.append((start + x - 1) / 2)
                 start = None
-        out, i = [], 0
-        while i < len(edges):
-            right = next((e for e in edges[i + 1:] if 96 * s <= e - edges[i] <= 122 * s), None)
-            if right is None:
-                i += 1
-                continue
-            out.append(round((edges[i] + right) / 2))
-            i = next(j for j, e in enumerate(edges) if e >= right - 1)
-            if edges[i] == right and i + 1 < len(edges) and edges[i + 1] - right < 20 * s:
-                i += 1                                   # skip the gap to the next card
+
+        def pairs_of(low, high):
+            out, i = [], 0
+            while i < len(edges):
+                right = next((e for e in edges[i + 1:] if low <= e - edges[i] <= high), None)
+                if right is None:
+                    i += 1
+                    continue
+                out.append((edges[i], right))
+                i = next(j for j, e in enumerate(edges) if e >= right - 1)
+                if edges[i] == right and i + 1 < len(edges) and edges[i + 1] - right < 20 * s:
+                    i += 1                               # skip the gap to the next card
+            return out
+        found = pairs_of(96 * s, 122 * s)
+        if len(found) > 2:                               # all cards are equally wide, and lines in a drawing are not
+            wide = float(np.median([b - a for a, b in found]))
+            same = pairs_of(wide - 4 * s, wide + 4 * s)
+            found = same if len(same) >= len(found) else found
+        out = [round((a + b) / 2) for a, b in found]
         for a, b in zip(out, out[1:]):                   # a hole as wide as one card: look again, less strictly
             if 205 * s < b - a < 290 * s:
                 near = [x for x in range(int(a + 45 * s), int(b - 45 * s)) if edge[x] > 0.5]

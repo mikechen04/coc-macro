@@ -32,13 +32,39 @@ def read_loot(sc):
     label = next((t for t in texts if "loot" in t.key), None)
     top = label.cy if label else 88 * s
     x0, _, x1, _ = sc.space.box(74, 100, 250, 200, "l")
-    rows = [(y, v) for y, v in sc.numbers(None, [t for t in texts if x0 - 4 * s <= t.x and t.cx < x1 and t.y > top + 6 * s]) if y > top + 15 * s]
+    rows = [(y, v) for y, v in _loot_rows([t for t in texts if x0 - 4 * s <= t.x and t.cx < x1 and t.y > top + 6 * s], s) if y > top + 15 * s]
     if len(rows) >= 3:
         return dict(zip(LOOT, (v for _, v in rows)))
     out = {}
     for y, v in rows:
         d = (y - top) / s
         out.setdefault("gold" if d < 64 else "elixir" if d < 116 else "dark", v)
+    return out
+
+
+def _loot_rows(texts, s):
+    """[(y, number)], each row from its left end. A loot event draws a cupcake and "2x" behind the number."""
+    lines = []
+    for t in sorted(texts, key=lambda t: t.cy):
+        if lines and abs(lines[-1][0].cy - t.cy) < 14 * s:
+            lines[-1].append(t)
+        else:
+            lines.append([t])
+    out = []
+    for line in lines:
+        line.sort(key=lambda t: t.x)
+        while line and to_number(line[0].raw) is None:
+            line.pop(0)
+        if not line:
+            continue
+        raw, end = line[0].raw, line[0].x + line[0].w
+        for t in line[1:]:                               # "1 435" and "336": only whole thousands belong to it
+            if t.x - end > 45 * s or to_number(t.raw) is None or len(re.sub(r"\W", "", t.raw)) % 3:
+                break
+            raw, end = raw + t.raw, t.x + t.w
+        v = to_number(raw)
+        if v is not None:
+            out.append((line[0].cy, v))
     return out
 
 
@@ -365,7 +391,9 @@ def check_army(bot, preset):
         bot.save_shot("no-cards")
         leave(bot, bot.shot())
         raise Stuck("The troop bar could not be read")
-    if why:
+    if why and bot.sure:                                 # it was compared on the army screen, where the numbers are clearer
+        bot.log.info("The troop bar was not read well: %s", why)
+    elif why:
         raise WrongArmy(why)
     return cards
 
@@ -447,7 +475,7 @@ def wait_battle(bot, t):
 def start_search(bot):
     from .bot import Fatal, Stuck
     bot.do("Opening the attack menu")
-    end, army_taps, normal, unsure, lost = bot.clock.time() + 100, 0, False, 0, 0
+    end, army_taps, normal, unsure, lost, switches = bot.clock.time() + 100, 0, False, 0, 0, 0
     while bot.clock.time() < end:
         sc = bot.shot()
         state = classify(sc)
@@ -484,8 +512,16 @@ def start_search(bot):
                 bot.space_read, plan = True, bot.army("home")
                 if account.fit_space(bot, plan["level"]) and bot.army("home")["army"] != plan["army"] and not bot.want:
                     bot.want = "backup" if bot.on_backup else "main"     # an army that was made for the other size
+            if not bot.want and not army_taps and not still_loaded(bot, sc):
+                bot.log.info("Another army is loaded in the game now")
+                bot.want, bot.reloaded, bot.imported, bot.listed = "backup" if bot.on_backup else "main", False, False, False
             if bot.want:
+                switches += 1
+                if switches > 8:
+                    raise Fatal("Stopped: the chosen army could not be loaded in the game. Load it there, then press Start.")
+                bot.sure = False
                 switch_army(bot, sc)
+                end = bot.clock.time() + 100             # going through the list and loading takes long
                 continue
             army_taps += 1
             if army_taps == 1:
@@ -544,6 +580,15 @@ def check_full(bot, sc):
     bot.army_short = bool(short)
 
 
+ALMOST = set()                                           # armies that this account cannot have exactly as planned
+
+
+def still_loaded(bot, sc):
+    """False if the army on the army screen is not the one from the last attack any more."""
+    share = recipes.fit(recipes.loaded(sc), bot.army("home")["army"])
+    return bot.share is None or share is None or share >= bot.share - 0.08
+
+
 def switch_army(bot, sc):
     """Makes sure that the right army is loaded, from the army screen: the one that is there, one of your saved ones, or
     else the army's own link. Loading an army is free."""
@@ -552,7 +597,11 @@ def switch_army(bot, sc):
     name, plan = bot.cfg["armies"][bot.want], bot.preset_of("home") if back else bot.backup_of() if bot.backup_of else None
     army = plan["army"] if plan else None
     share = recipes.fit(recipes.loaded(sc), army) if army else None
-    ready = share is not None and share >= recipes.FITS
+    known = (getattr(bot.dev, "serial", id(bot.dev)), tuple(sorted(army.items()))) if army else None
+    if bot.imported and share is not None and share >= recipes.CLOSE:
+        ALMOST.add(known)                                # it came from the link, so this is as close as it gets
+    least = recipes.CLOSE if known in ALMOST or not (plan and plan["link"]) else recipes.EXACT
+    ready = share is not None and share >= least
     team = recipes.heroes(sc) if ready else None
     link = plan and plan["link"] and not bot.imported
     if ready and team and not team[0] and "=h" in plan["link"]:
@@ -571,7 +620,9 @@ def switch_army(bot, sc):
     elif not bot.listed:
         bot.listed = True
         bot.do("Looking through your saved armies")
-        if recipes.use_saved(bot, sc, name, army):
+        if not ready and share is not None:
+            bot.log.info("The army in the game is not %s", plan["name"])
+        if recipes.use_saved(bot, sc, name, army, least):
             return bot.go_village() if army else loaded_now(bot, back)
         return bot.go_village()
     elif link:
@@ -584,6 +635,7 @@ def switch_army(bot, sc):
     elif back and share is not None and not ready:
         raise Fatal(f"Stopped before attacking: none of the armies in the game is {plan['name']}, and it could not be imported. "
                     "Press Send army to game on the Attacks page, load that army in the game, then press Start.")
+    bot.share, bot.sure = share, ready
     loaded_now(bot, back)                                # the troop bar is checked before the attack as well
 
 
@@ -1287,7 +1339,7 @@ def _waits(sc, x):
 
 def _came_out(before, sc, x):
     """Did this card's troop land? Then it gets a health bar or turns grey. A selected card only moves a little."""
-    if _waits(sc, x) and not sc.health_bar(x):
+    if _waits(sc, x):
         return False
     s, core = sc.space.s, before[4:-4, 4:-4]
     after = sc.patch((max(0, int(x - 54 * s)), sc.space.y(898), int(x + 54 * s), sc.space.y(1008)))
@@ -1300,7 +1352,7 @@ def _came_out(before, sc, x):
 
 def still_there(bot, sc):
     """The cards on the bar that are neither grey nor known to be out."""
-    return [x for x in sc.cards() if not sc.card_used(x) and (_waits(sc, x) and not sc.health_bar(x) or all(abs(x - d) > 50 * sc.space.s for d in bot.bb_down))]
+    return [x for x in sc.cards() if not sc.card_used(x) and (_waits(sc, x) or all(abs(x - d) > 50 * sc.space.s for d in bot.bb_down))]
 
 
 def builder_bar(bot):
@@ -1396,6 +1448,9 @@ def drop_builder(bot, stage):
             left = [x for x in left if x not in out]
             drop(left, None)
     bot.bb_down += [x for x in live if x not in left]
+    if stage not in bot.bb_seen:                         # one picture of each stage, to check afterwards if they really came out
+        bot.bb_seen.add(stage)
+        bot.save_shot(f"builder-stage-{stage}")
     bot.log.info("Dropped %d of %d cards", len(live) - len(left), len(live))
     if left:
         bot.save_shot("builder-left")

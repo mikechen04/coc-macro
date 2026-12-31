@@ -253,8 +253,8 @@ function picture(u) {
 }
 /* The list of units to tick. What is not ticked gets swapped for something else in every army. */
 function unlocks(here) {
-  const locked = new Set(prof.locked.home), all = {...book.units.troops, ...book.units.sieges, ...book.units.spells};
-  const inUse = new Set([...book.swaps, ...locked, ...here.flatMap(p => [...Object.keys(p.army), ...p.swapped.map(s => s[0])])]);
+  const locked = new Set(prof.locked.home), all = {...book.units.troops, ...book.units.sieges, ...book.units.spells, ...book.units.heroes};
+  const inUse = new Set([...Object.keys(book.units.heroes), ...book.swaps, ...locked, ...here.flatMap(p => [...Object.keys(p.army), ...p.swapped.map(s => s[0])])]);
   const set = act(async (u, on) => {
     on ? locked.delete(u) : locked.add(u);
     await save({locked: {home: [...locked]}});
@@ -284,7 +284,7 @@ function unlocks(here) {
 function showCard(p, v) {
   const on = prof.preset[v] === p.id, home = v === "home";
   const list = o => Object.entries(o).map(([u, n]) => `${n} ${u}`);
-  const facts = home ? [`Heroes: ${p.heroes}`, `Space: ${p.housing.troops} of ${p.room.troops} troops, ${p.housing.spells} of ${p.room.spells} spells`,
+  const facts = home ? [`Space: ${p.housing.troops} of ${p.room.troops} troops, ${p.housing.spells} of ${p.room.spells} spells`,
     "Clan Castle: " + ([...list(p.castle), p.room.cc_sieges && "a siege machine"].filter(Boolean).join(", ") || "nothing")] : [];
   const changed = [p.swapped.length && "Swapped " + p.swapped.map(([a, b]) => b.length ? `${a} for ${b.join(" and ")}` : `out ${a}`).join(", "),
     p.resized && "Resized to fit your space", p.edited && "Edited by you"].filter(Boolean);
@@ -292,7 +292,8 @@ function showCard(p, v) {
   return el("div", {class: "card army" + (on ? " on" : "")},
     el("div", {class: "row"}, el("h2", {}, p.name), on ? el("span", {class: "tag"}, "In use")
       : el("button", {on: {click: async () => { await save(nest("preset." + v, p.id)); draw(); }}, "aria-label": "Use " + p.name}, "Use")),
-    home ? el("ul", {class: "units"}, Object.entries(p.army).map(([u, n]) => el("li", {}, picture(u), el("span", {}, el("b", {}, n), " " + u)))) : el("p", {class: "gap"}, p.fill),
+    home ? el("ul", {class: "units"}, Object.entries(p.army).map(([u, n]) => el("li", {}, picture(u), el("span", {}, el("b", {}, n), " " + u))),
+      p.team.map(u => el("li", {}, picture(u), el("span", {}, u)))) : el("p", {class: "gap"}, p.fill),
     changed.length ? el("p", {class: "tag gap"}, changed.join(". ")) : null,
     on && send ? el("div", {class: "row gap", style: "justify-content:start"}, send) : null,
     fold(p.id, "Details", "", el("div", {class: "gap"}, facts.map(f => el("p", {}, f)), p.note ? el("p", {}, p.note) : null,
