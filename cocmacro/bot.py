@@ -54,6 +54,7 @@ class Bot:
         self.looks, self.read_before = [0, 0.0], tuple(Reader.spent)      # screenshots and the seconds they took
         self.acts = {"tap": [0, 0.0], "pinch": [0, 0.0]}      # the same for what it does
         self.failures = self.refused = self.backed = 0
+        self.counted = None                              # when the storages were read last, and what was in them
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
         self.switch_failed = False                       # a saved army could not be loaded at the first try
         self.lost = 0                                    # connection problems since the last attack
@@ -663,9 +664,11 @@ class Bot:
         due = self.next_collect.get(where, 0)
         if self.clock.time() >= due or due - self.clock.time() > (cfg["collect_hours"] + 2) * 3600:
             self.collect(where)
+            self.counted = None
         if self.go_village() not in (where, None) and not self.travel(where):
             raise Fatal("The game is in the other village and the boat was not found.")
-        res = self.resources(where)
+        counted, self.counted = self.counted, None       # right after an attack they are known already
+        res = counted[1] if counted and self.clock.time() - counted[0] < 15 else self.resources(where)
         if cfg["walls"][where] and not self.walls_done(where) and walls.upgrade(self, where, res):
             self.go_village()
             res = self.resources(where)
@@ -700,6 +703,7 @@ class Bot:
                 self.bad, self.want = 0, "backup"
                 self.alert(f"{why}, so the macro switches to your backup army.")
         after = self.resources(where)
+        self.counted = (self.clock.time(), after)
         if where == "builder":
             gained = {k: max(0, after.get(k, 0) - res.get(k, 0)) for k in ("gold", "elixir")}
             for k, v in gained.items():

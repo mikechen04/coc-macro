@@ -561,6 +561,9 @@ TEACHABLE = {
 KNOWN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "known")      # pictures that come with the macro
 
 
+KNOWN_ZOOM = {}                                          # picture: the zoom it was found at last
+
+
 def find_known(name, screen, threshold=0.70):
     """Looks for a picture that comes with the macro, or None. Its see-through part (grass, water) does not count,
     so it is also found on other scenery, and at any zoom. Wrong places score up to 0.61 on real screenshots."""
@@ -569,8 +572,13 @@ def find_known(name, screen, threshold=0.70):
         return None
     tpl = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_UNCHANGED)
     small = cv2.resize(screen.img, None, fx=540 / screen.h, fy=540 / screen.h, interpolation=cv2.INTER_AREA)
+    zooms, last = list(np.geomspace(0.6, 1.5, 13)), KNOWN_ZOOM.get(name)
+    if last in zooms:                                    # the zoom hardly ever changes, so that one goes first
+        zooms.sort(key=lambda z: abs(z - last))
     best = (0.0, None)
-    for zoom in np.geomspace(0.6, 1.5, 13):
+    for i, zoom in enumerate(zooms):
+        if last and i == 3 and best[0] >= threshold:
+            break
         t = cv2.resize(tpl, None, fx=zoom / 2, fy=zoom / 2, interpolation=cv2.INTER_AREA)
         if t.shape[0] >= small.shape[0] or t.shape[1] >= small.shape[1]:
             continue
@@ -580,6 +588,7 @@ def find_known(name, screen, threshold=0.70):
         _, top, _, (x, y) = cv2.minMaxLoc(score)
         if top > best[0]:
             my, mx = np.nonzero(mask[..., 0])
+            KNOWN_ZOOM[name] = zoom if top >= threshold else last
             best = (top, (round((x + mx.mean()) * screen.h / 540), round((y + my.mean()) * screen.h / 540)))
     return best[1] if best[0] >= threshold else None
 

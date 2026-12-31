@@ -676,3 +676,12 @@ def test_press_waits_only_until_the_button_is_gone(tmp_path):
     begin, game.tap = game.clock.time(), lambda x, y: None      # the game ignores this one
     t = bot.shot().find("Find a Match")
     assert bot.press(t, 3) and 2.5 < game.clock.time() - begin < 5
+
+
+def test_storages_are_not_read_twice_between_attacks(tmp_path):
+    game, bot = make(tmp_path, walls={"home": False}, stop=lambda g, b: g.attacks >= 2)
+    reads, real = [], bot.resources
+    bot.resources = lambda *a: (reads.append(1), real(*a))[1]
+    with pytest.raises(Stopped):
+        bot.run()
+    assert len(reads) == 2, "before and after the first attack, not again before the second"
