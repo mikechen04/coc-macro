@@ -818,3 +818,40 @@ def test_a_quick_pinch_without_effect_becomes_the_slow_one(tmp_path, monkeypatch
     count = len(ran)
     assert dev.zoom_out(2) and len(ran) == count + 2, "prepared only once"
     assert dev.other_zoom() and dev.zoom_out(1) and "pinch-out-slow.sh" in ran[-1]
+
+
+def test_pictures_take_the_faster_way(tmp_path, monkeypatch):
+    """Android sends them over its network when that is quicker than ADB, and ADB takes over when it is not possible."""
+    picture = np.random.default_rng(1).integers(0, 255, (90, 160, 4), np.uint8)
+    raw, ran = struct.pack("<IIII", 160, 90, 1, 0) + picture.tobytes(), []
+    works = [True]
+
+    class Fake(adb.Direct):
+        def ask(self, serial, service, timeout, instead=None):
+            ran.append(service)
+            if service == "shell:ip addr":
+                return b"    inet 127.0.0.1/8 scope host lo\n    inet 172.16.1.4/24 brd 172.16.1.255 scope global wlan0\n"
+            if "| nc" not in service:
+                time.sleep(0.03)
+                return raw
+            assert " 172.16.1.2 " in service
+            if not works[0]:
+                raise adb.DeviceError("no answer")
+
+            def send():
+                with socket.create_connection(("127.0.0.1", int(service.split()[-1]))) as s:
+                    s.sendall(raw)
+            threading.Thread(target=send).start()
+            return instead()
+    monkeypatch.setattr(adb, "find_adb", lambda *a: "adb")
+    monkeypatch.setattr(adb, "ld_folder", lambda *a: "")
+    monkeypatch.setattr(adb.Device, "direct", Fake())
+    dev = adb.Device("emulator-5554")
+    for _ in range(12):
+        assert (dev.screenshot() == picture[..., 2::-1]).all()
+    assert sum("| nc" in r for r in ran) == 8 and "| nc" in ran[-1], "tried 4 times each, then the faster one"
+    works[0] = False
+    assert (dev.screenshot() == picture[..., 2::-1]).all() and ran[-1] == "exec:screencap"
+    dev.screenshot()
+    assert "| nc" not in ran[-2], "not tried again"
+    dev._picture.close()
