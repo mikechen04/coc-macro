@@ -1539,3 +1539,25 @@ def test_double_profiles_are_put_together(tmp_path, monkeypatch):
     got = joined(prof("My farm", ["fiora"]), prof("FLora", ["flora"]), uses={"a": "p2"})
     assert [p["name"] for p in got.values()] == ["My farm"]
     assert joined(prof("Flora", ["flora"], typed=True))["p1"]["name"] == "Flora"
+
+
+@pytest.mark.parametrize("camps", ["tttt", "httttttt", "ottt"])
+@pytest.mark.parametrize("room", [lambda x, y: x < 560 and y < 560, lambda x, y: x > 1300, lambda x, y: y < 250,
+                                  lambda x, y: int(x / 130) % 3 == 0])
+def test_builder_base_that_fills_the_platform(tmp_path, camps, room):
+    """Buildings up to the edge nearly everywhere: refused troops move on until there is room."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18), "place": "builder"})
+    bot.ui, game.camps, game.full = 1.18, camps, room
+    game.start_base()
+    battle.drop_builder(bot, 1)
+    assert all(c[0] == 0 for c in game.cards), (game.cards, game.deployed_bad)
+    assert not game.abilities
+
+
+@pytest.mark.parametrize("room", [lambda x, y: x < 960, lambda x, y: y > 560])
+def test_home_base_without_room_on_the_top_right(tmp_path, room):
+    game, bot = make(tmp_path)
+    game.start_base()
+    game.full, game.level = room, 0
+    battle.drop_army(bot, bot.preset_of("home"))
+    assert not [c for c in game.cards if c[0] and c[1] != "p"], game.cards

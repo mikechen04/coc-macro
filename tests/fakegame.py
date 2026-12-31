@@ -69,6 +69,7 @@ class FakeGame:
         self.menu, self.ranked_started = "normal", 0    # attack menu: normal, swapped (Ranked on top) or ranked_only
         self.map_size = 1                               # smaller: the map ends closer to the middle, and woods are no place to drop
         self.rewards, self.cart = True, 300_000          # the result screen says what was won; what waits in the Elixir Cart
+        self.full = None                                 # where a base that fills the map still leaves room
         self.floor = (568, 690)                          # Builder Base platform: middle, half its width
         self.bb_army, self.bb_locked, self.second = None, False, "xxtt" + "tt"     # stage 2: x = dead in stage 1
 
@@ -399,6 +400,8 @@ class FakeGame:
     def outside(self, x, y):
         px = (x - self.sp.w / 2) / self.sp.map + 960
         py = y / self.sp.map
+        if self.full and not self.full(px, py):          # the base reaches the edge of the map here
+            return False
         if self.level and self.place == "home":         # zoomed in: the base is bigger
             px, py = 960 + (px - 960) / (1 + 0.25 * self.level), 525 + (py - 525) / (1 + 0.25 * self.level)
         if self.place == "builder":
