@@ -493,7 +493,7 @@ class FakeGame:
         names = ["Info", "Select Row", "Upgrade More"] if one else ["Remove Wall", "Add Wall", "More Info" if self.no_add else "Add Wall"]
         if self.place == "home":
             return [(n, p, x, 890, "c") for n, p, x in zip(names + ["Upgrade"] * 2, (None,) * 3 + ("gold", "elixir"), (660, 810, 960, 1110, 1260))]
-        names = names if one else ["Info", names[2], "Remove Wall"]
+        names = names if one else ["Remove Wall", "More Info", "Info"] if self.no_add else ["Remove Wall", "Add Wall +10", "Add Wall +1"]
         return [(n, p, x, y, "rb") for n, p, x, y in zip([*names, "Upgrade"], (None, None, None, "gold"), (798, 973, 798, 973), (812, 812, 971, 971))]
 
     def tap_wall(self, x, y):
@@ -502,8 +502,8 @@ class FakeGame:
             return self.go("village")
         if hit[0] == "Upgrade More":
             self.state = "wall_multi"
-        elif hit[0] == "Add Wall":
-            self.wall_n = min(self.walls[self.picked][1], self.wall_n + 1)
+        elif hit[0].startswith("Add Wall"):
+            self.wall_n = min(self.walls[self.picked][1], self.wall_n + (10 if hit[0].endswith("+10") else 1))
         elif hit[1]:
             self.pay = hit[1]
             self.go("wall_q")
@@ -650,7 +650,7 @@ class FakeGame:
                 self.rect(960, 520, 900, 440, (225, 225, 215))
                 self.text("Upgrade Walls", 960, 360, 44)
                 self.text("Do you really want to upgrade the", 960, 450, 30, (60, 60, 60))
-                self.text(f"selected Walls for {total} {self.pay.title()}?", 960, 510, 30, (60, 60, 60))
+                self.text(f"selected Walls for {total} {'Builder ' * (self.place == 'builder')}{self.pay.title()}?", 960, 510, 30, (60, 60, 60))
                 self.button("Cancel", 785, 668, 260, 90, (240, 150, 40))
                 self.button("Okay", 1133, 668, 260, 90)
             if self.tree and s == "village":
@@ -769,6 +769,9 @@ class FakeGame:
         for n, pay, x, y, a in self.wall_buttons():
             self.rect(x, y, 130, 130, (150, 140, 110), a)
             words = n.split()
+            if "+" in n:                                 # the picture says how many, the name is on one line
+                self.text(words[2], x + 15, y - 15, 34, anchor=a)
+                words = ["Add Wall"]
             for j, wd in enumerate(words):
                 self.text(wd, x, y + 40 + 26 * j - 13 * (len(words) - 1), 25, anchor=a)
             if pay:
