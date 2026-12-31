@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from . import config, presets
-from .account import LEVELS, fold, nice, same_hall, same_name, similar
+from .account import LEVELS, dark, fold, nice, same_hall, same_name, similar
 from .vision import Taught, key
 
 
@@ -293,6 +293,9 @@ class Accounts:
             prof["names"] = [*prof["names"], key(seen.name)][-8:]
         if seen and seen.picture is not None and not self.looks(prof, seen):
             prof["pictures"] = [*prof["pictures"], pack(seen.picture)][-4:]
+        for v in (prof.get(w, {}) for w in ("home", "builder")):       # saved while a window lay over it
+            if seen and v and dark(unpack(v["hall"])) and not dark(seen.hall) and same_hall(unpack(v["hall"]), seen.hall):
+                v["hall"] = pack(seen.hall)
         w = self.m.workers.get(self.wid)
         if self.p.uses.get(self.wid) != prof["id"]:
             if w and w.bot:                              # what this run did so far belongs to the last one

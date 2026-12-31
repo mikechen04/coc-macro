@@ -32,6 +32,11 @@ def hall_picture(sc):
     return cv2.resize(sc.patch(sc.space.box(42, 88, 95, 70, "l")), (95, 70), interpolation=cv2.INTER_AREA)
 
 
+def dark(hall):
+    """A window lies over the village: the light background behind the hall is only half as bright."""
+    return float(np.percentile(hall, 95)) < 145
+
+
 class Seen:
     """What the top left corner of the village shows: the name, a picture of the name, and one of the Town Hall."""
 
@@ -86,8 +91,26 @@ def same_hall(a, b):
     """The same drawing. It stands still on its own background, so only its level changes it."""
     if a.std() < 4 or b.std() < 4:
         return False
+    if dark(a) != dark(b):                               # older versions could save it while a chest lay over it
+        a, b = (cv2.convertScaleAbs(p, alpha=2) if dark(p) else p for p in (a, b))
     return float(cv2.matchTemplate(a, b[4:-4, 4:-4], cv2.TM_CCOEFF_NORMED).max()) > 0.85 and \
         float(np.abs(cv2.resize(a, (19, 14)).astype(int) - cv2.resize(b, (19, 14))).mean()) < 25
+
+
+def look(bot):
+    """The top left corner of an open village. A chest or popup that just came up over it is dealt with first: the
+    name shines through, but everything is darker, so the account would look like a new one."""
+    for _ in range(4):
+        sc = bot.shot()
+        if classify(sc) == "village":
+            seen = Seen(sc)
+            if not dark(seen.hall):
+                break
+        else:
+            seen = None
+            bot.go_village()
+        bot.sleep(0.5)
+    return seen or Seen(bot.shot())
 
 
 def read_tag(texts):
@@ -203,7 +226,7 @@ def check(bot, where):
     if not bot.accounts:
         return
     for _ in range(2):                                   # one bad look is not another account
-        seen = Seen(bot.shot())
+        seen = look(bot)
         prof = bot.accounts.known(where, seen)
         if prof:
             return bot.accounts.open(prof, seen)
@@ -223,6 +246,7 @@ def check(bot, where):
 def setup(bot, where, seen, tag, level, prof):
     from .bot import Fatal
     hall, who = HALL[where], seen.name or "this account"
+    old = dict(prof.get(where, {})) if prof else {}
     bot.log.info("Setup: %s is new here, or its %s or army changed", who, hall)
     space = read_camps(bot) if where == "home" else {}
     fits = [th for th, top in TROOP_SPACE.items() if top == space.get("troops")]
@@ -239,7 +263,8 @@ def setup(bot, where, seen, tag, level, prof):
         raise Fatal(f"Stopped: your camps hold {space['troops']} troops, more than Town Hall {level} can have. Press Start and "
                     "pick the right Town Hall.")
     bot.accounts.use(where, tag, seen, level, space, prof)
-    if where == "home":
+    same = old.get("ok") and old["level"] == level and bot.cfg["setup_done"]       # its army was confirmed before
+    if where == "home" and not (same and bot.preset_of(where)["level"] == level):
         if not bot.cfg["setup_done"]:
             bot.confirm("On the Attacks page, untick what you haven't unlocked. Then press Done there.", None,
                         kind="attacks", done=lambda: bot.cfg["setup_done"])
