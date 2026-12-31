@@ -92,6 +92,8 @@ class Bot:
         self.bb_down = []                            # Builder Base: the cards whose troops are out
         self.bb_slots = []                           # and where all cards of this stage are
         self.bb_ready, self.bb_icons = False, None   # Builder Base: army checked, pictures of its cards
+        self.waited = self.waiting_since = -999      # when it last had to wait for something
+        self.done = ""                               # why the run ended, when nothing went wrong
         self.alert = self.log.warning                # the manager also shows a Windows notification
 
     def army(self, where):
@@ -146,11 +148,16 @@ class Bot:
 
     def waiting(self, what, sc, state):
         """Never quiet for long: every 15 seconds, says what it waits for and what is on the screen."""
-        if self.clock.time() - self.told < 15:
+        now = self.clock.time()
+        if now - self.waited > 15:
+            self.waiting_since = now
+        self.waited = now
+        if now - self.told < 15:
             return
-        self.told = self.clock.time()
         words = ", ".join(t.raw for t in sc.texts if len(t.key) > 2)[:200] or "nothing"
-        self.log.info("Waiting for %s. The screen looks like: %s. Words on it: %s", what, state, words)
+        if words != "nothing" or now - self.waiting_since > 4:       # an empty one that just came up is only sliding in
+            self.told = now
+            self.log.info("Waiting for %s. The screen looks like: %s. Words on it: %s", what, state, words)
         if self.dev.other_app():
             raise Stuck("The game closed")
 
@@ -921,8 +928,9 @@ class Bot:
                 full = self.round(where)
                 if full and (not self.cfg["walls"][where] or self.walls_done(where)):
                     self.do("Finished: storages are full")
-                    self.log.info("Storages are full and %s, so the macro stops here.",
-                                  "there are no walls left to upgrade" if self.cfg["walls"][where] else "wall upgrades are off")
+                    self.done = (f"Finished: your storages are full and {'all walls are maxed' if self.cfg['walls'][where] else 'wall upgrades are off'}. "
+                                 "To attack anyway, turn on Attack with full storages.")
+                    self.log.info("%s", self.done)
                     return
                 if full or not self.cfg["attack"][where]:
                     self.recovered()
@@ -931,6 +939,7 @@ class Bot:
             except TimeUp:
                 hours = f"{self.cfg['stop_after'] / 60:g}"
                 self.do(f"Finished: the auto-stop of {hours} hours was reached")
+                self.done = self.action + "."
                 self.log.info("The auto-stop of %s hours was reached, so the macro stops here. The game stays open.", hours)
                 return
             except Stuck as e:                           # handled above, where a second problem is caught too

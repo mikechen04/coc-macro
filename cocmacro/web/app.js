@@ -138,17 +138,21 @@ async function ask(q) {
       attacks: () => [open],
     }[q.kind]()));
 }
-let lastLog = "";
+let lastLog = "", touched = 0;
+for (const e of ["wheel", "pointerdown", "touchmove", "keydown"])
+  addEventListener(e, ev => { if (ev.target.closest?.("#log")) touched = Date.now(); }, {passive: true});
 function live() {
   const w = me();
   $("#start").disabled = !w || w.state === "running" || w.state === "stopping";
   put($("#start"), w && w.state === "paused" ? "Resume" : "Start");
   $("#pause").disabled = !w || w.state !== "running";
   $("#stop").disabled = !w || !["running", "paused"].includes(w.state);
-  $("#error").hidden = !w || !w.error;
-  if (w && $("#error").dataset.text !== w.error) {
-    $("#error").dataset.text = w.error;
-    $("#error").replaceChildren(w.error, /on ADB|USB debugging/.test(w.error) && w.kind === "LDPlayer"
+  const why = w ? w.error || w.done : "";
+  $("#error").hidden = !why;
+  $("#error").className = w && w.error ? "error" : "done";
+  if (w && $("#error").dataset.text !== why) {
+    $("#error").dataset.text = why;
+    $("#error").replaceChildren(why, /on ADB|USB debugging/.test(w.error) && w.kind === "LDPlayer"
       ? el("button", {class: "link", on: {click: () => { unfolded.add("usb"); go("emus"); $("#usb")?.scrollIntoView({block: "center"}); }}}, "Show me how") : "");
   }
   ask(w && w.question);
@@ -185,6 +189,7 @@ function logs(w) {
   if (seen < 0) return list.replaceChildren(...(last ? w.log.map(line).reverse() : [el("li", {class: "none dim"}, "Nothing yet.")]));
   list.prepend(...w.log.slice(seen + 1).map(line).reverse());      // only the new lines, so reading older ones is not interrupted
   while (list.children.length > w.log.length) list.lastChild.remove();
+  if (Date.now() - touched > 20000) list.scrollTop = 0;    // it stays where you scrolled to for a while, then shows the newest again
 }
 
 /* ---------- attacks ---------- */
@@ -575,7 +580,7 @@ async function poll() {
   draw();
   const again = () => setTimeout(async () => {
     try { await poll(); lost = 0; } catch (e) {
-      if (++lost > 1) { $("#error").hidden = false; $("#error").dataset.text = ""; $("#error").textContent = "Sakura Macro was closed. Open it again."; }
+      if (++lost > 1) { $("#error").hidden = false; $("#error").className = "error"; $("#error").dataset.text = ""; $("#error").textContent = "Sakura Macro was closed. Open it again."; }
     }
     again();
   }, 1200);
