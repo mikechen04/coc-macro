@@ -13,6 +13,9 @@ import urllib.request
 here, dist = os.path.dirname(os.path.abspath(__file__)), os.path.abspath(sys.argv[1])
 root = os.path.join(tempfile.mkdtemp(), "SakuraMacro")
 shutil.copytree(dist, root, ignore=shutil.ignore_patterns("data"))
+for folder in (dist, root):
+    name = os.path.join(folder, "_internal", "cocmacro", "web", "build.txt")
+    print(name, open(name, "rb").read() if os.path.exists(name) else "is missing", flush=True)
 github = subprocess.Popen([sys.executable, os.path.join(here, "update_server.py"), dist, "8124"])
 URL = "http://127.0.0.1:8123/"
 

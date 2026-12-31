@@ -31,7 +31,7 @@ jobs:
       - run: pip install -r requirements.txt pytest pyinstaller
       - run: python -m pytest -q tests -k "hotkey or window_server or numbers or ldplayer"
       - run: python -c "import logging; logging.basicConfig(level=10); from cocmacro.vision import Reader, reader; reader.ready(); print('Reads with', Reader.engine)"
-      - run: Set-Content -NoNewline cocmacro/web/build.txt "${{ github.run_number }}"
+      - run: python -c "open('cocmacro/web/build.txt', 'w').write('${{ github.run_number }}'); from cocmacro.update import build; print(build())"
       - run: pyinstaller --noconfirm SakuraMacro.spec
       - name: The packed .exe can read text and serve its window
         shell: pwsh

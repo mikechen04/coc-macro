@@ -917,3 +917,18 @@ def test_the_window_script_can_be_read():
     """One doubled name in it leaves the whole window empty."""
     file = os.path.join(os.path.dirname(server.__file__), "web", "app.js")
     assert subprocess.run(["node", "--check", file], capture_output=True).returncode == 0
+
+
+def test_a_lost_builder_attack_does_not_mean_full(tmp_path):
+    """Two attacks without a star brought no gold, and the macro waited 5 minutes for storages that were nearly empty."""
+    game, bot = make(tmp_path, {"place": "builder"})
+    bot.shot()
+    bars = {}
+    bot.screen.storage_share = bars.get
+    low = {"gold": 8000, "elixir": 400_000}
+    assert not bot.is_full("builder", low, {"gold": 0}, low)
+    assert bot.is_full("builder", low, {"gold": 50_000}, low), "gold came in, but the storage did not grow"
+    bars[1] = 1.0                                        # elixir is full, and the gold bar is too short to be seen
+    assert not bot.is_full("builder", low, {"gold": 0}, low)
+    bars[0] = 1.0
+    assert bot.is_full("builder", {"gold": 500_000, "elixir": 400_000}, {"gold": 0}, low)
