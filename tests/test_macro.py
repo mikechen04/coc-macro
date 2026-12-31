@@ -813,6 +813,21 @@ def test_unknown_screen_is_logged_and_nothing_in_the_village_is_pressed(tmp_path
     assert "Pressed Cancel" in caplog.text
 
 
+@pytest.mark.parametrize("no_add", [False, True])
+@pytest.mark.parametrize("size", [(1600, 900, 1.18), (1920, 1080)])
+def test_builder_walls_with_the_list_open(tmp_path, size, no_add):
+    """Like in a real picture: the wall's buttons are in two rows, left of the Build list."""
+    game, bot = make(tmp_path, {"size": size, "place": "builder", "walls": [(50_000, 53), (90_000, 9)]},
+                     mode="builder", walls={"min_spend_builder": 200_000})
+    game.no_add, bot.ui = no_add, game.sp.ui
+    game.res["builder"].update(gold=484_775, elixir=400_000)
+    bot.go_village()
+    got = walls.upgrade(bot, "builder", bot.resources("builder"))
+    safe(game)
+    assert got == game.walls_done == (6 if no_add else 9)
+    assert game.res["builder"]["gold"] == 484_775 - got * 50_000 and game.res["builder"]["elixir"] == 400_000
+
+
 def test_maxed_walls_are_skipped(tmp_path, caplog):
     caplog.set_level(logging.INFO)
     game, bot = make(tmp_path, {"gold": 15_000_000, "elixir": 15_000_000},

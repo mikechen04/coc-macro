@@ -103,6 +103,37 @@ def _scroll(bot, sc, pages):
         bot.sleep(0.5 if pages > 0 else 0.3)
 
 
+def _area(sc):
+    """Where the buttons of a selected wall are: low on the screen, next to the Build list. They are in one row or in
+    two, and further left while the list is open."""
+    return 0, int(sc.h * 0.55), sc.space.x(1410, "r"), sc.h
+
+
+def _closer(sc):
+    """Reads that part again, bigger: small words get lost when a whole screen is read."""
+    sc.add(sc.region(_area(sc), max(1.5, 1620 / sc.h)))
+    return sc
+
+
+def _buttons(sc, word):
+    x0, y0, x1, y1 = _area(sc)
+    return [t for t in sc.texts if t.key == word and x0 <= t.cx <= x1 and y0 <= t.cy <= y1]
+
+
+def _under(sc, t, word):
+    """The second line of a button's name."""
+    return next((u for u in _buttons(sc, word) if abs(u.cx - t.cx) < 45 * sc.space.s and 0 < u.cy - t.cy < 50 * sc.space.s), None)
+
+
+def _more(sc):
+    return next((t for t in _buttons(sc, "upgrademore")), None) or \
+        next((u for t in _buttons(sc, "upgrade") if (u := _under(sc, t, "more"))), None)
+
+
+def _adds(sc):
+    return _buttons(sc, "addwall") + [t for t in _buttons(sc, "add") if _under(sc, t, "wall")]
+
+
 def one_batch(bot, where, money, failed, full):
     """The fuller storage pays first. (walls upgraded, spent, resource, price). resource None = no wall can be paid."""
     from .bot import BUILD_BUTTON
@@ -145,38 +176,48 @@ def one_batch(bot, where, money, failed, full):
                 pick = (*row, pay[0])
             break
     if not pick:
-        bot.log.info("No wall that can be paid right now. The cheapest costs %s.", f"{min(found)[0]:,}")
+        low = min(found)[0]
+        if any(m >= low for m in money.values()):
+            bot.log.info("There is enough for a wall (%s), but upgrading it did not work, so walls are left out for now", f"{low:,}")
+        else:
+            bot.log.info("No wall that can be paid right now. The cheapest costs %s, and there is %s to spend.", f"{low:,}",
+                         " and ".join(f"{m:,} {r}" for r, m in money.items()))
         return none
     price, count, y, r = pick
     fail = (0, 0, r, price)
     bot.tap((sc.space.x(1600), y), closing=True)         # a row inside the panel, not the resource list
-    s = sc.space.s
-    area = sc.space.box(250, 780, 1150, 210, "c")
-    sc = bot.look(lambda now: now.find("Upgrade More", "More", box=area), 1.2)
-    more = sc.find("Upgrade More", "More", box=area)
-    if not more:                                         # small words get lost when a whole screen is read
-        sc.add(sc.region(area, max(1.5, 1620 / sc.h)))
-        more = sc.find("Upgrade More", "More", box=area)
+    sc = bot.look(lambda now: _more(now), 1.5)
+    more = _more(sc) or _more(_closer(sc))
     if not more:
-        bot.log.info("The wall for %s has no Upgrade More button, so it is skipped", f"{price:,}")
+        bot.log.info("Could not find the Upgrade More button of the wall for %s, so it is skipped", f"{price:,}")
         bot.save_shot("wall-buttons")
         return fail
+    s = sc.space.s
     spot = (more.cx, int(more.y - 45 * s))
     bot.tap(spot)
     bot.sleep(0.6)
     want = max(1, min(count, money[r] // price, bot.cfg["walls"]["max_batch"]))
-    for _ in range(want - 1):                            # "Add Wall" now sits where Upgrade More was
-        bot.tap(spot)
-        bot.sleep(0.15)
+    if want > 1:
+        sc = bot.shot()
+        adds = _adds(sc) or _adds(_closer(sc))
+        bot.save_shot("wall-add")
+        if adds:
+            t = min(adds, key=lambda t: abs(t.cx - spot[0]) + abs(t.cy - spot[1]))
+            for _ in range(want - 1):
+                bot.tap((t.cx, int(t.y - 25 * s)))
+                bot.sleep(0.15)
+        else:                                            # never blindly: something else could be there
+            bot.log.info("Could not find the Add Wall button, so only one wall at a time")
     bot.sleep(0.4)
     sc = bot.shot()
-    if sum(t.key == "upgrade" for t in sc.texts) < 2:
-        sc.add(sc.region(area, max(1.5, 1620 / sc.h)))
-    labels = [t for t in sc.texts if t.key == "upgrade" and area[0] <= t.cx <= area[2] and area[1] <= t.cy <= area[3]]
-    button = next((t for t in labels if sc.price_colour(
-        (int(t.cx - 70 * s), int(t.y - 95 * s), int(t.cx + 75 * s), int(t.y - 45 * s)), ("gold", "elixir")) == r), None)
+
+    def pay_button(sc):
+        return next((t for t in _buttons(sc, "upgrade") if not _under(sc, t, "more") and sc.price_colour(
+            (int(t.cx - 70 * s), int(t.y - 95 * s), int(t.cx + 75 * s), int(t.y - 45 * s)), ("gold", "elixir")) == r), None)
+    button = pay_button(sc) or pay_button(_closer(sc))
     if not button:
         bot.log.info("No %s button for these walls", r)
+        bot.save_shot("wall-buttons")
         return fail
     bot.tap((button.cx, int(button.y - 25 * s)))
     sc = bot.look(lambda now: classify(now) == "wall_question", 2)

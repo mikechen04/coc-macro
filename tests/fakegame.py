@@ -484,20 +484,28 @@ class FakeGame:
                     self.picked, self.wall_n = int(kind[-1]), 1
                     self.go("wall_sel")
 
-    WALL_X = (660, 810, 960, 1110, 1260)
+    no_add = False                                       # a screen where Add Wall cannot be read
+
+    def wall_buttons(self):
+        """[(name, resource or None, x, y, anchor)] of a selected wall. In the Builder Base like in a real picture: the
+        Build list stays open, and the buttons are in two rows next to it."""
+        one = self.state == "wall_sel"
+        names = ["Info", "Select Row", "Upgrade More"] if one else ["Remove Wall", "Add Wall", "More Info" if self.no_add else "Add Wall"]
+        if self.place == "home":
+            return [(n, p, x, 890, "c") for n, p, x in zip(names + ["Upgrade"] * 2, (None,) * 3 + ("gold", "elixir"), (660, 810, 960, 1110, 1260))]
+        names = names if one else ["Info", names[2], "Remove Wall"]
+        return [(n, p, x, y, "rb") for n, p, x, y in zip([*names, "Upgrade"], (None, None, None, "gold"), (798, 973, 798, 973), (812, 812, 971, 971))]
 
     def tap_wall(self, x, y):
-        hit = next((i for i, wx in enumerate(self.WALL_X) if self.near(x, y, wx, 880, 60, 60, "c")), None)
+        hit = next(((n, p) for n, p, wx, wy, a in self.wall_buttons() if self.near(x, y, wx, wy, 60, 60, a)), None)
         if hit is None:
             return self.go("village")
-        if self.state == "wall_sel":
-            if hit == 2:
-                self.state = "wall_multi"
-            return
-        if hit == 2:
+        if hit[0] == "Upgrade More":
+            self.state = "wall_multi"
+        elif hit[0] == "Add Wall":
             self.wall_n = min(self.walls[self.picked][1], self.wall_n + 1)
-        elif hit in (3, 4):
-            self.pay = "gold" if hit == 3 else "elixir"
+        elif hit[1]:
+            self.pay = hit[1]
             self.go("wall_q")
 
     # ---------------------------------------------------------------- drawing
@@ -752,17 +760,20 @@ class FakeGame:
 
     def draw_wall(self, s):
         price = self.walls[self.picked][0]
-        names = ["Info", "Select Row", "Upgrade More", "Upgrade", "Upgrade"] if s == "wall_sel" else \
-            ["Remove Wall", "Add Wall", "Add Wall", "Upgrade", "Upgrade"]
-        self.text(f"Wall (Level 12) x {self.wall_n}", 960, 770, 34)
-        for i, (x, n) in enumerate(zip(self.WALL_X, names)):
-            self.rect(x, 890, 130, 130, (150, 140, 110), "c")
+        if self.place == "builder":
+            self.rect(1665, 540, 510, 1080, (60, 55, 50), "r")
+            self.close(1888, 34, size=48)
+            self.text("Buildings & Heroes", 1665, 34, 30, anchor="r")
+        else:
+            self.text(f"Wall (Level 12) x {self.wall_n}", 960, 770, 34)
+        for n, pay, x, y, a in self.wall_buttons():
+            self.rect(x, y, 130, 130, (150, 140, 110), a)
             words = n.split()
             for j, wd in enumerate(words):
-                self.text(wd, x, 930 + 26 * j - 13 * (len(words) - 1), 25, anchor="c")
-            if i >= 3:
-                self.text(short(price * self.wall_n), x - 14, 853, 22, anchor="c")
-                self.rect(x + 50, 853, 22, 24, GOLD if i == 3 else PINK, "c", 11)
+                self.text(wd, x, y + 40 + 26 * j - 13 * (len(words) - 1), 25, anchor=a)
+            if pay:
+                self.text(short(price * self.wall_n), x - 14, y - 37, 22, anchor=a)
+                self.rect(x + 50, y - 37, 22, 24, GOLD if pay == "gold" else PINK, a, 11)
 
     def draw_battle(self, im):
         w, h = self.size
