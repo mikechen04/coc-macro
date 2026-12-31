@@ -86,6 +86,7 @@ class Bot:
         self.space_read = False                      # the army space was compared with the game
         self.bonus, self.bonus_at = 0, -999          # gold from the star bonus since the last attack, and when it was counted
         self.bb_seen = set()                         # stages with a saved picture in this run
+        self.bb_unsure = set()                       # stages where the zoom could not be confirmed, also with a picture
         self.share = None                            # how well the loaded army fits the plan, when it was checked last
         self.sure = False                            # the chosen army was seen on the army screen
         self.bb_down = []                            # Builder Base: the cards whose troops are out
@@ -240,6 +241,8 @@ class Bot:
     def bar_shot(self):
         """A look at a battle, with the button size corrected if the troop bar shows that it was measured wrong."""
         sc = self.shot()
+        if self.sizes.get("window") == (sc.w, sc.h) and self.sizes["seen"]:
+            return sc                                    # measured in the village, and the buttons never change their size
         ui = sc.bar_size()
         if ui:
             self.log.info("The troop bar shows a button size of %.2f, not %.2f", ui, self.ui)
@@ -502,27 +505,37 @@ class Bot:
     # ------------------------------------------------------------------ village chores
     def zoom_out_battle(self, stage):
         """All the way out before troops are dropped. The game moves the view itself when a battle opens and ignores
-        fingers meanwhile, so it only counts when nothing moves twice in a row and the platform is as small as before."""
+        fingers meanwhile. It counts when the view stands still and the whole platform is on the screen, as small as before."""
         def seen():
             self.sleep(0.25)
             img = self.shot().img
             return cv2.resize(img[:int(img.shape[0] * 0.8)], (96, 54), interpolation=cv2.INTER_AREA).astype(np.int16)
         was, still = seen(), 0
-        for _ in range(8):
+        for _ in range(4):                               # until the game's own movement is over
+            now = seen()
+            calm, was = float(np.abs(now - was).mean()) < 4, now
+            if calm:
+                break
+        for _ in range(10):
             if not self.timed("pinch", self.dev.zoom_out, 1):
                 self.zoom_out()                          # says what to do by hand
                 return
             now = seen()
             still = still + 1 if float(np.abs(now - was).mean()) < 4 else 0
             was = now
-            if still >= 2:
-                half = battle.platform(self.screen)[2]
+            floor = battle.floor(self.screen) if still else None
+            if floor:
+                half = floor[2] / self.screen.space.map
                 least = self.bb_half.get(stage)
-                if not least or half < least * 1.05:
+                if half < (least * 1.05 if least else 760):
                     self.bb_half[stage] = min(half, least or half)
                     return
-                still = 0
+            if still >= 8:                               # it does not get better: something hides the floor
+                break
         self.log.info("Not sure that it is zoomed all the way out")
+        if stage not in self.bb_unsure:
+            self.bb_unsure.add(stage)
+            self.save_shot(f"builder-zoom-{stage}")
 
     def zoom_out(self, quick=False):
         """All the way out: pinches until the picture stops changing. quick = two pinches without looking, once

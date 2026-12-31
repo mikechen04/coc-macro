@@ -888,7 +888,7 @@ def test_zoom_tries_other_ways(tmp_path, monkeypatch):
     dev.adb, dev.serial, dev.ld_dir, dev.ld_index, dev._pinch = "adb", "emulator-5554", str(tmp_path), 0, None
     dev._touch, dev._sent = {}, set()
     assert dev.zoom_out() and dev._pinch == "ld"
-    assert "ld.exe -s 0 sh /data/local/tmp/pinch-out-slow.sh" in ran[-1], "this Android has no base64"
+    assert "ld.exe -s 0 sh /data/local/tmp/pinch-out-across-slow.sh" in ran[-1], "this Android has no base64"
     dev.ld_dir, dev._pinch = "", None
     assert dev.zoom_out() is False                       # and it is tried again next time
 
@@ -1503,6 +1503,26 @@ def test_builder_bar_with_the_wrong_button_size(tmp_path, wrong, camps):
     battle.drop_builder(bot, 1)
     assert all(c[0] == 0 for c in game.cards), game.cards
     assert abs(bot.ui - 1.18) < 0.13
+
+
+@pytest.mark.parametrize("size", [(1594, 900, 1.18), (1920, 1080)])
+def test_builder_battle_that_was_dragged_into_a_corner(tmp_path, size, caplog):
+    """The game missed the second finger a few times: the view slid to the top left and stood still there."""
+    caplog.set_level(logging.INFO)
+    game, bot = make(tmp_path, {"size": size, "place": "builder"})
+    bot.bb_ready = bot.zoomed = True
+    bot.go_village()
+    ui = bot.ui
+    game.start_base()
+    game.drags, game.moved = 5, True
+    battle.drop_builder(bot, 1)
+    assert not game.moved and "Not sure" not in caplog.text
+    assert all(c[0] == 0 for c in game.cards) and not game.deployed_bad
+    game.start_base()
+    game.drags, game.moved, bot.bb_down = 99, True, []
+    bot.zoom_out_battle(1)
+    assert "Not sure" in caplog.text
+    assert bot.bar_shot() and bot.ui == ui, "the buttons keep their size, whatever the battle looks like"
 
 
 def test_builder_bar_that_cannot_be_read(tmp_path, monkeypatch):
