@@ -187,9 +187,9 @@ BB_FLOORS = (((72, 50, 70), (92, 135, 140)), ((100, 20, 70), (150, 135, 170)))  
 BATTLE_BUTTON = (105, 975)
 
 
-def platform(sc):
-    """(middle x, middle y, half width, half height) in real pixels of the floor of a Builder Base. Troops can only
-    be dropped on it, and how big it is on the screen differs."""
+def floor(sc):
+    """(middle x, middle y, half width, half height) in real pixels of the floor of a Builder Base. None if it cannot be seen
+    as a whole: the view is not zoomed out, or too much stands on it. Tall grass and trees can cut it into pieces."""
     sp, z = sc.space, 540 / sc.h
     hsv = cv2.cvtColor(cv2.GaussianBlur(cv2.resize(sc.img, None, fx=z, fy=z, interpolation=cv2.INTER_AREA), (0, 0), 2.4), cv2.COLOR_BGR2HSV)
     best = None
@@ -198,17 +198,23 @@ def platform(sc):
         _, marks, st, _ = cv2.connectedComponentsWithStats(mask)
         if len(st) < 2:
             continue
-        i = 1 + int(st[1:, 4].argmax())
-        ys, xs = np.nonzero(marks == i)
+        most = int(st[1:, 4].max())
+        ys, xs = np.nonzero(np.isin(marks, [n for n in range(1, len(st)) if st[n, 4] > most * 0.08]))
         br, tr, bl, tl = (float(np.percentile(v, 99.8)) for v in (BB_SLOPE * xs + ys, BB_SLOPE * xs - ys, ys - BB_SLOPE * xs, -BB_SLOPE * xs - ys))
         left, right = -(bl + tl) / 2 / BB_SLOPE / z, (br + tr) / 2 / BB_SLOPE / z       # where its four sides meet
         ly, ry = (bl - tl) / 2 / z, (br - tr) / 2 / z
         half, mid = (right - left) / 2, (left + right) / 2
         real = abs(mid - sp.w / 2) < 60 * sp.map and abs(ly - ry) < 40 * sp.map and 560 < half / sp.map < 960 \
-            and st[i, 4] / z / z > 0.3 * 2 * half * half * BB_SLOPE
-        if real and (best is None or st[i, 4] > best[0]):
-            best = (st[i, 4], (mid, (ly + ry) / 2, half, half * BB_SLOPE))
-    return best[1] if best else (sp.w / 2, BB_MID_Y * sp.map, BB_HALF[0] * sp.map, BB_HALF[1] * sp.map)
+            and len(xs) / z / z > 0.3 * 2 * half * half * BB_SLOPE
+        if real and (best is None or len(xs) > best[0]):
+            best = (len(xs), (mid, (ly + ry) / 2, half, half * BB_SLOPE))
+    return best[1] if best else None
+
+
+def platform(sc):
+    """floor(), or where it usually is. Troops can only be dropped on it, and how big it is on the screen differs."""
+    sp = sc.space
+    return floor(sc) or (sp.w / 2, BB_MID_Y * sp.map, BB_HALF[0] * sp.map, BB_HALF[1] * sp.map)
 
 
 def ring(sc):

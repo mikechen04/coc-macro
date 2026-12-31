@@ -105,6 +105,7 @@ class FakeGame:
         self.clock.now += 0.3 * times
         if self.zoom and self.reacts:
             self.level = max(0, self.level - times)
+            self.moved, self.drags = self.drags > 0, max(0, self.drags - times)
         return self.zoom
 
     def zoom_in(self):
@@ -405,6 +406,8 @@ class FakeGame:
         if self.level and self.place == "home":         # zoomed in: the base is bigger
             px, py = 960 + (px - 960) / (1 + 0.25 * self.level), 525 + (py - 525) / (1 + 0.25 * self.level)
         if self.place == "builder":
+            if self.moved:
+                px, py = (px - 960 - 380) / 1.6 + 960, (py - 560 - 330) / 1.6 + 560
             on_floor = abs(px - 960) / self.floor[1] + abs(py - self.floor[0]) / (self.floor[1] * 0.742) < 1
             return on_floor and ((px - 960) / 330) ** 2 + ((py - 560) / 230) ** 2 > 1 and 60 < py < 880
         far = abs(px - 974) / 734 + abs(py - 525) / (515 if py < 525 else 580)
@@ -484,6 +487,8 @@ class FakeGame:
                     self.picked, self.wall_n = int(kind[-1]), 1
                     self.go("wall_sel")
 
+    drags = 0                                            # so many pinches only drag a Builder Base battle to its corner
+    moved = False                                        # and there it is now, closer than usual
     no_add = False                                       # a screen where Add Wall cannot be read
 
     def wall_buttons(self):
@@ -797,7 +802,10 @@ class FakeGame:
                 self.button("Next", 1775, 820, 230, 70, (250, 180, 50))
         else:
             m, half = self.floor
-            self.d.polygon([world.pt(960 + dx * half, m + dy * half * 0.742, "cc") for dx, dy in ((-1, 0), (0, -1), (1, 0), (0, 1))],
+            across = 960
+            if self.moved:
+                across, m, half = 960 + 380, (m - 560) * 1.6 + 560 + 330, half * 1.6
+            self.d.polygon([world.pt(across + dx * half, m + dy * half * 0.742, "cc") for dx, dy in ((-1, 0), (0, -1), (1, 0), (0, 1))],
                            fill=(75, 125, 110) if self.stage == 1 else (55, 60, 95))
         if self.place == "builder" and self.state == "scout" and self.stage == 1:
             x0, y0 = world.pt(960 - 310, 560 - 215, "cc")

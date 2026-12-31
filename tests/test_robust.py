@@ -817,7 +817,19 @@ def test_the_quick_pinch_writes_the_same_as_the_slow_one(tmp_path, wide):
     raw, form = open(dev, "rb").read(), "<qqHHi" if wide else "<iiHHi"
     size = struct.calcsize(form)
     got = [f"sendevent {dev} {t} {c} {v}" for *_, t, c, v in (struct.unpack_from(form, raw, i) for i in range(0, len(raw), size))]
-    assert got == adb.pinch_script(dev, 900, 1600).split("; ") and play.count("cat ") == 11
+    assert got == adb.pinch_script(dev, 900, 1600).split("; ") and play.count("cat ") == 13
+
+
+@pytest.mark.parametrize("panel", [(1600, 900), (900, 1600)])
+@pytest.mark.parametrize("across", [True, False])
+def test_a_pinch_has_two_fingers_that_rest(panel, across):
+    steps = adb.pinch_steps(*panel, 9, True, across)
+    down = [[v for t, c, v in ev if (t, c) == (3, 57)] for ev, _ in steps]
+    assert down[:2] == [[700], [701]] and down[-2:] == [[-1], [-1]] and not any(down[2:-2]), "one after the other"
+    assert steps[-3][1] >= 0.1, "no finger leaves while it moves"
+    lands = [[v for t, c, v in ev if (t, c) in ((3, 53), (3, 54))] for ev, _ in steps[:2]]
+    apart = [abs(a - b) for a, b in zip(*lands)]
+    assert apart[panel.index(1600)] == 768 and (apart[panel.index(900)] == 0) == across
 
 
 def test_a_quick_pinch_without_effect_becomes_the_slow_one(tmp_path, monkeypatch):
@@ -828,10 +840,12 @@ def test_a_quick_pinch_without_effect_becomes_the_slow_one(tmp_path, monkeypatch
     touch = "add device 1: /dev/input/event2\n ABS_MT_POSITION_X : value 0, max 1600\n ABS_MT_POSITION_Y : value 0, max 900\n"
     monkeypatch.setattr(adb.Device, "shell", lambda self, c, timeout=15: (ran.append(c), touch if "getevent" in c else " 02\n" if "od -An" in c else "")[1])
     dev = adb.Device("emulator-5554")
-    assert dev.zoom_out(1) and ran[-1].startswith("sh /data/local/tmp/pinch-out.sh")
+    assert dev.zoom_out(1) and ran[-1].startswith("sh /data/local/tmp/pinch-out-across.sh")
+    count = len(ran)
+    assert dev.zoom_out(2) and "pinch-out-corners.sh" in ran[-2] and "pinch-out-across.sh" in ran[-1]      # they take turns
     count = len(ran)
     assert dev.zoom_out(2) and len(ran) == count + 2, "prepared only once"
-    assert dev.other_zoom() and dev.zoom_out(1) and "pinch-out-slow.sh" in ran[-1]
+    assert dev.other_zoom() and dev.zoom_out(1) and "pinch-out-corners-slow.sh" in ran[-1]
 
 
 def test_pictures_take_the_faster_way(tmp_path, monkeypatch):

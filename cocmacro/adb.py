@@ -316,6 +316,7 @@ class Picture:
 
 class Device:
     direct = Direct()
+    _across = False                                      # the last pinch was side by side, not from corner to corner
     _slow = False                                        # pinch with sendevent, because the quick way does not work here
 
     def __init__(self, serial, adb="", ld_dir="", ld_index=None):
@@ -531,8 +532,9 @@ class Device:
                 if not touch:
                     continue
                 self._touch[way] = touch
-                script = self._pinch_file(touch, inward)
                 for i in range(times):
+                    self._across = not self._across      # when one of the two does not work, the next one can
+                    script = self._pinch_file(touch, inward)
                     if i:
                         time.sleep(0.1)
                     if self._as(way, f"sh {script}").strip():      # it only prints when something went wrong
@@ -549,15 +551,15 @@ class Device:
 
     def _pinch_file(self, touch, inward):
         """Puts the gesture into a file inside Android, once, so that later it is only started. Returns its name."""
-        name = PINCH_FILE.format("out" if inward else "in", "-slow" if self._slow else "")
+        name = PINCH_FILE.format("out" if inward else "in", "across" if self._across else "corners", "-slow" if self._slow else "")
         if (name, touch) not in self._sent:
             if not self._slow:
                 bits = self.shell("od -An -tx1 -j4 -N1 /system/bin/cat").strip()     # 01 = 32-bit, 02 = 64-bit
-                if bits not in ("01", "02") or self.shell(quick_pinch(name, *touch, wide=bits == "02", inward=inward) + " 2>&1").strip():
+                if bits not in ("01", "02") or self.shell(quick_pinch(name, *touch, wide=bits == "02", inward=inward, across=self._across) + " 2>&1").strip():
                     self._slow = True                    # an Android without these tools
                     return self._pinch_file(touch, inward)
             else:
-                self.shell(f"echo '{pinch_script(*touch, inward=inward)}' > {name}")
+                self.shell(f"echo '{pinch_script(*touch, inward=inward, across=self._across)}' > {name}")
             self._sent.add((name, touch))
         return name
 
@@ -620,7 +622,7 @@ class Device:
         return "Resolution changed."
 
 
-PINCH_FILE = "/data/local/tmp/pinch-{}{}.sh"
+PINCH_FILE = "/data/local/tmp/pinch-{}-{}{}.sh"
 
 
 def parse_touch(text):
@@ -639,35 +641,32 @@ def parse_touch(text):
     return None
 
 
-def pinch_steps(mx, my, steps, inward):
-    """Two fingers moving to the middle, step by step: [[(type, code, value), ...], ...]. The touch panel can be rotated
-    against the screen; a pinch through the centre zooms out either way. Further out than 0.24, a finger would land on
-    the troop bar or the Next button. Both are down before either one moves."""
-    out = []
-    for i in range(steps + 1):
-        d, ev = 0.24 - 0.19 * (i if inward else steps - i) / steps, []
-        for slot, sign in ((0, -1), (1, 1)):
-            ev.append((3, 47, slot))
-            if i == 0:
-                ev.append((3, 57, 700 + slot))
-            ev += [(3, 53, int(mx * (0.5 + sign * d))), (3, 54, int(my * (0.5 + sign * d)))]
-        if i == 0:
-            ev.append((1, 330, 1))
-        out.append([*ev, (0, 0, 0)])
-    return [*out, [(3, 47, 0), (3, 57, -1), (3, 47, 1), (3, 57, -1), (1, 330, 0), (0, 0, 0)]]
+def pinch_steps(mx, my, steps, inward, across=False):
+    """Two fingers moving to the middle, step by step: [([(type, code, value), ...], seconds to wait), ...]. The touch
+    panel can be rotated against the screen; a pinch through the centre zooms out either way. Further out than 0.24, a
+    finger would land on the troop bar or the Next button. across = side by side in the middle of the screen, else from
+    corner to corner. The fingers land one after the other and rest before they leave: when the game misses the second
+    finger, or one leaves while moving, the view is dragged away instead of zoomed."""
+    def at(sign, i):
+        d = sign * (0.24 - 0.19 * (i if inward else steps - i) / steps)
+        return [(3, 53, int(mx * (0.5 + d * (not across or mx >= my)))), (3, 54, int(my * (0.5 + d * (not across or mx < my))))]
+    out = [([(3, 47, 0), (3, 57, 700), *at(-1, 0), (1, 330, 1), (0, 0, 0)], 0.04),
+           ([(3, 47, 1), (3, 57, 701), *at(1, 0), (0, 0, 0)], 0.06)]
+    out += [([(3, 47, 0), *at(-1, i), (3, 47, 1), *at(1, i), (0, 0, 0)], 0.01 if i < steps else 0.15) for i in range(1, steps + 1)]
+    return [*out, ([(3, 47, 1), (3, 57, -1), (0, 0, 0)], 0.01), ([(3, 47, 0), (3, 57, -1), (1, 330, 0), (0, 0, 0)], 0)]
 
 
-def pinch_script(dev, mx, my, steps=9, inward=True):
+def pinch_script(dev, mx, my, steps=9, inward=True, across=False):
     """One `sendevent` for each value. Works everywhere, but it took 3 seconds on a real PC, more like a drag than a pinch."""
-    return "; ".join(f"sendevent {dev} {t} {c} {v}" for step in pinch_steps(mx, my, steps, inward) for t, c, v in step)
+    return "; ".join(f"sendevent {dev} {t} {c} {v}" for step, _ in pinch_steps(mx, my, steps, inward, across) for t, c, v in step)
 
 
-def quick_pinch(name, dev, mx, my, wide=True, steps=9, inward=True):
+def quick_pinch(name, dev, mx, my, wide=True, steps=9, inward=True, across=False):
     """The command that prepares a pinch in Android: each step is one small file, and the touch panel is opened only once,
     because opening and closing it is what takes the time. wide = 64-bit Android, where the time in front of each value takes 16 bytes instead of 8."""
     parts, play = [], []
-    for i, step in enumerate(pinch_steps(mx, my, steps, inward)):
+    for i, (step, wait) in enumerate(pinch_steps(mx, my, steps, inward, across)):
         data = b"".join(struct.pack("<qqHHi" if wide else "<iiHHi", 0, 0, t, c, v) for t, c, v in step)
         parts.append(f"echo {base64.b64encode(data).decode()} | base64 -d > {name}.{i}")
-        play.append(f"cat {name}.{i} >&3")
-    return f"({'; '.join(parts)}; echo 'exec 3> {dev}; {'; sleep 0.01; '.join(play)}' > {name})"
+        play.append(f"cat {name}.{i} >&3" + (f"; sleep {wait}" if wait else ""))
+    return f"({'; '.join(parts)}; echo 'exec 3> {dev}; {'; '.join(play)}' > {name})"
