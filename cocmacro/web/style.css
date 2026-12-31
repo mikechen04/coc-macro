@@ -46,7 +46,8 @@ nav button[aria-current]{background:var(--pink);color:#43242f;font-weight:500}
 .head h2 .dim{margin-left:10px;font-weight:400}
 ol{margin:0;padding-left:22px}ol li{padding:4px 0}
 .error .link{margin-left:12px;min-height:0;padding:0}
-.naming{flex-wrap:nowrap}
+.naming input{flex:1 1 160px}
+.naming select,.naming button{flex:none;width:auto}
 .card,.fold{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:18px 22px;margin-bottom:14px}
 .card>h2{margin-bottom:8px}
 .dim{color:var(--dim);font-size:14px}

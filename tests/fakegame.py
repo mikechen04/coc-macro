@@ -50,6 +50,8 @@ class FakeGame:
         self.slid = 0                                   # the troop bar, when it is wider than the screen
         self.camps = "htttttt"                          # Builder Base: hero and six camps
         self.saved, self.loaded, self.camp = {"Sakura 1": self.army}, "Sakura 1", ("280/280", "11/11")
+        self.star = (140000, 0, 1200)                  # Star Bonus: gold, elixir, dark elixir
+        self.castle = ()                               # the Clan Castle's spells and siege machines
         self.clan = "30/45"                             # Clan Castle
         self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
         self.siege = "Battle Blimp"                     # on the bar
@@ -599,7 +601,7 @@ class FakeGame:
         self.text(f"{self.builders}/5", 1776, 868, 30, dim=dim)
         self.text(self.name, 235, 70, 30, anchor="lt", dim=dim)
         self.rect(84, 105, 123, 123, (205, 195, 160), "lt")
-        rnd = np.random.default_rng(self.hall)
+        rnd = np.random.default_rng(self.hall + 100 * (self.place == "builder"))
         for _ in range(10):
             self.rect(84 + rnd.integers(-35, 35), 118 + rnd.integers(-25, 25), rnd.integers(12, 34), rnd.integers(12, 34),
                       tuple(int(v * dim) for v in rnd.integers(20, 230, 3)), "lt", 3)
@@ -689,6 +691,8 @@ class FakeGame:
             self.text(self.camp[0], 931, 298, 34, anchor="cc")
             self.text(self.camp[1], 922, 524, 34, anchor="cc")
             self.text(self.clan, 931, 763, 34, anchor="cc")
+            for x, n in zip((1073, 1181), self.castle):
+                self.text(n, x, 763, 34, anchor="cc")
             for y, kind in ((348, "t"), (577, "p")):
                 for i, (n, _) in enumerate(c for c in self.army if c[1] == kind):
                     self.tile(n, 860 + 130.5 * i, y, 122, 28)
@@ -854,7 +858,9 @@ class FakeGame:
             self.button("Okay", 1133, 668, 260, 90)
         elif p == "star":
             self.text("Star Bonus!", 960, 205, 48)
-            self.text("Your loot is in the Treasury", 960, 420, 30, (60, 60, 60))
+            self.text("Star Bonus received:", 960, 540, 30)
+            for i, n in enumerate(self.star if self.place == "home" else self.star[:2]):
+                self.text(str(n), 730 + 230 * i, 623, 40)
             self.button("Okay", *self.POPUP_OK[p])
         elif p == "pack":
             self.text("Snack Pack", 960, 205, 48)

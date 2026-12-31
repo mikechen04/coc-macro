@@ -408,8 +408,8 @@ const profileOf = w => state.profiles?.find(p => p.id === w?.profile);
 const whose = () => profileOf(me()) ? el("span", {class: "dim"}, profileOf(me()).name) : null;
 function profiles() {
   const mine = me().profile, stopped = me().state === "stopped";
-  const change = act(async (what, profile, name) => {
-    state = await api("profiles", {id: cur, do: what, profile, name});
+  const change = act(async (what, profile, name, levels) => {
+    state = await api("profiles", {id: cur, do: what, profile, name, levels});
     naming = null;
     await pickWorker(cur);                                // another profile means other settings and armies
   });
@@ -419,11 +419,14 @@ function profiles() {
     const go = () => {
       const name = input.value.trim();
       if (state.profiles.some(p => p.name === name && !(what === "rename" && p.id === id))) toast("Another profile has that name");
-      else if (name) change(what, id, name);
+      else if (name) change(what, id, name, what === "new" ? {home: +th.value, builder: +bh.value} : undefined);
     };
+    const levels = v => [...new Set(book.presets.filter(p => p.village === v).map(p => p.level))].sort((a, b) => b - a);
+    const pick = (v, label, short) => el("select", {"aria-label": label}, levels(v).map(l => el("option", {value: l}, short + l)));
+    const th = pick("home", "Town Hall", "TH"), bh = pick("builder", "Builder Hall", "BH");
     const input = el("input", {type: "text", id: "pname", value, maxLength: 30, placeholder: "Name", "aria-label": "Profile name",
       on: {keydown: e => { if (e.key === "Enter") go(); if (e.key === "Escape") { naming = null; draw(); } }}});
-    return el("div", {class: "row naming"}, input, el("button", {class: "main", on: {click: go}}, "Save"), cancel());
+    return el("div", {class: "row naming"}, input, what === "new" ? [th, bh] : null, el("button", {class: "main", on: {click: go}}, "Save"), cancel());
   };
   const row = p => {
     if (naming?.id === p.id && naming.do !== "delete") return el("div", {class: "field wide"}, el("div", {class: "ctl"}, box(naming.do, p.id, naming.do === "copy" ? (p.name + " copy").slice(0, 30) : p.name)));
@@ -437,8 +440,8 @@ function profiles() {
         el("button", {class: "link", "aria-label": "Copy " + p.name, on: {click: () => ask("copy", p.id)}}, "Copy"),
         used ? null : el("button", {class: "link", "aria-label": "Delete " + p.name, on: {click: () => ask("delete", p.id)}}, "Delete")));
   };
-  return [head("Profiles", el("button", {class: "main", disabled: !stopped, title: stopped ? "" : "Press Stop first", on: {click: () => ask("new", "")}}, "New profile")),
-    naming?.do === "new" ? card("", box("new", "", "")) : null, card("", (state.profiles || []).map(row))].filter(Boolean);
+  return [head("Profiles", el("button", {class: "main", disabled: !stopped, title: stopped ? "" : "Press Stop first", on: {click: () => ask("new", "")}}, "New account")),
+    naming?.do === "new" ? card("", box("new", "", "New account")) : null, card("", (state.profiles || []).map(row))].filter(Boolean);
 }
 
 /* ---------- emulators ---------- */
