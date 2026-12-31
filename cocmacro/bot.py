@@ -85,6 +85,7 @@ class Bot:
         self.bonus, self.bonus_at = 0, -999          # gold from the star bonus since the last attack, and when it was counted
         self.bb_seen = set()                         # stages with a saved picture in this run
         self.share = None                            # how well the loaded army fits the plan, when it was checked last
+        self.sure = False                            # the chosen army was seen on the army screen
         self.bb_down = []                            # Builder Base: the cards whose troops are out
         self.bb_ready, self.bb_icons = False, None   # Builder Base: army checked, pictures of its cards
         self.alert = self.log.warning                # the manager also shows a Windows notification

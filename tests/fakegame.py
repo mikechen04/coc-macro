@@ -271,8 +271,10 @@ class FakeGame:
             for i, y0 in enumerate(self.list_y()):
                 if self.near(x, y, 1641, y0 + (105 if i < len(self.saved) else 26), 80, 60 if i < len(self.saved) else 40, "cc"):
                     self.overwritten += i < len(self.saved)
-                    self.saved[f"Army {len(self.saved) + 1}"] = self.link_army or self.army
-                    return self.go("recipes" if self.keeping else "village")
+                    new = f"{'' if self.keeping else 'Imported '}Army {len(self.saved) + 1}"
+                    self.saved[new] = self.army if self.keeping else self.link_army
+                    self.list_scroll = 0
+                    return self.go("recipes")
             if self.near(x, y, 1762, 147, 30, 30):
                 self.go("village")
         elif s == "rename":

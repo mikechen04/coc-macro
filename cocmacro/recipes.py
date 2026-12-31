@@ -14,6 +14,7 @@ from .vision import key, reader
 YES = ("Okay", "Confirm", "Continue", "Yes")
 USE = ("Save and Use", "Save & Use", "Use Army Recipe", "Use Recipe", "Use Army", "Use", "Apply", "Load Army", "Load", "Copy Army", "Copy")
 EXACT = 0.97                                             # the army that you picked, not one that looks like it
+CLOSE = 0.95                                             # the army from the link, when the game could not take all of it
 FITS = 0.65                                              # how much of the army must be right
 SAVE_SCREEN = "Save army as new"                         # "... recipe", which can be read in two pieces
 
@@ -139,7 +140,7 @@ def scroll(bot, down):
 def find(bot, name, army, least=FITS):
     """Goes through the open list and picks the army with the right troops. Among equals, or if the numbers cannot be
     read, the name decides. None if nothing is right."""
-    best, rank, seen = None, 0, set()
+    best, rank, seen, last = None, 0, set(), None
     for _ in range(25):
         now, sc = cards(bot)
         new = [c for c in now if c.id not in seen]
@@ -149,8 +150,11 @@ def find(bot, name, army, least=FITS):
             score = 0.5 if share is None and named else share + 0.01 * named if share and share >= least else 0
             if score > rank:
                 best, rank = c, score
-        if rank > 1.005 or not new or sc.says("create"):
+        where = [(t.key, t.cy) for t in sc.texts if t.key]
+        still = last is not None and len(set(where) & set(last)) > 0.6 * len(where)
+        if rank > 1.005 or (still and not new) or sc.says("create"):        # one that is only half on the screen has no Use yet
             break
+        last = where
         scroll(bot, True)
     bot.log.info("Looked at %d saved armies%s", len(seen), f": {best.name or 'one without a readable name'} fits" if best else ", none fits")
     for _ in range(25 if best else 0):                   # back to where it was
@@ -174,6 +178,11 @@ def use_saved(bot, sc, name, army, least=FITS):
     if not card:
         bot.save_shot("saved-armies")
         return False
+    return use(bot, card)
+
+
+def use(bot, card):
+    """Presses Use on this army of the open list. True if it is loaded."""
     bot.do(f"Loading your saved army {card.name}")
     if not bot.tap((card.use.cx, card.use.cy), closing=True):
         return False                                     # closing: the list lies over the resources, so this is no + button
@@ -243,6 +252,11 @@ def import_army(bot, preset):
         shown = True
         if state == "army" and (pressed or (fit(loaded(sc), preset["army"]) or 0) >= FITS):
             break                                        # it is on the My Army tab already
+        if pressed and sc.find("Cookbook") and any(t.key == "use" for t in sc.texts):
+            card = find(bot, "", preset["army"], CLOSE)         # the game only saved it: it is on the list, mostly as the last one
+            if card and use(bot, card):
+                return True
+            break
         if sc.says(SAVE_SCREEN):
             t = to_empty(bot)
             if not t:
@@ -343,7 +357,7 @@ def rename(bot, name, army):
             break
         last = [c.id for c in now]
         scroll(bot, True)
-    if not now or (fit(now[-1].numbers, army) or 0) < FITS or not key(now[-1].name).startswith("army"):
+    if not now or (fit(now[-1].numbers, army) or 0) < FITS or not re.search(r"army\d*$", key(now[-1].name)):
         return False                                     # not surely the new one
     bot.tap(now[-1].pencil)
     bot.sleep(1.5)

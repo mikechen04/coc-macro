@@ -243,6 +243,30 @@ def test_an_army_that_only_looks_like_the_chosen_one_is_replaced(tmp_path):
     untouched(game, {"Army 1": near})
 
 
+def test_the_imported_army_is_used_when_the_game_only_saves_it(tmp_path):
+    """The link ends on the Saved Recipes list. The new army is the last one there, and the game is not restarted."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    right = game.army
+    near = [(max(1, n - n // 6), k) if n else (n, k) for n, k in right]
+    game.link_army, game.link_flow, game.army = right, "save", near
+    game.saved = {"Army 1": near, "Army 2": OTHER, "Army 3": near, "Army 4": OTHER, "Army 5": near}
+    old = dict(game.saved)
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.army == right and len(game.links) == 1 and bot.stats["restarts"] == 0
+    untouched(game, old)
+
+
+def test_a_wrong_army_is_never_used_for_a_search(tmp_path):
+    """The link brings nothing: it stops before a base is searched, although the loaded army is nearly the right one."""
+    game, bot = make(tmp_path, walls={"home": False})
+    game.army = [(max(1, n - n // 6), k) if n else (n, k) for n, k in game.army]
+    game.saved = {"Army 1": game.army}
+    with pytest.raises(Fatal, match="none of the armies"):
+        bot.run()
+    assert game.attacks == 0 and bot.stats["searches"] == 0
+
+
 def test_another_army_after_the_first_attack_is_noticed(tmp_path):
     game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 2, walls={"home": False})
     right, done = game.army, []

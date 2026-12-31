@@ -391,7 +391,9 @@ def check_army(bot, preset):
         bot.save_shot("no-cards")
         leave(bot, bot.shot())
         raise Stuck("The troop bar could not be read")
-    if why:
+    if why and bot.sure:                                 # it was compared on the army screen, where the numbers are clearer
+        bot.log.info("The troop bar was not read well: %s", why)
+    elif why:
         raise WrongArmy(why)
     return cards
 
@@ -473,7 +475,7 @@ def wait_battle(bot, t):
 def start_search(bot):
     from .bot import Fatal, Stuck
     bot.do("Opening the attack menu")
-    end, army_taps, normal, unsure, lost = bot.clock.time() + 100, 0, False, 0, 0
+    end, army_taps, normal, unsure, lost, switches = bot.clock.time() + 100, 0, False, 0, 0, 0
     while bot.clock.time() < end:
         sc = bot.shot()
         state = classify(sc)
@@ -514,7 +516,12 @@ def start_search(bot):
                 bot.log.info("Another army is loaded in the game now")
                 bot.want, bot.reloaded, bot.imported, bot.listed = "backup" if bot.on_backup else "main", False, False, False
             if bot.want:
+                switches += 1
+                if switches > 8:
+                    raise Fatal("Stopped: the chosen army could not be loaded in the game. Load it there, then press Start.")
+                bot.sure = False
                 switch_army(bot, sc)
+                end = bot.clock.time() + 100             # going through the list and loading takes long
                 continue
             army_taps += 1
             if army_taps == 1:
@@ -590,10 +597,10 @@ def switch_army(bot, sc):
     name, plan = bot.cfg["armies"][bot.want], bot.preset_of("home") if back else bot.backup_of() if bot.backup_of else None
     army = plan["army"] if plan else None
     share = recipes.fit(recipes.loaded(sc), army) if army else None
-    known = (plan["id"], tuple(sorted(army.items()))) if army else None
-    if bot.imported and share is not None and share >= recipes.FITS:
+    known = (getattr(bot.dev, "serial", id(bot.dev)), tuple(sorted(army.items()))) if army else None
+    if bot.imported and share is not None and share >= recipes.CLOSE:
         ALMOST.add(known)                                # it came from the link, so this is as close as it gets
-    least = recipes.FITS if known in ALMOST or not (plan and plan["link"]) else recipes.EXACT
+    least = recipes.CLOSE if known in ALMOST or not (plan and plan["link"]) else recipes.EXACT
     ready = share is not None and share >= least
     team = recipes.heroes(sc) if ready else None
     link = plan and plan["link"] and not bot.imported
@@ -628,7 +635,7 @@ def switch_army(bot, sc):
     elif back and share is not None and not ready:
         raise Fatal(f"Stopped before attacking: none of the armies in the game is {plan['name']}, and it could not be imported. "
                     "Press Send army to game on the Attacks page, load that army in the game, then press Start.")
-    bot.share = share
+    bot.share, bot.sure = share, ready
     loaded_now(bot, back)                                # the troop bar is checked before the attack as well
 
 
