@@ -63,7 +63,8 @@ to quit.
 ## Profiles
 
 Each game account has its own profile with its settings and armies. Add, copy, rename, switch and delete them on the
-**Profiles** page. A profile that is in use cannot be deleted.
+**Profiles** page. A profile that is in use cannot be deleted. **New account** asks for the
+Town Hall and Builder Hall level. Army, spell and Clan Castle space is read from the game and corrected by itself.
 
 ## Two accounts at once
 

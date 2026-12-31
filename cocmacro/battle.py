@@ -1357,12 +1357,12 @@ def drop_builder(bot, stage):
     y = sc.space.y(978)                                  # above the button that swaps the troop
     before = {x: _art(sc, x) for x in live}
     place = {x: around.index(corners[i % len(corners)][0]) for i, x in enumerate(live)}
-    last, landed = {}, []                                # where each card was tried last, and where troops came out
+    last, landed, beside = {}, [], [0]                                # where each card was tried last, and where troops came out
 
     def spot(x, to):
         if to is None:
             along, near = landed[live.index(x) % len(landed)] if landed else (place[x], 0.95)
-            along += 1 - 2 * (live.index(x) % 2)         # not on the very same tile
+            along += (1 + beside[0] // 2) * (1 - 2 * ((live.index(x) + beside[0]) % 2))      # not on the very same tile
         else:
             along, near = place[x] + to[0], to[1]
         along = next(along + d for i in range(STEPS) for d in (i, -i) if around[(along + d) % STEPS])      # not on a button
@@ -1378,7 +1378,7 @@ def drop_builder(bot, stage):
             bot.taps([(x, y), spot(x, to)] if card else [spot(x, to)], gap=0.1)
     drop(live, (0, 1.0))
     left = live
-    for to in (*BB_TRIES, "look"):
+    for i, to in enumerate((*BB_TRIES, "look")):
         bot.sleep(0.3)
         sc = bot.shot()
         refused = [x for x in left if not sc.card_used(x) and not _came_out(before[x], sc, x)]
@@ -1387,6 +1387,14 @@ def drop_builder(bot, stage):
         if not left or to == "look" or classify(sc) not in ("battle", "prepare", "unknown"):
             break                                        # the last look only counts, or the battle is over
         drop(left, to)
+        if landed and i > 1 and to is not None:          # there is room next to a troop that did land
+            beside[0] += 1
+            bot.sleep(0.3)
+            sc = bot.shot()
+            out = [x for x in left if sc.card_used(x) or _came_out(before[x], sc, x)]
+            landed += [last[x] for x in out]
+            left = [x for x in left if x not in out]
+            drop(left, None)
     bot.bb_down += [x for x in live if x not in left]
     bot.log.info("Dropped %d of %d cards", len(live) - len(left), len(live))
     if left:

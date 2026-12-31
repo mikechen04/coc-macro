@@ -206,7 +206,8 @@ class Direct:
     def __init__(self, port=5037):
         self.port, self.rest = port, 0.0                 # rest: do not try before this time
 
-    def ask(self, serial, service, timeout):
+    def ask(self, serial, service, timeout, instead=None):
+        """What the service answers. instead(): gets the answer another way, once Android has the command."""
         if time.monotonic() < self.rest:
             return None
         begun = False
@@ -225,6 +226,8 @@ class Direct:
                         why = self._exactly(s, int(self._exactly(s, 4), 16)).decode("utf-8", "replace")
                         raise DeviceError(f"The connection to {serial} was lost ({why}).")
                 begun, out = True, bytearray()
+                if instead:
+                    return instead()
                 while True:
                     part = s.recv(1 << 20)
                     if not part:
@@ -249,6 +252,63 @@ class Direct:
         return out
 
 
+class Picture:
+    """Lets Android send its screen over the emulator's own network to a port that only this PC can reach. ADB carries
+    the 6 MB in many small pieces, which can take longer than taking the picture. Both ways are tried a few times and
+    the faster one stays."""
+    TRIES = 4
+
+    def __init__(self):
+        self.line, self.host, self.off = None, None, False
+        self.took = {"net": [], "adb": []}
+
+    def turn(self):
+        """Which way the next picture takes."""
+        if self.off:
+            return "adb"
+        few = min(self.took, key=lambda k: len(self.took[k]))
+        if len(self.took[few]) < self.TRIES:
+            return few
+        return min(self.took, key=lambda k: sorted(self.took[k])[len(self.took[k]) // 2])
+
+    def note(self, way, seconds):
+        self.took[way] = [*self.took[way], seconds][-9:]
+
+    def take(self, dev):
+        """The raw picture, or None when this way does not work here. Then it is not tried again."""
+        try:
+            if not self.line:
+                m = re.search(r"\binet (\d+\.\d+\.\d+)\.\d+/24\b", dev.shell("ip addr"))
+                if not m:
+                    raise OSError("no network")
+                self.host = m.group(1) + ".2"            # the emulator's name for this PC
+                self.line = socket.create_server(("127.0.0.1", 0))
+                self.line.settimeout(2.5)
+            command = f"exec:screencap | nc -w 2 {self.host} {self.line.getsockname()[1]}"
+            raw = dev.direct.ask(dev.serial, command, 5, self._receive)
+            if raw and len(raw) > 16 and len(raw) - 4 * int.from_bytes(raw[:4], "little") * int.from_bytes(raw[4:8], "little") in (12, 16):
+                return raw
+        except (OSError, DeviceError) as e:
+            log.debug("Pictures over the network do not work here: %s", e)
+        self.close()
+        return None
+
+    def _receive(self):
+        s, _ = self.line.accept()
+        with s:
+            s.settimeout(3)
+            out = bytearray()
+            while part := s.recv(1 << 20):
+                out += part
+        return bytes(out)
+
+    def close(self):
+        self.off = True
+        if self.line:
+            self.line.close()
+            self.line = None
+
+
 class Device:
     direct = Direct()
     _slow = False                                        # pinch with sendevent, because the quick way does not work here
@@ -260,6 +320,7 @@ class Device:
         if not self.adb:
             raise DeviceError("adb.exe was not found. Set your emulator's adb.exe or your LDPlayer folder on the Emulators page.")
         self._pinch, self._offline, self._touch, self._sent = None, 0, {}, set()
+        self._picture = Picture()
 
     # --- basics
     def _cmd(self, *args, timeout=15, text=True):
@@ -352,6 +413,8 @@ class Device:
             if found:
                 self.serial, self._offline = found, 0
                 self._touch, self._sent = {}, set()      # it may have been restarted
+                self._picture.close()
+                self._picture = Picture()
             return bool(found)
         if ready():
             return
@@ -396,13 +459,18 @@ class Device:
 
     def screenshot(self):
         """The screen as a BGR picture."""
-        raw = self.direct.ask(self.serial, "exec:screencap", 20)
+        way, begin = self._picture.turn(), time.perf_counter()
+        raw = self._picture.take(self) if way == "net" else None
+        if not raw:
+            way, begin = "adb", time.perf_counter()
+            raw = self.direct.ask(self.serial, "exec:screencap", 20)
         if not raw:
             raw = self._cmd("exec-out", "screencap", timeout=20, text=False).stdout
         if len(raw) > 16:
             w, h = struct.unpack("<II", raw[:8])
             head = len(raw) - w * h * 4
             if 0 < w < 10000 and 0 < h < 10000 and head in (12, 16):
+                self._picture.note(way, time.perf_counter() - begin)
                 img = np.frombuffer(raw, np.uint8, offset=head).reshape(h, w, 4)
                 return cv2.cvtColor(img, cv2.COLOR_RGBA2BGR)
         p = self._cmd("exec-out", "screencap", "-p", timeout=20, text=False)
