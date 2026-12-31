@@ -137,16 +137,30 @@ def test_quitting_keeps_the_totals(slow_start):
 def test_stop_between_many_taps(tmp_path):
     """A big army is dozens of taps. Stop must not wait for all of them."""
     game, bot = make(tmp_path)
-    bot.shot()
-    seen = []
+    game.start_base()
+    real, seen = game.tap, []
 
-    def taps(pts, gap=0):
-        seen.extend(pts)
-        bot.stop_flag = True
-    game.taps = taps
+    def tap(x, y):
+        seen.append((x, y))
+        real(x, y)
+        bot.stop_flag = len(seen) == 5
+    game.tap = tap
     with pytest.raises(Stopped):
-        bot.taps([(900, 300)] * 60)
-    assert len(seen) <= 12
+        battle.drop_army(bot, bot.preset_of("home"))
+    assert len(seen) == 5
+
+
+@pytest.mark.parametrize("ms", [700, 1500])
+def test_a_pause_after_every_tap_in_an_attack(tmp_path, ms):
+    game, bot = make(tmp_path, drop_ms=ms)
+    game.start_base()
+    game.level = 0
+    real, times = game.tap, []
+    game.tap = lambda x, y: (times.append(bot.clock.time()), real(x, y))
+    battle.drop_army(bot, bot.preset_of("home"))
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    assert len(gaps) > 20 and min(gaps) >= ms / 1000 - 0.01
+    assert not [c for c in game.cards if c[0]]
 
 
 # ------------------------------------------------------------------ the main loop

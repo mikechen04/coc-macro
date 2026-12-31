@@ -492,12 +492,6 @@ class Device:
     def tap(self, x, y):
         self.shell(f"input tap {int(x)} {int(y)}")
 
-    def taps(self, points, gap=0.0):
-        """Many taps in one ADB call, which is much faster than one call each."""
-        for i in range(0, len(points), 12):
-            part = [f"input tap {int(x)} {int(y)}" for x, y in points[i:i + 12]]
-            self.shell((f"; sleep {gap}; " if gap else "; ").join(part), timeout=40)
-
     def swipe(self, a, b, ms=500):
         self.shell(f"input swipe {int(a[0])} {int(a[1])} {int(b[0])} {int(b[1])} {int(ms)}")
 

@@ -1605,11 +1605,11 @@ def test_the_hall_tells_the_village(tmp_path, monkeypatch):
 
 def test_builder_troops_come_one_each_second(tmp_path):
     game, bot = make(tmp_path, {"place": "builder"}, mode="builder")
-    game.camps, times, taps = "htttt", [], bot.taps
-    bot.taps = lambda spots, gap=0.1: (times.append(bot.clock.time()), taps(spots, gap))[1]
+    game.camps, times, real = "htttt", [], game.tap
+    game.tap = lambda x, y: (times.append(bot.clock.time()) if game.state == "battle" else None, real(x, y))
     assert battle.builder_attack(bot, bot.army("builder")) is not None
-    gaps = np.diff(times[:5])
-    assert (gaps >= 1).all() and (gaps < 2).all()
+    gaps = np.diff(times[:8])                            # card, troop, card, troop
+    assert (gaps >= 0.69).all() and (gaps[1:] + gaps[:-1] < 2).all()
 
 
 # ------------------------------------------------------------------ new account, army space, star bonus

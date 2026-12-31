@@ -23,6 +23,7 @@ DEFAULTS = {
     },
     "simple": True,                                  # weaker attacks: one plain line, and they leave earlier
     "drop_siege": True,                              # False keeps the siege machine and the clan's troops in it
+    "drop_ms": 700,                                  # the pause after every tap in an attack
     "hero_low": 40,                                  # percent health at which a hero uses its ability
     "stop_after": 240,                               # minutes. 8 hours is the hard maximum
     "walls": {"home": True, "builder": True, "pay": "both", "keep_gold": 0, "keep_elixir": 0, "max_batch": 20,
@@ -43,7 +44,7 @@ DEFAULTS = {
 LIMITS = {
     "troops": (-1, 400), "spells": (-1, 20), "cc_troops": (-1, 100), "cc_spells": (-1, 10), "cc_sieges": (-1, 5),
     "stop_after": (30, 480), "collect_hours": (1, 24), "relax_after": (0, 500), "end_percent": (1, 50), "stall_seconds": (0, 180),
-    "max_batch": (1, 100), "start_at": (5, 100), "max_bad": (0, 50), "bad_share": (1, 90), "hero_low": (5, 90), "max_failures": (1, 20), "other_device_wait": (1, 240),
+    "max_batch": (1, 100), "start_at": (5, 100), "max_bad": (0, 50), "bad_share": (1, 90), "hero_low": (5, 90), "drop_ms": (500, 2000), "max_failures": (1, 20), "other_device_wait": (1, 240),
 }
 CHOICES = {"mode": ("home", "builder"), "match": ("all", "few", "one"),
            "pay": ("gold", "elixir", "both")}

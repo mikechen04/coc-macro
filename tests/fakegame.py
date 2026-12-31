@@ -143,11 +143,6 @@ class FakeGame:
         elif self.state == "bb_army":
             self.go("builder_menu")
 
-    def taps(self, pts, gap=0):
-        for p in pts:
-            self.clock.now += 0.05 + gap
-            self.tap(*p)
-
     def screenshot(self):
         self.shots += 1
         self.clock.now += 0.25

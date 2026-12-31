@@ -107,21 +107,18 @@ class Bot:
         """Seconds until the auto-stop. Never more than 8 hours after the start, whatever the settings say."""
         return min(self.cfg["stop_after"], 480) * 60 - max(self.clock.time() - self.stats["started"], self.ticks() - self.began)
 
-    def near(self, pt, spread=3):
-        """A point a few pixels away, so taps are not all on the same spot."""
-        s = self.screen.space.s if self.screen else 1
+    def near(self, pt):
+        """The point, kept on the screen."""
         w, h = (self.screen.space.w, self.screen.space.h) if self.screen else (99999, 99999)
-        x, y = (int(round(v + random.uniform(-spread, spread) * s)) for v in pt)
+        x, y = (int(round(v)) for v in pt)
         return max(0, min(w - 1, x)), max(0, min(h - 1, y))
 
-    def taps(self, pts, gap=0.0):
-        for i in range(0, len(pts), 12):                 # a few at a time, so that Stop does not wait for all
-            self.check()
-            self.seen_at = None
-            self.dev.taps([self.near(p) for p in pts[i:i + 12]], gap=gap)
+    def pace(self, least=0.0):
+        """The pause after every tap in an attack: the game does not take troops faster than that."""
+        self.sleep(max(least, self.cfg["drop_ms"] / 1000))
 
     def sleep(self, seconds):
-        end = self.clock.time() + seconds * (random.uniform(0.95, 1.15) if seconds < 10 else 1)
+        end = self.clock.time() + seconds
         while True:
             self.check()
             left = end - self.clock.time()
