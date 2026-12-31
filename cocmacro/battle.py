@@ -1371,10 +1371,10 @@ def drop_builder(bot, stage):
         return int(mid[0] + (px - mid[0]) * near), int(mid[1] + (py - mid[1]) * near)
 
     def drop(cards, to):
-        """One troop each second. Nothing is selected when a battle starts, so each card is tapped first."""
+        """One troop each second, a bit faster when many were refused. Nothing is selected when a battle starts, so each card is tapped first."""
         for i, (x, card) in enumerate((x, n == 0) for x in cards for n in range(counts.get(x, 1))):
             if i:
-                bot.sleep(BB_GAP)
+                bot.sleep(BB_GAP if to == (0, 1.0) else min(BB_GAP, 2 / len(cards)))
             bot.taps([(x, y), spot(x, to)] if card else [spot(x, to)], gap=0.1)
     drop(live, (0, 1.0))
     left = live

@@ -229,8 +229,9 @@ def setup(bot, where, seen, tag, level, prof):
     space = read_camps(bot) if where == "home" else {}
     fits = [th for th, top in TROOP_SPACE.items() if top == space.get("troops")]
     picked = bot.accounts.picked(where) if prof is None else None       # you said it when you made this profile
-    guess = level or picked or (fits[0] if len(fits) == 1 else None)
-    if not picked or level not in (None, picked) or where == "home" and space.get("troops", 0) > TROOP_SPACE[picked]:
+    wrong = where == "home" and picked and space.get("troops", 0) > TROOP_SPACE[picked]
+    guess = level or not wrong and picked or (fits[0] if len(fits) == 1 else None)
+    if not picked or level not in (None, picked) or wrong:
         level = bot.confirm(f"Which {hall} does {who} have?", seen.hall, kind="level", levels=LEVELS[where], guess=guess)
     else:
         level = picked

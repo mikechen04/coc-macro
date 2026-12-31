@@ -180,7 +180,8 @@ class Profiles:
             if "home" in picked:
                 start.update(presets.loot_for(picked["home"]))
             self.uses[wid] = new = self.add(name, start)
-            self.all[new].update(picked=picked, typed=True)
+            own = clean(name) != "New account"           # otherwise it gets the name from the game
+            self.all[new].update(picked=picked, typed=own, auto=not own)
         elif do == "copy":
             self.uses[wid] = new = self.add(name, self.all[pid]["settings"])
             for f in self.pictures(pid):

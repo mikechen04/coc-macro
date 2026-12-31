@@ -1569,7 +1569,7 @@ def test_home_base_without_room_on_the_top_right(tmp_path, room):
 # ------------------------------------------------------------------ which village is it?
 def test_builder_mode_in_the_home_village_sails(tmp_path, monkeypatch):
     """The home village was taken for the Builder Base: the attack menu opened and closed forever."""
-    game, bot = make(tmp_path, {"builder": True}, lambda g, b: b.stats["attacks"] >= 1, mode="builder", walls={"builder": False})
+    game, bot = make(tmp_path, {}, lambda g, b: b.stats["attacks"] >= 1, mode="builder", walls={"builder": False})
     first, real, opened = [True], bot.which, []
     monkeypatch.setattr(bot, "which", lambda sc: "builder" if first[0] and game.place == "home" else real(sc))
     go = game.go
@@ -1615,7 +1615,7 @@ def test_builder_troops_come_one_each_second(tmp_path):
 
 # ------------------------------------------------------------------ new account, army space, star bonus
 def test_new_account_profile(tmp_path, monkeypatch):
-    m, game, run = setup_world(tmp_path, monkeypatch, {})
+    m, game, run = setup_world(tmp_path, monkeypatch, answers := {})
     m.change_profile("a", "new", name="New account", levels={"home": 12, "builder": 9})
     prof = m.profile("a")
     assert presets.original(prof["preset"]["home"])["level"] == 12 and presets.original(prof["preset"]["builder"])["level"] == 9
@@ -1623,9 +1623,11 @@ def test_new_account_profile(tmp_path, monkeypatch):
     game.camp, game.clan, game.castle = ("260/260", "11/11"), "0/35", ("0/1", "0/1")
     assert run() == ["attacks", "army"]                  # the level is not asked again
     assert m.profile("a")["space"] == {"troops": 260, "spells": -1, "cc_troops": 35, "cc_spells": 1, "cc_sieges": -1}
-    assert m.profiles.of("a")["name"] == "New account"
+    assert m.profiles.of("a")["name"] == "chief"         # from the game
+    m.workers["a"].state = "stopped"
     m.change_profile("a", "new", name="Third", levels={"home": 9, "builder": 5})
     game.name, game.tag, game.hall = "Other One", "#PQ0LYRC2", 12
+    answers["level"] = 12
     assert run()[0] == "level"                           # the camps hold more than Town Hall 9 can have
 
 
