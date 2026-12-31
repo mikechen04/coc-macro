@@ -258,7 +258,7 @@ def hidden_cards(bot, sc, xs):
 def read_bar(bot, preset, again=False):
     """The cards on the troop bar, named after the preset. Reading the small numbers is slow, and the bar stays the
     same from base to base, so it is only read again when it looks different."""
-    sc = bot.shot()
+    sc = bot.bar_shot()
     xs, plan = sc.cards(), (preset["id"], dict(preset["army"]))
     looks = [cv2.resize(sc.patch(sc.card_box(x)), (24, 24), interpolation=cv2.INTER_AREA).astype(np.int16) for x in xs]
     old = bot.bar
@@ -1062,7 +1062,7 @@ def builder_attack(bot, preset):
     """One Builder Base attack, always played to the end of both stages."""
     from .bot import Fatal, Stuck
     bot.do("Opening the Builder Base attack menu")
-    start, stage, fighting_since, hero, last_ability, lost = bot.clock.time(), 0, 0, None, 0, 0
+    start, stage, fighting_since, hero, last_ability, lost, again = bot.clock.time(), 0, 0, None, 0, 0, 0
     bot.bb_icons = None
     while bot.clock.time() - start < 480:
         sc = bot.shot()
@@ -1085,12 +1085,18 @@ def builder_attack(bot, preset):
         elif state in ("battle", "prepare") and (not stage or state == "prepare" and stage < 2 and now - fighting_since > 15):
             stage += 1                                   # the countdown comes back when stage 2 opens
             bot.do(f"Builder Base stage {stage}: dropping troops")
+            bot.bb_down, again = [], 0
             hero = drop_builder(bot, stage)
             fighting_since = last_ability = bot.clock.time()
         elif state == "prepare" and now - fighting_since > 5:      # still the countdown, so nothing landed
             bot.do(f"Builder Base stage {stage}: dropping troops again")
+            bot.bb_down = []
             hero = drop_builder(bot, stage) or hero
             fighting_since = last_ability = bot.clock.time()
+        elif state in ("battle", "prepare") and again < 5 and still_there(bot, sc):
+            again += 1                                   # a card was missed, so its troop still waits on the bar
+            bot.do(f"Builder Base stage {stage}: dropping the rest")
+            hero = drop_builder(bot, stage) or hero
         elif state in ("battle", "prepare"):
             bot.do(f"Builder Base stage {stage}: fighting")
             if hero and now - last_ability >= max(preset["ability_every"], 3) and \
@@ -1179,26 +1185,49 @@ def _came_out(before, sc, x):
     return float(np.abs(after[y:y + core.shape[0], x:x + core.shape[1]].astype(np.int16) - core).mean()) > 9
 
 
+def still_there(bot, sc):
+    """The cards on the bar that are neither grey nor known to be out."""
+    return [x for x in sc.cards() if not sc.card_used(x) and all(abs(x - d) > 50 * sc.space.s for d in bot.bb_down)]
+
+
+def builder_bar(bot):
+    """(screen, all cards), once two looks in a row show the same cards: they slide in when a stage starts."""
+    was = None
+    for _ in range(8):
+        sc = bot.bar_shot()
+        xs = sc.cards()
+        if xs and was and len(xs) == len(was) and all(abs(a - b) < 8 for a, b in zip(xs, was)):
+            break
+        was = xs
+        bot.sleep(0.25)
+    return sc, xs
+
+
 def drop_builder(bot, stage):
     """The hero first, then every camp quickly after it, each at its own corner of a shape around the whole
     base. Every card on the bar is dropped, whatever troop it is. Cards of dead troops are grey, so in stage 2
     only survivors and reinforcements count. Returns the hero's card, if there is one."""
-    if stage == 1:
+    first = not bot.bb_down
+    if stage == 1 and first:
         bot.zoom_out()
-    else:
-        bot.sleep(1.5)                                   # the new cards slide in
-    sc = bot.shot()
-    xs = sc.cards()
-    live = [x for x in xs if not sc.card_used(x)]
-    counts = _camps(sc, xs)
-    corners = shape(ring(sc), min(len(live), MOST_CORNERS))
-    if not live or not corners:
+    sc, xs = builder_bar(bot)
+    live = still_there(bot, sc)
+    if not xs:                                           # drop blindly: a tap on an empty place does nothing
         bot.save_shot("builder-no-cards")
-        bot.once("bb-cards", "The Builder Base troop bar could not be read")
+        bot.once("bb-cards", "The Builder Base troop bar could not be read, so every place on it is tried")
+        corners = shape(ring(sc), 8)
+        if corners:
+            bot.taps([p for i, c in enumerate(corners) for p in (sc.space.pt(195 + 129 * i, 978, "lb"), c[0], c[0])], gap=0.1)
+        return None
+    if not live:
+        return None
+    counts = _camps(sc, xs)
+    corners = shape(ring(sc), min(len(live) + len(bot.bb_down), MOST_CORNERS))[-len(live):]
+    if not corners:
         return None
     hero = find_hero(bot, sc, [x for x in live if x not in counts])
     live.sort(key=lambda x: x != hero)
-    if stage == 2:
+    if stage == 2 and first:
         bot.log.info("Second stage: %d to drop, survivors and reinforcements together", len(live))
     mid = platform(sc)[:2]
     y = sc.space.y(978)                                  # above the button that swaps the troop
@@ -1211,13 +1240,10 @@ def drop_builder(bot, stage):
         px, py = place[x][min(side, len(place[x]) - 1)]
         return int(mid[0] + (px - mid[0]) * near), int(mid[1] + (py - mid[1]) * near)
 
-    def drop(x, attempt):
-        bot.tap((x, y))                                  # nothing is selected when a battle starts
-        bot.sleep(0.12)
-        bot.taps([spot(x, attempt)] * counts.get(x, 1), gap=0.1)
-        bot.sleep(0.12)
-    for x in live:
-        drop(x, 0)
+    def drop(cards, attempt):
+        """All in one go. Nothing is selected when a battle starts, so each card is tapped first."""
+        bot.taps([p for x in cards for p in [(x, y)] + [spot(x, attempt)] * counts.get(x, 1)], gap=0.1)
+    drop(live, 0)
     left = live
     for attempt in range(1, 9):
         bot.sleep(0.3)
@@ -1225,8 +1251,8 @@ def drop_builder(bot, stage):
         left = [x for x in left if not sc.card_used(x) and not _came_out(before[x], sc, x)]
         if not left:
             break
-        for x in left:
-            drop(x, attempt)
+        drop(left, attempt)
+    bot.bb_down += [x for x in live if x not in left]
     bot.log.info("Dropped %d of %d cards", len(live) - len(left), len(live))
     if left:
         bot.save_shot("builder-left")

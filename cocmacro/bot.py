@@ -74,6 +74,7 @@ class Bot:
         self.accounts = None                         # which accounts are known, set by the manager
         self.zoom_works = False
         self.sizes = {}                              # the button sizes measured in this window size
+        self.bb_down = []                            # Builder Base: the cards whose troops are out
         self.bb_ready, self.bb_icons = False, None   # Builder Base: army checked, pictures of its cards
         self.alert = self.log.warning                # the manager also shows a Windows notification
 
@@ -173,6 +174,16 @@ class Bot:
         self.ui = ui
         self.log.debug("Button size: %.2f", ui)
         return self.shot()
+
+    def bar_shot(self):
+        """A look at a battle, with the button size corrected if the troop bar shows that it was measured wrong."""
+        sc = self.shot()
+        ui = sc.bar_size()
+        if ui:
+            self.log.info("The troop bar shows a button size of %.2f, not %.2f", ui, self.ui)
+            self.ui, self.sizes = ui, {"window": (sc.w, sc.h), "seen": [ui] * 5}
+            self.screen = sc = Screen(sc.img, ui=ui, known=self.known)
+        return sc
 
     def tap(self, pt, closing=False):
         """Every single tap goes through here. The resource list at the top right is off limits
