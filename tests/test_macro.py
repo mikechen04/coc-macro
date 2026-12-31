@@ -988,14 +988,15 @@ def test_unclear_village_goes_by_the_picked_mode(tmp_path, monkeypatch, hidden):
     if hidden == "gems":
         monkeypatch.setattr(Screen, "numbers", lambda self, box, *a: numbers(self, box, *a)[:3])
     else:
-        monkeypatch.setattr(Screen, "list_rows", lambda self: ([], None))
+        monkeypatch.setattr(Screen, "list_rows", lambda self: ([], [], None))
     with pytest.raises(Stopped):
         bot.run()
     safe(game)
     assert game.attacks == 1 and not seen
 
 
-def test_wrong_village_without_a_taught_boat_is_not_dragged(tmp_path):
+def test_wrong_village_without_a_boat_picture_is_not_dragged(tmp_path, monkeypatch):
+    monkeypatch.setattr(vision, "KNOWN", str(tmp_path))  # not even the pictures that come with the macro
     game, bot = make(tmp_path, {"place": "builder"})
     game.go = lambda s: None                             # the boat is somewhere else
     seen = dragged(game)

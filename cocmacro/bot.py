@@ -214,7 +214,7 @@ class Bot:
         ui = sc.bar_size()
         if ui:
             self.log.info("The troop bar shows a button size of %.2f, not %.2f", ui, self.ui)
-            self.ui, self.sizes = ui, {"window": (sc.w, sc.h), "seen": [ui] * 5}
+            self.ui, self.sizes = ui, {}                 # only about right, so the next village measures it again
             self.screen = sc = Screen(sc.img, ui=ui, known=self.known)
         return sc
 
@@ -620,7 +620,7 @@ class Bot:
         name = "boat_" + here
         pans = [None, ((1250, 300), (650, 750)), ((650, 750), (1250, 300)), ((650, 750), (1250, 300)),
                 ((650, 300), (1250, 750)), ((1250, 750), (650, 300))]
-        if name not in self.taught.have():
+        if not self.taught.knows(name):
             pans = pans[:1]                              # nothing to look for, so do not drag the village around
         for pan in pans:
             sc = self.shot()

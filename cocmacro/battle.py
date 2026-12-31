@@ -596,6 +596,7 @@ def search(bot):
     """Presses Next until a base has enough loot. Before that decision, only the three loot numbers are read."""
     from .bot import Fatal, Stuck
     rules, skipped, blank, spot, last, tapped = bot.cfg["loot"], 0, bot.clock.time(), None, None, -99
+    unread = 0
 
     def skip():
         nonlocal skipped, blank, last, tapped
@@ -614,6 +615,9 @@ def search(bot):
         if button and "gold" not in loot and now - blank > 10:
             bot.log.info("Could not read this base's loot, so it is skipped")
             bot.save_shot("loot")
+            unread += 1
+            if unread >= 8:                              # every Next costs gold
+                raise Stuck("The loot of 8 bases in a row could not be read")
             skip()
             continue
         if not button or "gold" not in loot:
@@ -638,7 +642,7 @@ def search(bot):
                 raise Stuck("Something stays open in front of the bases")
             bot.handle(state, sc)
             continue
-        spot = button                                    # only normal battles have a Next button
+        unread, spot = 0, button                         # only normal battles have a Next button
         good = loot_ok(loot, rules, skipped)
         if not good or any(rules[r][1] for r in LOOT):   # numbers count up when a base appears, so a no is read twice
             again = read_loot(bot.shot())

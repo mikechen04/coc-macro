@@ -235,21 +235,42 @@ class Screen:
         return best[1] if best else None
 
     def list_rows(self):
-        """Middle heights of the rows in the resource list, and the distance between two rows, or None."""
-        rows = [y for y, _ in self.numbers(self.space.box(1590, 20, 260, 240, "r"))]
-        for y in self.plus_buttons():                    # found to the pixel, a number is not
-            rows = [r for r in rows if abs(y - r) > 25 * self.space.map] + [y]
-        rows.sort()
-        gaps = [b - a for a, b in zip(rows, rows[1:]) if 47 * self.space.map < b - a < 92 * self.space.map]
-        return rows, sum(gaps) / len(gaps) if gaps else None
+        """(rows, pluses, size) of the resource list: the middle heights of its rows, those of its green + buttons, and
+        how big it is drawn on this screen. The rows are 62.4 apart and the first one is 48 from the top. What does not
+        fit in there is something else, like a tree that looks like a +. size is None without two rows that fit."""
+        green = self.plus_buttons()
+        plus = [y for y, _ in green]
+        seen = [y for y, _ in self.numbers(self.space.box(1590, 20, 260, 240, "r"))]
+        best = ([], None)
+        for ys in (plus + seen, seen, plus):             # a + is found to the pixel, a number is not: so it goes first
+            for y in ys:
+                for k in range(5):
+                    f = y / (48 + 62.4 * k)
+                    if not 0.72 < f / self.space.map < 1.55:
+                        continue
+                    fit = {}
+                    for v in ys:
+                        n = round((v / f - 48) / 62.4)
+                        if 0 <= n <= 4 and abs(v - f * (48 + 62.4 * n)) < 6 * f:
+                            fit.setdefault(n, v)
+                    off = sum(abs(v - f * (48 + 62.4 * n)) for n, v in fit.items()) / f
+                    if len(fit) > 1 and (len(fit), -off) > (len(best[0]), -(best[1] or (0, 0))[1]):
+                        at = [48 + 62.4 * n for n in fit]
+                        best = (fit, (sum(v * a for v, a in zip(fit.values(), at)) / sum(a * a for a in at), off))
+        if not best[1]:
+            return [], [], None
+        rows, size = sorted(best[0].values()), best[1][0]
+        plus = [(y, x) for y, x in green if y in rows]   # they stand exactly below each other
+        if len(plus) > 1 and any(abs(x - plus[0][1]) > 14 * size for _, x in plus):
+            rows, plus = [y for y in rows if y not in [p for p, _ in plus]], []
+        return rows, [y for y, _ in plus], size
 
     def ui_size(self):
         """How big the game draws its buttons, compared to the screen height, or None. Measured in the village
-        from the resource list, whose rows are 62.4 apart on the reference screen."""
-        rows, gap = self.list_rows()
-        if gap:                                          # the first row's middle is 48 from the top: compare all of them
-            at = [48 + 62.4 * max(0, round(y / gap - 0.77)) for y in rows]
-            ui = sum(y * a for y, a in zip(rows, at)) / sum(a * a for a in at) / self.space.map
+        from the resource list."""
+        size = self.list_rows()[2]
+        if size:
+            ui = size / self.space.map
         else:                                            # or from how far Battle and Build are from their corners
             left = self.find("Battle", "Attack!", box=(0, int(self.h * 0.75), int(self.w * 0.2), self.h))
             right = self.find("Build", box=(int(self.w * 0.8), int(self.h * 0.75), self.w, self.h))
@@ -263,7 +284,7 @@ class Screen:
 
     def plus_buttons(self):
         """Heights of the green + buttons in the resource list: next to the gems, and the shield below them.
-        They stand exactly below each other, so if two of them do not, one is a number on grass: both are dropped."""
+        Returns [(y, x)]. A number on grass can look like one, so list_rows checks where they stand."""
         s, y0 = self.space.s, int(140 * self.space.s)
         x0 = self.space.x(1480)
         hsv = cv2.cvtColor(self.img[y0:int(400 * s), x0:self.space.x(1720)], cv2.COLOR_BGR2HSV)
@@ -278,10 +299,7 @@ class Screen:
             y, x = np.unravel_index(score.argmax(), score.shape)
             out.append((int(y + y0), int(x)))
             score[max(0, y - r):y + r, max(0, x - r):x + r] = 0
-        out.sort()
-        if len(out) > 1 and abs(out[0][1] - out[1][1]) > 14 * s:
-            return []
-        return [y for y, _ in out]
+        return sorted((y, x + x0) for y, x in out)
 
     def price_colour(self, box, kinds=("gold", "elixir", "gems")):
         """One of kinds or None, from the coin/drop/gem drawn next to a price. Grass looks like a gem."""
@@ -628,6 +646,10 @@ class Taught:
 
     def have(self):
         return [n for n in TEACHABLE if os.path.isfile(self.path(n))]
+
+    def knows(self, name):
+        """There is a picture to look for, taught or one that comes with the macro."""
+        return any(os.path.isfile(p) for p in (self.path(name), os.path.join(KNOWN, name + ".png")))
 
     def find(self, name, screen, threshold=0.72):
         if not os.path.isfile(self.path(name)):
