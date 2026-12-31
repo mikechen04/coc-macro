@@ -778,6 +778,7 @@ class Drop:
         self.green = {c["x"] for c in self.cards if c["x"] > sc.w - 50 * self.space.s or sc.health_bar(c["x"])}
         self.sides = SIDE_ORDER[:preset["sides"]]
         self.out, self.proved, self.over = bot.drop_out, False, False      # how far out, does that work, did the battle end
+        self.heroes_at = None                            # when the first hero came out
         self.bars, self.used, self.down, self.moved = {}, set(), set(), set()     # hero cards: health bars, abilities used, dropped
 
     def plain(self):
@@ -846,6 +847,8 @@ class Drop:
         """Picks the card and drops one at each point, with a pause after every tap. Looks at the screen every few
         seconds: a hero can need its ability, and nothing may be tapped once the battle is over. False if it is."""
         bot, looked = self.bot, self.bot.clock.time()
+        if card["kind"] == "hero" and pts and self.heroes_at is None:
+            self.heroes_at = looked
         self.select(card)
         bot.pace()
         for p in pts:
@@ -1035,7 +1038,7 @@ def drop_army(bot, preset):
     bot.drop = d
     d.run()
     bot.log.info("The army was down after %.0f seconds", bot.clock.time() - t)
-    bot.ability_at = bot.clock.time() + preset["ability_after"]
+    bot.ability_at = (d.heroes_at or bot.clock.time()) + preset["ability_after"]
 
 
 def watch(bot, first, start, preset):
