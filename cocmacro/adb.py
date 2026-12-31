@@ -41,7 +41,8 @@ class DeviceError(Exception):
 
 def _run(cmd, timeout=15, text=True):
     try:
-        p = subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=NO_WINDOW,
+        # adb's server and the emulator stay open after the macro. Started in the macro's folder, they keep Windows from deleting it.
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=NO_WINDOW, cwd=os.path.expanduser("~"),
                            **({"text": True, "encoding": "utf-8", "errors": "replace"} if text else {}))
     except FileNotFoundError as e:
         raise DeviceError(f"Program not found: {cmd[0]}") from e
