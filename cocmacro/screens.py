@@ -172,6 +172,8 @@ def read_screen(sc: Screen) -> str:
         return "under_attack"
     if tap_hint(sc):
         return "chest"
+    if says("fense rewards"):                          # the Elixir Cart: Collect does not close it, the X does
+        return "window"
     if find("Claim Reward") or find("Return Home") or (find("Return") and find("Home")):
         return "results"
     if (find("Find a Match") or find("Multiplayer") and find("Single Player", "Practice")) and not says(*GEM_WORDS):

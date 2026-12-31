@@ -124,7 +124,7 @@ class Screen:
         self.img, self.known = img, known                # known: buttons seen before, see Known
         self.h, self.w = img.shape[:2]
         self.space = Space(self.w, self.h, ui)
-        self._texts, self._parts, self.widths = texts, {}, []
+        self._texts, self._parts = texts, {}
 
     @property
     def texts(self):
@@ -348,7 +348,6 @@ class Screen:
                 i += 1
                 continue
             out.append(round((edges[i] + right) / 2))
-            self.widths.append(right - edges[i])
             i = next(j for j, e in enumerate(edges) if e >= right - 1)
             if edges[i] == right and i + 1 < len(edges) and edges[i + 1] - right < 20 * s:
                 i += 1                                   # skip the gap to the next card
@@ -361,16 +360,13 @@ class Screen:
         return [x for x in sorted(out) if not self._empty_slot(x)]
 
     def bar_size(self):
-        """How big the game draws its buttons, measured on the troop bar itself: the size at which the most cards are
-        as wide as cards of that size are. None if the size in use fits as well as any other."""
-        def fits(ui):
-            sc = Screen(self.img, ui=ui)
-            sc.widths = []
-            sc.cards()
-            return sum(abs(w / (110 * sc.space.s) - 1) < 0.07 for w in sc.widths)
-        now = self.space.ui
-        best = max((round(0.85 + 0.03 * i, 2) for i in range(20)), key=lambda ui: (fits(ui), -abs(ui - now)))
-        return best if fits(best) > fits(now) and abs(best - now) > 0.04 else None
+        """How big the game draws its buttons, measured on the troop bar itself, or None if the size in use finds all
+        cards. Cards are found from a size a little below the real one up to a good deal above it."""
+        found = {ui: len(Screen(self.img, ui=ui).cards()) for ui in (round(0.85 + 0.03 * i, 2) for i in range(20))}
+        most = max(found.values())
+        if most < 2 or len(self.cards()) >= most - (most > 6):
+            return None
+        return round(1.04 * min(ui for ui, n in found.items() if n == most), 2)
 
     def _empty_slot(self, cx):
         """The dashed outlines after the last card: no coloured rim at the bottom, or dark with no picture inside."""

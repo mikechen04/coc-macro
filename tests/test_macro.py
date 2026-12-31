@@ -1222,7 +1222,7 @@ def setup_world(tmp_path, monkeypatch, answers, **game):
 def test_setup_asks_once_for_each_account(tmp_path, monkeypatch, size):
     m, game, run = setup_world(tmp_path, monkeypatch, answers := {}, size=size)
     assert run() == ["level", "attacks", "army"]         # 280 in the camps: Town Hall 12 is suggested
-    assert m.profiles.view() == [{"id": "p1", "name": "Chief", "tag": "#2PYLQG8R", "th": 12, "bh": 0}]
+    assert m.profiles.view() == [{"id": "p1", "name": "chief", "tag": "#2PYLQG8R", "th": 12, "bh": 0}]
     m.set_profile("a", {"loot": {"gold": [777, 0]}, "locked": {"home": ["Dragon Rider"]}})
     assert run() == [] and game.windows == 1             # known: straight on
     m.profiles.taught("a").save("loot_cart", np.zeros((75, 80, 3), np.uint8), (0, 0, 60, 60))
@@ -1240,11 +1240,11 @@ def test_setup_asks_once_for_each_account(tmp_path, monkeypatch, size):
 
 
 def test_a_misread_name_is_still_the_same_account(tmp_path, monkeypatch):
-    """The reader made CHINA of a name that it had read right before."""
+    """The reader made FRANCE of a name that it had read right before."""
     m, game, run = setup_world(tmp_path, monkeypatch, {})
     game.name = "aheriez"
     run()
-    real, wrong = account.Seen.__init__, ["CHINA"]
+    real, wrong = account.Seen.__init__, ["FRANCE"]
 
     def misread(self, sc):
         real(self, sc)
@@ -1437,3 +1437,104 @@ def test_built_in_pictures(tmp_path, size, name):
     img[20:80, 500:560] = mine
     taught.save(name, img, (500, 20, 560, 80))
     assert abs(taught.find(name, Screen(img))[0] - 530) < 5
+
+
+# ---------------------------------------------------------------- Builder Base: the bar, the loot, and names
+@pytest.mark.parametrize("wrong", [0.9, 1.0, 1.08])
+@pytest.mark.parametrize("camps", ["tttt", "ottt", "httttt"])
+def test_builder_bar_with_the_wrong_button_size(tmp_path, wrong, camps):
+    """The size was measured wrong in the village: one card of four was seen, and only that one was dropped."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18), "place": "builder"})
+    bot.ui, game.camps, bot.bb_ready, bot.zoomed = wrong, camps, True, True
+    game.start_base()
+    battle.drop_builder(bot, 1)
+    assert all(c[0] == 0 for c in game.cards), game.cards
+    assert abs(bot.ui - 1.18) < 0.13
+
+
+def test_builder_bar_that_cannot_be_read(tmp_path, monkeypatch):
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18), "place": "builder"})
+    bot.ui, game.camps = 1.18, "ottt"
+    game.start_base()
+    monkeypatch.setattr(Screen, "cards", lambda sc: [])
+    battle.drop_builder(bot, 1)
+    assert all(c[0] == 0 for c in game.cards), game.cards
+
+
+def test_builder_card_that_was_missed_is_dropped_later(tmp_path, monkeypatch):
+    game, bot = make(tmp_path, {"place": "builder"})
+    bot.bb_ready = bot.zoomed = True
+    game.camps, cards, left = "tttt", Screen.cards, [12]
+
+    def some(sc):
+        xs = cards(sc)
+        if len(xs) == 4 and left[0]:
+            left[0] -= 1
+            return xs[:1]
+        return xs
+    monkeypatch.setattr(Screen, "bar_size", lambda sc: None)
+    monkeypatch.setattr(Screen, "cards", some)
+    seen = []
+    finish = game.finish
+    game.finish = lambda: (seen.append([c[0] for c in game.cards]), finish())
+    battle.builder_attack(bot, bot.preset_of("builder"))
+    assert len(game.deployed) >= 4 and not game.deployed_bad and seen and not any(seen[0])
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_builder_loot_comes_from_the_game(tmp_path, size):
+    """Gold from the result screen, elixir from the Elixir Cart's window."""
+    game, bot = make(tmp_path, {"size": size, "place": "builder"})
+    bot.ui, bot.zoomed, bot.bb_ready = game.sp.ui, True, True
+    assert battle.builder_attack(bot, bot.preset_of("builder")) == {"gold": 150_000}
+    bot.go_village()
+    bot.taught.find = lambda name, sc: (5, 5) if name == "elixir_cart" else None
+    tap = bot.tap
+    bot.tap = lambda pt, **k: game.go("cart") if pt == (5, 5) else tap(pt, **k)
+    bot.use_extra("elixir_cart", "Collect")
+    assert bot.stats["elixir"] == 300_000 and game.state == "village"
+    safe(game)
+
+
+def test_names_in_lower_case():
+    assert {account.nice(n) for n in ("FIora", "fLora", " FLORA", "FIORA")} == {"flora"}
+    assert account.nice("Ian") == "ian"
+    assert account.fold("Fl0ra") == account.fold("f1ora") == account.fold("FIora")
+    assert account.similar("fiora", "flora") and not account.similar("mike1", "mike2") and not account.similar("mike1", "mike0")
+    assert not account.similar("mike1", "mike")
+
+
+def test_double_profiles_are_put_together(tmp_path, monkeypatch):
+    from cocmacro.profiles import Profiles, pack
+    monkeypatch.setenv("COCMACRO_DATA", str(tmp_path))
+    rng = np.random.default_rng(1)
+    hall, other = (cv2.resize(rng.integers(0, 255, (7, 9, 3), np.uint8), (95, 70)) for _ in range(2))
+    name = (cv2.resize(rng.integers(0, 2, (13, 30), np.uint8) * 255, (120, 52), interpolation=cv2.INTER_NEAREST))
+    name[:8] = name[-8:] = 0
+    second = np.roll(name, 40, axis=1)
+
+    def prof(shown, names, level=4, view=hall, tag="", pic=name, gold=5, **more):
+        return {"name": shown, "names": names, "tag": tag, "pictures": [pack(pic)] if pic is not None else [], "stats": {"gold": gold, "attacks": 1},
+                "builder": {"level": level, "hall": pack(view), "ok": True}, **more}
+
+    def joined(*profs, uses=None):
+        class Store:
+            data = {"accounts": {f"p{i + 1}": p for i, p in enumerate(profs)}, "uses": uses or {}}
+
+            def save(self):
+                pass
+        return Profiles(Store(), {}).all
+    got = joined(prof("FIora", ["fiora"]), prof("FLora", ["flora"]), uses={"a": "p2"})
+    assert list(got) == ["p2"] and got["p2"]["name"] == "flora" and got["p2"]["stats"] == {"gold": 10, "attacks": 2}
+    assert len(joined(prof("FIora", ["fiora"], pic=None), prof("FLora", ["flora"]))) == 1
+    assert len(joined(prof("a", ["a"], tag="#2PYLQG8R"), prof("bbbb", ["bbbb"], tag="#2PYLQG8R", pic=second))) == 1
+    # Two real accounts stay apart: another tag, level, village, name, picture, or both of them open right now.
+    assert len(joined(prof("FIora", ["fiora"], tag="#2PYLQG8R"), prof("FLora", ["flora"], tag="#8PYLQG8R"))) == 2
+    assert len(joined(prof("FIora", ["fiora"]), prof("FLora", ["flora"], level=9))) == 2
+    assert len(joined(prof("FIora", ["fiora"]), prof("FLora", ["flora"], view=other))) == 2
+    assert len(joined(prof("mike1", ["mike1"]), prof("mike2", ["mike2"]))) == 2
+    assert len(joined(prof("mike1", ["mike1"]), prof("mikel", ["mikel"], pic=second))) == 2
+    assert len(joined(prof("FIora", ["fiora"]), prof("FLora", ["flora"]), uses={"a": "p1", "b": "p2"})) == 2
+    got = joined(prof("My farm", ["fiora"]), prof("FLora", ["flora"]), uses={"a": "p2"})
+    assert [p["name"] for p in got.values()] == ["My farm"]
+    assert joined(prof("Flora", ["flora"], typed=True))["p1"]["name"] == "Flora"

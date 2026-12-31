@@ -564,15 +564,27 @@ class Bot:
         self.sleep(1.2)
         sc = self.shot()
         t, s = sc.find(button), sc.space.s
+        cart = name == "elixir_cart" and sc.find("Defense Rewards")
+        if cart and not t:                               # a lone button is easily missed, so look at it up close
+            sc.add(sc.region((int(cart.cx + 200 * s), int(cart.cy - 30 * s), int(cart.cx + 660 * s), int(cart.cy + 120 * s))))
+            t = sc.find(button)
         if not t or sc.says("gems"):
             return
         around = (int(t.cx - 58 * s), int(t.y - 105 * s), int(t.cx + 58 * s), int(t.y - 2 * s))
         priced = any(ch.isdigit() for n in sc.region(around, max(1.5, 1620 / sc.h)) for ch in n.raw)
-        if priced or sc.price_colour(around) == "gems":          # a gem price always has a number
+        if priced or not cart and sc.price_colour(around) == "gems":          # a gem price always has a number
             self.log.info("Skipped the %s button because it shows gems", button)
             return
+        waits = battle.cart_elixir(sc) if name == "elixir_cart" else None
         self.tap_text(t)
         self.sleep(1.0)
+        if name == "elixir_cart":
+            left = battle.cart_elixir(self.shot())       # with full storages some of it stays in the cart
+            took = max(0, (waits or 0) - (left or 0))
+            self.stats["elixir"] += took
+            if took:
+                self.log.info("Collected %s elixir from the Elixir Cart", f"{took:,}")
+            self.go_village()
 
     def level_of_home(self):
         """The Town Hall, or 0 when nobody said it yet."""
@@ -712,11 +724,10 @@ class Bot:
                 self.alert(f"{why}, so the macro switches to your backup army.")
         after = self.resources(where)
         if where == "builder":
-            gained = {k: max(0, after.get(k, 0) - res.get(k, 0)) for k in ("gold", "elixir")}
-            for k, v in gained.items():
-                self.stats[k] += v
-            self.log.info("Builder Base attack %d done. Gold +%s, elixir +%s", self.stats["attacks"],
-                          f"{gained['gold']:,}", f"{gained['elixir']:,}")
+            if "gold" not in gained:                     # the result screen could not be read
+                gained = {"gold": max(0, after.get("gold", 0) - res.get("gold", 0))}
+            self.stats["gold"] += gained["gold"]
+            self.log.info("Builder Base attack %d done. Gold +%s", self.stats["attacks"], f"{gained['gold']:,}")
         # Two attacks in a row that did not fill anything mean the storages are full.
         self.full_hits = self.full_hits + 1 if self.is_full(where, after, gained, res) else 0
         return self.full_hits >= 2

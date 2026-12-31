@@ -406,7 +406,7 @@ def test_opens_with_damaged_files(data, name, text):
 
 def test_good_profiles_survive_a_damaged_one(data):
     m = Manager(lambda *a: None, lambda *a: [])
-    pid = m.profiles.add("Mike", {"mode": "builder"})
+    pid = m.profiles.add("mike", {"mode": "builder"})
     m.profiles.all[pid].update(tag="#2PYL", names=["mike"], stats={"gold": 5, "seconds": 1.5}, next_collect={"home": 9.5},
                                home={"level": 12, "hall": pack(np.zeros((70, 95, 3), np.uint8)), "ok": True})
     good = json.loads(json.dumps(m.profiles.all[pid]))

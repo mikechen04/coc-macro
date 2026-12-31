@@ -68,6 +68,7 @@ class FakeGame:
         self.label = "Battle"                           # the village's button; "Attack!" before October 2026
         self.menu, self.ranked_started = "normal", 0    # attack menu: normal, swapped (Ranked on top) or ranked_only
         self.map_size = 1                               # smaller: the map ends closer to the middle, and woods are no place to drop
+        self.rewards, self.cart = True, 300_000          # the result screen says what was won; what waits in the Elixir Cart
         self.floor = (568, 690)                          # Builder Base platform: middle, half its width
         self.bb_army, self.bb_locked, self.second = None, False, "xxtt" + "tt"     # stage 2: x = dead in stage 1
 
@@ -320,6 +321,12 @@ class FakeGame:
             chest = self.place == "home" and self.chest_every and self.attacks % self.chest_every == 0
             self.go("chest" if chest else "village")
             self.hits = 0
+        elif s == "cart":
+            if self.near(x, y, 1410, 916, 120, 45):
+                self.res["builder"]["elixir"] += self.cart
+                self.cart = 0
+            elif self.near(x, y, 1610, 110, 40, 40):
+                self.go("village")
         elif s == "chest":
             if self.hits >= 4:
                 if self.near(x, y, 975, 976, 130, 40, "c"):
@@ -718,6 +725,18 @@ class FakeGame:
         elif s == "results":
             self.text("Victory", 960, 250, 70)
             self.button("Return Home", 960, 912, 300, 100)
+            if self.place == "builder" and self.rewards:
+                self.text("Rewards:", 1184, 605, 28, anchor="cc")
+                self.text("150 000", 1172, 672, 30, anchor="cc")
+                self.text("12", 1172, 740, 30, anchor="cc")
+        elif s == "cart":
+            self.rect(960, 540, 1360, 940, (110, 95, 90))
+            self.text("Elixir Cart", 960, 115, 46)
+            self.close(1610, 110)
+            self.text("84000", 1160, 250, 32)
+            self.text("Defense Rewards:", 960, 868, 28, (250, 210, 60))
+            self.text(f"{self.cart} / 300000", 920, 916, 28)
+            self.button("Collect", 1410, 916, 240, 90)
         elif s == "chest":
             self.d.rectangle((0, 0, *self.size), fill=(70, 45, 30))
             if self.hits >= 4:

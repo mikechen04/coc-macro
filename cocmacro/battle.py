@@ -8,6 +8,7 @@ import numpy as np
 from . import account, presets, recipes
 from .presets import SPELL_SPACE, TROOP_SPACE, TROOPS, in_order, kind_of, role
 from .screens import attack_button, blue_button, classify, end_button, normal_match, timer
+from .vision import to_number
 
 LONG_WAITS = ("maintenance", "break", "other_device", "under_attack")      # they do not count as being stuck
 LOOT = ("gold", "elixir", "dark")
@@ -39,6 +40,39 @@ def read_loot(sc):
         d = (y - top) / s
         out.setdefault("gold" if d < 64 else "elixir" if d < 116 else "dark", v)
     return out
+
+
+def builder_gold(bot, sc):
+    """The gold on a Builder Base result screen: the first row under Rewards. It counts up, so it is read until it
+    stays the same. None if it could not be read."""
+    was = None
+    for _ in range(6):
+        title, s = sc.find("Rewards:"), sc.space.s
+        rows = sc.numbers((int(title.cx - 125 * s), int(title.cy + 38 * s), int(title.cx + 68 * s), int(title.cy + 92 * s))) if title else []
+        now = rows[0][1] if rows else None
+        if now is not None and now == was:
+            break
+        was = now
+        bot.sleep(0.4)
+        sc = bot.shot()
+        if classify(sc) != "results":
+            break
+    return was
+
+
+def cart_elixir(sc):
+    """What waits in the Elixir Cart, from its window: the first number of "300000 / 300000", or None."""
+    title, s = sc.find("Defense Rewards"), sc.space.s
+    if not title:
+        return None
+    for t in sc.region((int(title.cx - 220 * s), int(title.cy + 15 * s), int(title.cx + 220 * s), int(title.cy + 65 * s)), max(1.0, 1080 / sc.h)):
+        m = re.match(r"([\dOo ,.]+)/([\dOo ,.]+)$", t.raw.strip())
+        now, most = (to_number(g) for g in m.groups()) if m else (None, None)
+        if now is not None and most:
+            if now > most:                               # the drop beside it was read as a digit
+                now %= 10 ** len(str(most))
+            return now if now <= most else None
+    return None
 
 
 def worth(loot):
@@ -1072,7 +1106,7 @@ def builder_attack(bot, preset):
     from .bot import Fatal, Stuck
     bot.do("Opening the Builder Base attack menu")
     start, stage, fighting_since, hero, last_ability, lost, again = bot.clock.time(), 0, 0, None, 0, 0, 0
-    bot.bb_icons = None
+    bot.bb_icons = gold = None
     while bot.clock.time() - start < 480:
         sc = bot.shot()
         state = classify(sc)
@@ -1088,9 +1122,8 @@ def builder_attack(bot, preset):
             if sc.says("train an army", "army is empty"):
                 raise Fatal("Your Builder Base army is empty. Fill it once in the game, then press Start.")
             bot.mine = True
-            bot.tap_text(sc.find("Find Now!"))
             bot.do("Searching for a Builder Base")
-            bot.sleep(3)
+            wait_battle(bot, sc.find("Find Now!"))
         elif state in ("battle", "prepare") and (not stage or state == "prepare" and stage < 2 and now - fighting_since > 15):
             stage += 1                                   # the countdown comes back when stage 2 opens
             bot.do(f"Builder Base stage {stage}: dropping troops")
@@ -1112,17 +1145,18 @@ def builder_attack(bot, preset):
                     now - fighting_since >= preset["ability_after"] and not sc.card_used(hero):
                 last_ability = now
                 bot.tap((hero, sc.space.y(1000)))  # only the hero's ability, never the dragons'
-            bot.sleep(1.5)
+            bot.sleep(0.8)
         elif state == "results":
-            bot.handle(state, sc)
+            gold = builder_gold(bot, sc)
+            bot.handle(state, bot.screen)
             break
         elif state in ("unknown", "loading"):
             bot.waiting("the Builder Base battle", sc, state)
             lost = lost + 1 if state == "unknown" and not bot.mine else 0
-            if lost > 3:
+            if lost > 6:
                 bot.handle(state, sc, lost)
             else:
-                bot.sleep(1.5)
+                bot.sleep(0.5)
         else:
             bot.handle(state, sc)
             if state in LONG_WAITS:
@@ -1130,7 +1164,7 @@ def builder_attack(bot, preset):
     else:
         raise Stuck("The Builder Base battle did not end")
     bot.stats["attacks"] += 1
-    return {}
+    return {} if gold is None else {"gold": gold}
 
 
 def _icon(sc, x):
