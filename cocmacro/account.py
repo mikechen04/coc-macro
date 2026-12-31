@@ -105,8 +105,7 @@ def read_profile(bot, where):
     is "" or None. Nothing in it is pressed."""
     sc = bot.shot()
     bot.tap(sc.space.pt(84, 105, "l"))
-    bot.sleep(1.5)
-    sc = bot.shot()
+    sc = bot.look(lambda s: classify(s) != "village", 2)
     if classify(sc) == "village":
         return "", None
     tag = read_tag(sc.texts) or read_tag(sc.region((0, 0, sc.w, sc.h // 2), max(1.0, 1620 / sc.h)))
@@ -187,8 +186,7 @@ def read_camps(bot):
         if state == "village":
             battle.open_menu(bot)
         elif state == "attack_menu" and normal_match(sc):
-            bot.tap_text(normal_match(sc))
-            bot.sleep(1.5)
+            bot.press(normal_match(sc), 1.5)
         elif state == "army":
             found = camps(sc)
             found["all"] = {level: spaces(sc, level) for level in TROOP_SPACE}      # the level is only known later
@@ -205,7 +203,7 @@ def check(bot, where):
     if not bot.accounts:
         return
     for _ in range(2):                                   # one bad look is not another account
-        seen = Seen(bot.shot())
+        seen = Seen(bot.recent())
         prof = bot.accounts.known(where, seen)
         if prof:
             return bot.accounts.open(prof, seen)
