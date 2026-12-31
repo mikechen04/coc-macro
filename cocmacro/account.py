@@ -203,7 +203,7 @@ def check(bot, where):
     if not bot.accounts:
         return
     for _ in range(2):                                   # one bad look is not another account
-        seen = Seen(bot.recent())
+        seen = Seen(bot.shot())
         prof = bot.accounts.known(where, seen)
         if prof:
             return bot.accounts.open(prof, seen)
