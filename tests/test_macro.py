@@ -861,7 +861,7 @@ def test_zoom_tries_other_ways(tmp_path, monkeypatch):
     dev.adb, dev.serial, dev.ld_dir, dev.ld_index, dev._pinch = "adb", "emulator-5554", str(tmp_path), 0, None
     dev._touch, dev._sent = {}, set()
     assert dev.zoom_out() and dev._pinch == "ld"
-    assert "ld.exe -s 0 sh /data/local/tmp/pinch.sh" in ran[-1]
+    assert "ld.exe -s 0 sh /data/local/tmp/pinch-out-slow.sh" in ran[-1], "this Android has no base64"
     dev.ld_dir, dev._pinch = "", None
     assert dev.zoom_out() is False                       # and it is tried again next time
 

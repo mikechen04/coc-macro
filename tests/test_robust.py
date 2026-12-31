@@ -788,3 +788,33 @@ def test_part_of_a_troop_whose_number_cannot_be_read(tmp_path, monkeypatch):
     had = card["count"]
     d.drop(card, "line", 2)
     assert card["count"] == had - 2 and len(game.deployed) == 2
+
+
+@pytest.mark.parametrize("wide", [True, False])
+def test_the_quick_pinch_writes_the_same_as_the_slow_one(tmp_path, wide):
+    """Played in a real shell, with a file in place of the touch panel."""
+    if sys.platform == "win32":
+        pytest.skip("no shell")
+    name, dev = str(tmp_path / "pinch.sh"), str(tmp_path / "panel")
+    done = subprocess.run(["sh", "-c", adb.quick_pinch(name, dev, 900, 1600, wide) + " 2>&1"], capture_output=True)
+    assert not done.stdout
+    play = open(name).read()
+    subprocess.run(["sh", "-c", play.replace(f"> {dev}", f">> {dev}")], check=True)
+    raw, form = open(dev, "rb").read(), "<qqHHi" if wide else "<iiHHi"
+    size = struct.calcsize(form)
+    got = [f"sendevent {dev} {t} {c} {v}" for *_, t, c, v in (struct.unpack_from(form, raw, i) for i in range(0, len(raw), size))]
+    assert got == adb.pinch_script(dev, 900, 1600).split("; ") and play.count("cat ") == 11
+
+
+def test_a_quick_pinch_without_effect_becomes_the_slow_one(tmp_path, monkeypatch):
+    ran = []
+    monkeypatch.setattr(adb, "find_adb", lambda *a: "adb")
+    monkeypatch.setattr(adb, "ld_folder", lambda *a: "")
+    monkeypatch.setattr(adb.time, "sleep", lambda s: None)
+    touch = "add device 1: /dev/input/event2\n ABS_MT_POSITION_X : value 0, max 1600\n ABS_MT_POSITION_Y : value 0, max 900\n"
+    monkeypatch.setattr(adb.Device, "shell", lambda self, c, timeout=15: (ran.append(c), touch if "getevent" in c else " 02\n" if "od -An" in c else "")[1])
+    dev = adb.Device("emulator-5554")
+    assert dev.zoom_out(1) and ran[-1].startswith("sh /data/local/tmp/pinch-out.sh")
+    count = len(ran)
+    assert dev.zoom_out(2) and len(ran) == count + 2, "prepared only once"
+    assert dev.other_zoom() and dev.zoom_out(1) and "pinch-out-slow.sh" in ran[-1]

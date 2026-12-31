@@ -3,6 +3,7 @@
 ADB talks to Android directly, so the PC mouse and keyboard stay free.
 """
 
+import base64
 import glob
 import logging
 import os
@@ -250,6 +251,7 @@ class Direct:
 
 class Device:
     direct = Direct()
+    _slow = False                                        # pinch with sendevent, because the quick way does not work here
 
     def __init__(self, serial, adb="", ld_dir="", ld_index=None):
         self.adb = find_adb(adb, ld_dir)
@@ -437,10 +439,13 @@ class Device:
 
     def other_zoom(self):
         """The gesture was sent but the game did not react: use another way from now on. False = none left."""
+        if not self._slow:
+            self._slow, self._pinch = True, None
+            return True
         self._dead = getattr(self, "_dead", set()) | {self._pinch}
         self._pinch = None
         if {"adb", "root"} | ({"ld"} if self._ld_exe() else set()) <= self._dead:
-            self._dead = set()
+            self._dead, self._slow = set(), False
             return False
         return True
 
@@ -456,12 +461,9 @@ class Device:
                 if not touch:
                     continue
                 self._touch[way] = touch
-                script = pinch_script(*touch, inward=inward)
-                if script not in self._sent:             # written once, then only started
-                    self.shell(f"echo '{script}' > {PINCH_FILE}")
-                    self._sent = {script}
+                script = self._pinch_file(touch, inward)
                 for _ in range(times):
-                    if self._as(way, f"sh {PINCH_FILE}").strip():      # it only prints when something went wrong
+                    if self._as(way, f"sh {script}").strip():      # it only prints when something went wrong
                         break
                     time.sleep(0.25)
                 else:
@@ -472,6 +474,20 @@ class Device:
                     raise
         self._pinch = None
         return False
+
+    def _pinch_file(self, touch, inward):
+        """Puts the gesture into a file inside Android, once, so that later it is only started. Returns its name."""
+        name = PINCH_FILE.format("out" if inward else "in", "-slow" if self._slow else "")
+        if (name, touch) not in self._sent:
+            if not self._slow:
+                bits = self.shell("od -An -tx1 -j4 -N1 /system/bin/cat").strip()     # 01 = 32-bit, 02 = 64-bit
+                if bits not in ("01", "02") or self.shell(quick_pinch(name, *touch, wide=bits == "02", inward=inward) + " 2>&1").strip():
+                    self._slow = True                    # an Android without these tools
+                    return self._pinch_file(touch, inward)
+            else:
+                self.shell(f"echo '{pinch_script(*touch, inward=inward)}' > {name}")
+            self._sent.add((name, touch))
+        return name
 
     def _ld_exe(self):
         ld = os.path.join(self.ld_dir or "", "ld.exe")
@@ -532,7 +548,7 @@ class Device:
         return "Resolution changed."
 
 
-PINCH_FILE = "/data/local/tmp/pinch.sh"
+PINCH_FILE = "/data/local/tmp/pinch-{}{}.sh"
 
 
 def parse_touch(text):
@@ -551,12 +567,12 @@ def parse_touch(text):
     return None
 
 
-def pinch_script(dev, mx, my, steps=9, inward=True):
-    """`sendevent` lines for two fingers moving to the middle. The touch panel can be rotated
+def pinch_steps(mx, my, steps, inward):
+    """Two fingers moving to the middle, step by step: [[(type, code, value), ...], ...]. The touch panel can be rotated
     against the screen; a pinch through the centre zooms out either way."""
-    ev = []
+    out = []
     for i in range(steps + 1):
-        d = 0.30 - 0.25 * (i if inward else steps - i) / steps
+        d, ev = 0.30 - 0.25 * (i if inward else steps - i) / steps, []
         for slot, sign in ((0, -1), (1, 1)):
             ev.append((3, 47, slot))
             if i == 0:
@@ -564,8 +580,21 @@ def pinch_script(dev, mx, my, steps=9, inward=True):
             ev += [(3, 53, int(mx * (0.5 + sign * d))), (3, 54, int(my * (0.5 + sign * d)))]
         if i == 0:
             ev.append((1, 330, 1))
-        ev.append((0, 0, 0))
-    for slot in (0, 1):
-        ev += [(3, 47, slot), (3, 57, -1)]
-    ev += [(1, 330, 0), (0, 0, 0)]
-    return "; ".join(f"sendevent {dev} {t} {c} {v}" for t, c, v in ev)
+        out.append([*ev, (0, 0, 0)])
+    return [*out, [(3, 47, 0), (3, 57, -1), (3, 47, 1), (3, 57, -1), (1, 330, 0), (0, 0, 0)]]
+
+
+def pinch_script(dev, mx, my, steps=9, inward=True):
+    """One `sendevent` for each value. Works everywhere, but each one starts a program, which took 3 seconds on a real PC."""
+    return "; ".join(f"sendevent {dev} {t} {c} {v}" for step in pinch_steps(mx, my, steps, inward) for t, c, v in step)
+
+
+def quick_pinch(name, dev, mx, my, wide=True, steps=9, inward=True):
+    """The command that prepares a pinch in Android: each step is one small file, so playing it starts only one program
+    per step. wide = 64-bit Android, where the time in front of each value takes 16 bytes instead of 8."""
+    parts, play = [], []
+    for i, step in enumerate(pinch_steps(mx, my, steps, inward)):
+        data = b"".join(struct.pack("<qqHHi" if wide else "<iiHHi", 0, 0, t, c, v) for t, c, v in step)
+        parts.append(f"echo {base64.b64encode(data).decode()} | base64 -d > {name}.{i}")
+        play.append(f"cat {name}.{i} > {dev}")
+    return f"({'; '.join(parts)}; echo '{'; sleep 0.01; '.join(play)}' > {name})"
