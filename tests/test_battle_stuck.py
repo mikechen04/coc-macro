@@ -60,12 +60,11 @@ def test_no_blind_taps_when_the_battle_disappears(tmp_path, monkeypatch, where):
             village.append(1)
             game.go("village")
     game.tap = tap
-    game.taps = lambda pts, gap=0: [tap(*p) for p in pts]
     try:
         battle.drop_army(bot, bot.preset_of("home")) if where == "home" else battle.drop_builder(bot, 1)
     except (Stuck, Stopped):
         pass
-    assert village and len(hits) <= 24, f"{len(hits)} taps in the village"      # one batch can be on its way already
+    assert village and len(hits) <= 16, f"{len(hits)} taps in the village"      # it looks every few seconds
 
 
 def test_collecting_never_hits_a_remove_button(tmp_path, monkeypatch):

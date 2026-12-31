@@ -492,12 +492,6 @@ class Device:
     def tap(self, x, y):
         self.shell(f"input tap {int(x)} {int(y)}")
 
-    def taps(self, points, gap=0.0):
-        """Many taps in one ADB call, which is much faster than one call each."""
-        for i in range(0, len(points), 12):
-            part = [f"input tap {int(x)} {int(y)}" for x, y in points[i:i + 12]]
-            self.shell((f"; sleep {gap}; " if gap else "; ").join(part), timeout=40)
-
     def swipe(self, a, b, ms=500):
         self.shell(f"input swipe {int(a[0])} {int(a[1])} {int(b[0])} {int(b[1])} {int(ms)}")
 
@@ -538,11 +532,13 @@ class Device:
                     continue
                 self._touch[way] = touch
                 script = self._pinch_file(touch, inward)
-                for _ in range(times):
+                for i in range(times):
+                    if i:
+                        time.sleep(0.1)
                     if self._as(way, f"sh {script}").strip():      # it only prints when something went wrong
                         break
-                    time.sleep(0.25)
                 else:
+                    time.sleep(0.25)                     # the view still moves a little
                     self._pinch = way
                     return True
             except DeviceError:
