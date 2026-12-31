@@ -52,6 +52,7 @@ class Bot:
         self.action = "Starting"
         self.screen, self.known = None, Known()
         self.looks, self.read_before = [0, 0.0], tuple(Reader.spent)      # screenshots and the seconds they took
+        self.acts = {"tap": [0, 0.0], "pinch": [0, 0.0]}      # the same for what it does
         self.failures = self.refused = self.backed = 0
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
         self.switch_failed = False                       # a saved army could not be loaded at the first try
@@ -151,13 +152,44 @@ class Bot:
         self.screen = Screen(self.dev.screenshot(), ui=self.ui, known=self.known)
         self.looks[0] += 1
         self.looks[1] += time.perf_counter() - begin
+        if self.looks[0] == 60:                          # early, so it is in the log also when the macro runs on
+            self.log.info("%s", self.speed())
         return self.screen
+
+    def timed(self, what, act, *args):
+        begin = time.perf_counter()
+        try:
+            return act(*args)
+        finally:
+            self.acts[what][0] += 1
+            self.acts[what][1] += time.perf_counter() - begin
+
+    def until(self, done, seconds, every=0.2):
+        """Looks until done(screen) is true, this many seconds at most. True when it was."""
+        end = self.clock.time() + seconds
+        while self.clock.time() < end:
+            self.sleep(every)
+            if done(self.shot()):
+                return True
+        return False
+
+    def press(self, t, seconds):
+        """Taps a button that leads to another screen, and waits only until it is gone. False if it was not tapped."""
+        box = (max(0, t.x - t.h), max(0, t.y - t.h // 2), t.x + t.w + t.h, t.y + t.h * 3 // 2)
+        before = self.screen.patch(box).astype(np.int16)
+        if not self.tap_text(t):
+            return False
+        if self.until(lambda sc: float(np.abs(sc.patch(box) - before).mean()) > 15, seconds):
+            self.sleep(0.3)                              # the new screen slides in
+        return True
 
     def speed(self):
         """For the log: what looking at the game costs on this PC."""
         n, took = self.looks
         reads, reading = (now - was for now, was in zip(Reader.spent, self.read_before))
-        return f"Speed on this PC: a screenshot takes {took / max(1, n):.2f} s, reading {reading / max(1, n):.2f} s ({n} screenshots, {reads} pieces read)"
+        acts = ", ".join(f"a {k} {s / c:.2f} s" for k, (c, s) in self.acts.items() if c)
+        return (f"Speed on this PC: a screenshot takes {took / max(1, n):.2f} s, reading {reading / max(1, n):.2f} s ({n} screenshots, "
+                f"{reads} pieces read){', ' if acts else ''}{acts}")
 
     def measure(self, sc):
         """Learns how big this emulator draws the game's buttons. Returns the village screen to go on with."""
@@ -193,7 +225,7 @@ class Bot:
         if not closing and sp.in_list(*pt):
             self.log.debug("Blocked a tap on the resource list")
             return False
-        self.dev.tap(*self.near(pt))
+        self.timed("tap", self.dev.tap, *self.near(pt))
         return True
 
     def tap_ref(self, x, y, anchor=None):
@@ -434,7 +466,7 @@ class Bot:
             """The last picture, and if anything moved. None if the gesture could not be sent."""
             any_move = False
             for _ in range(6):
-                if not self.dev.zoom_out(2):
+                if not self.timed("pinch", self.dev.zoom_out, 2):
                     return None, False
                 now = small()
                 if not moved(now, was):
@@ -442,7 +474,7 @@ class Bot:
                 was, any_move = now, True
             return was, any_move
         if quick and self.zoom_works:
-            self.dev.zoom_out(2)
+            self.timed("pinch", self.dev.zoom_out, 2)
             self.sleep(0.2)
             return True
         while True:
@@ -469,7 +501,7 @@ class Bot:
         """Once after each arrival in a village."""
         if not self.zoomed:
             self.zoomed = True
-            self.zoom_out()
+            self.zoom_out(quick=True)
 
     def resources(self, where, sc=None):
         """{'gold': n, 'elixir': n, 'dark': n}. Read twice, because the numbers count up."""

@@ -7,7 +7,7 @@ import numpy as np
 
 from . import account, presets, recipes
 from .presets import SPELL_SPACE, TROOP_SPACE, TROOPS, in_order, kind_of, role
-from .screens import attack_button, blue_button, classify, end_button, normal_match
+from .screens import attack_button, blue_button, classify, end_button, normal_match, timer
 
 LONG_WAITS = ("maintenance", "break", "other_device", "under_attack")      # they do not count as being stuck
 LOOT = ("gold", "elixir", "dark")
@@ -370,8 +370,19 @@ def open_menu(bot):
         t = attack_button(sc)
         if not t and (sc.find("Find a Match", "Multiplayer", "Join Tournament") or sc.says("ranked") or blue_button(sc, BATTLE_BUTTON)):
             return bot.sleep(1)
-    bot.tap_text(t) if t else bot.tap_ref(*BATTLE_BUTTON)
+    if t:
+        return bot.press(t, 1.2)
+    bot.tap_ref(*BATTLE_BUTTON)
     bot.sleep(1.2)
+
+
+def wait_battle(bot, t):
+    """Presses the button that starts a search, then looks for only the words over the battle's clock, which is much quicker
+    than reading whole screens. Gives up after a few seconds: the caller looks at everything then."""
+    bot.press(t, 3)
+    for _ in range(3):
+        if bot.until(timer, 2) or classify(bot.screen) not in ("unknown", "loading"):
+            return
 
 
 def start_search(bot):
@@ -390,8 +401,7 @@ def start_search(bot):
         elif state == "attack_menu":
             t = normal_match(sc)
             if t:
-                normal = bot.tap_text(t)
-                bot.sleep(1.5)
+                normal = bot.press(t, 1.5)
                 continue
             unsure += 1
             if unsure < 3 and not sc.find("Find a Match") and sc.find("Multiplayer"):
@@ -422,9 +432,8 @@ def start_search(bot):
                     raise Stuck("The game would not start a battle")
                 raise Fatal("The game would not start a battle. Check that your army is full, then press Start.")
             bot.mine = True
-            bot.tap_text(sc.find("Attack!", box=sc.space.box(1350, 780, 570, 260)))
             bot.do("Searching for a base")
-            bot.sleep(3)
+            wait_battle(bot, sc.find("Attack!", box=sc.space.box(1350, 780, 570, 260)))
         elif state == "dialog" and sc.says("shield", "guard"):
             t = sc.find("Okay", "Attack", "Continue")
             if bot.cfg["safety"]["break_shield"] and t:
@@ -441,7 +450,7 @@ def start_search(bot):
             if lost > 3:                                 # nothing was searched yet, so these are not the clouds
                 bot.handle(state, sc, lost)
             else:
-                bot.sleep(1.5)                           # clouds while searching
+                bot.sleep(0.5)                           # clouds while searching
         else:
             before = bot.clock.time()
             bot.handle(state, sc)

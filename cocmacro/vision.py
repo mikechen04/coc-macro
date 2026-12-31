@@ -18,7 +18,7 @@ import numpy as np
 
 from .space import Space
 
-OCR_THREADS = min(4, max(2, (os.cpu_count() or 4) // 3))      # leaves the PC usable
+OCR_THREADS = min(6, max(2, (os.cpu_count() or 4) // 2))      # leaves the PC usable
 SMALLEST = 64                                            # smaller pieces are enlarged before looking for words
 _LOOKALIKE = str.maketrans({"O": "0", "o": "0", "Q": "0", "D": "0", "l": "1", "I": "1", "|": "1", "i": "1",
                             "S": "5", "s": "5", "B": "8", "Z": "2", "z": "2", "G": "6", "g": "9"})

@@ -176,7 +176,7 @@ function live() {
   logs(w);
 }
 const line = l => el("li", {class: l.level},
-  el("time", {}, new Date(l.t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})), l.text);
+  el("time", {}, new Date(l.t * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit", second: "2-digit"})), l.text);
 function logs(w) {
   const list = $("#log"), key = l => cur + l.t + l.text, last = w.log.at(-1), now = last ? key(last) : cur;
   if (now === lastLog && list.children.length) return;
