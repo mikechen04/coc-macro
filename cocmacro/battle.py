@@ -397,7 +397,7 @@ def home_attack(bot, preset):
 def open_menu(bot):
     """Presses the village's Battle button."""
     bot.village_zoom()
-    sc = bot.shot()
+    sc = bot.recent()
     t = attack_button(sc)
     if not t:                                            # the menu itself, badly read, has the Ranked button near here
         sc.add(sc.region(sc.space.box(0, 380, 560, 700, "l")))

@@ -569,10 +569,11 @@ def parse_touch(text):
 
 def pinch_steps(mx, my, steps, inward):
     """Two fingers moving to the middle, step by step: [[(type, code, value), ...], ...]. The touch panel can be rotated
-    against the screen; a pinch through the centre zooms out either way."""
+    against the screen; a pinch through the centre zooms out either way. Further out than 0.24, a finger would land on
+    the troop bar or the Next button. Both are down before either one moves."""
     out = []
     for i in range(steps + 1):
-        d, ev = 0.30 - 0.25 * (i if inward else steps - i) / steps, []
+        d, ev = 0.24 - 0.19 * (i if inward else steps - i) / steps, []
         for slot, sign in ((0, -1), (1, 1)):
             ev.append((3, 47, slot))
             if i == 0:
@@ -585,16 +586,16 @@ def pinch_steps(mx, my, steps, inward):
 
 
 def pinch_script(dev, mx, my, steps=9, inward=True):
-    """One `sendevent` for each value. Works everywhere, but each one starts a program, which took 3 seconds on a real PC."""
+    """One `sendevent` for each value. Works everywhere, but it took 3 seconds on a real PC, more like a drag than a pinch."""
     return "; ".join(f"sendevent {dev} {t} {c} {v}" for step in pinch_steps(mx, my, steps, inward) for t, c, v in step)
 
 
 def quick_pinch(name, dev, mx, my, wide=True, steps=9, inward=True):
-    """The command that prepares a pinch in Android: each step is one small file, so playing it starts only one program
-    per step. wide = 64-bit Android, where the time in front of each value takes 16 bytes instead of 8."""
+    """The command that prepares a pinch in Android: each step is one small file, and the touch panel is opened only once,
+    because opening and closing it is what takes the time. wide = 64-bit Android, where the time in front of each value takes 16 bytes instead of 8."""
     parts, play = [], []
     for i, step in enumerate(pinch_steps(mx, my, steps, inward)):
         data = b"".join(struct.pack("<qqHHi" if wide else "<iiHHi", 0, 0, t, c, v) for t, c, v in step)
         parts.append(f"echo {base64.b64encode(data).decode()} | base64 -d > {name}.{i}")
-        play.append(f"cat {name}.{i} > {dev}")
-    return f"({'; '.join(parts)}; echo '{'; sleep 0.01; '.join(play)}' > {name})"
+        play.append(f"cat {name}.{i} >&3")
+    return f"({'; '.join(parts)}; echo 'exec 3> {dev}; {'; sleep 0.01; '.join(play)}' > {name})"

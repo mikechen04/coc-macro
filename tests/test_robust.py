@@ -799,7 +799,7 @@ def test_the_quick_pinch_writes_the_same_as_the_slow_one(tmp_path, wide):
     done = subprocess.run(["sh", "-c", adb.quick_pinch(name, dev, 900, 1600, wide) + " 2>&1"], capture_output=True)
     assert not done.stdout
     play = open(name).read()
-    subprocess.run(["sh", "-c", play.replace(f"> {dev}", f">> {dev}")], check=True)
+    subprocess.run(["sh", "-c", play.replace("> ", ">> ")], check=True)
     raw, form = open(dev, "rb").read(), "<qqHHi" if wide else "<iiHHi"
     size = struct.calcsize(form)
     got = [f"sendevent {dev} {t} {c} {v}" for *_, t, c, v in (struct.unpack_from(form, raw, i) for i in range(0, len(raw), size))]

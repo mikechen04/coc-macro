@@ -58,7 +58,7 @@ def upgrade(bot, where, res):
     money = budget(bot.cfg, where, res)
     if not money or max(money.values()) <= 0:
         return 0
-    sc = bot.shot()
+    sc = bot.recent()
     # Waits for a nearly full storage. Where the bar cannot be read, for a set amount instead.
     ready, full = False, {}
     for i, r in enumerate(("gold", "elixir")):
@@ -107,17 +107,16 @@ def one_batch(bot, where, money, failed, full):
     """The fuller storage pays first. (walls upgraded, spent, resource, price). resource None = no wall can be paid."""
     from .bot import BUILD_BUTTON
     none = (0, 0, None, 0)
-    sc = bot.shot()
     bot.tap_ref(*BUILD_BUTTON)
-    bot.sleep(1.2)
+    bot.sleep(0.7)
     bot.tap_ref(*TAB[where])
-    bot.sleep(1.0)
+    bot.sleep(0.6)
     sc = bot.shot()
     if classify(sc) not in ("build_panel", "window"):
         bot.log.info("The Build list did not open, so no walls this time")
         bot.save_shot("build-list")
         return none
-    found, seen = [], None                               # read the whole list: lowest walls first
+    found, seen, scrolled = [], None, 0                               # read the whole list: lowest walls first
     for page in range(MAX_PAGES):
         rows = wall_rows(sc)
         found += [(price, page) for price, _, _ in rows]
@@ -126,6 +125,7 @@ def one_batch(bot, where, money, failed, full):
             break                                        # the list did not move: this is the end
         seen = look
         _scroll(bot, sc, 1)
+        scrolled += 1
         sc = bot.shot()
     bot.no_walls[where] = 0 if found else bot.no_walls.get(where, 0) + 1
     if not found:
@@ -137,7 +137,7 @@ def one_batch(bot, where, money, failed, full):
     for price, page in sorted(found):
         pay = [r for r in sorted(money, key=lambda r: (-full.get(r, 0), -money[r])) if money[r] >= price and (price, r) not in failed]
         if pay:
-            _scroll(bot, sc, -MAX_PAGES)
+            _scroll(bot, sc, -min(MAX_PAGES, scrolled + 1))      # back to the top
             _scroll(bot, sc, page)
             sc = bot.shot()
             row = next((x for x in wall_rows(sc) if x[0] == price), None)
@@ -150,7 +150,7 @@ def one_batch(bot, where, money, failed, full):
     price, count, y, r = pick
     fail = (0, 0, r, price)
     bot.tap((sc.space.x(1600), y), closing=True)         # a row inside the panel, not the resource list
-    bot.sleep(1.8)
+    bot.sleep(1.2)
 
     s = sc.space.s
     area = sc.space.box(250, 780, 1150, 210, "c")
