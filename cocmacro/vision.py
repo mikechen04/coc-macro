@@ -412,7 +412,10 @@ class Screen:
         s = self.space.s
         x0, x1 = max(0, int(cx - 70 * s)), min(self.w, int(cx + 70 * s))
         y0 = self.space.y(908)                           # the card's top edge: real bars sit right at the top
-        hsv = cv2.cvtColor(self.img[y0:self.space.y(1078), x0:x1], cv2.COLOR_BGR2HSV)
+        part = self.img[y0:self.space.y(1078), x0:x1]
+        if part.size == 0:                               # past the edge of the screen
+            return None
+        hsv = cv2.cvtColor(part, cv2.COLOR_BGR2HSV)
         green = (hsv[..., 0] >= 38) & (hsv[..., 0] <= 85) & (hsv[..., 1] > 120) & (hsv[..., 2] > 110)
         rows = []
         for i, line in enumerate(green):
@@ -428,7 +431,7 @@ class Screen:
             band = [rows.pop(0)]
             while rows and rows[0][0] == band[-1][0] + 1:
                 band.append(rows.pop(0))
-            if 3 * s <= len(band) <= 22 * s and (best is None or len(band) > len(best)):
+            if 3 * s <= len(band) <= 34 * s and (best is None or len(band) > len(best)):
                 best = band
         if not best:
             return None

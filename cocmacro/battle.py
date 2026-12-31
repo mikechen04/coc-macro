@@ -689,6 +689,8 @@ class Drop:
         bar = bot.bar or {"pictures": {}, "move": 0}
         self.move, self.at = bar["move"], 0              # how far the bar can slide, and where it is now
         self.start = {c["x"]: bar["pictures"].get(c["x"], sc.patch(sc.card_box(c["x"]))).copy() for c in self.cards}
+        # Cards that look like they have a health bar already, or that are past the edge, where that is not known.
+        self.green = {c["x"] for c in self.cards if c["x"] > sc.w - 50 * self.space.s or sc.health_bar(c["x"])}
         self.sides = SIDE_ORDER[:preset["sides"]]
         self.out, self.proved, self.over = bot.drop_out, False, False      # how far out, does that work, did the battle end
         self.bars, self.used, self.down, self.moved = {}, set(), set(), set()     # hero cards: health bars, abilities used, dropped
@@ -790,7 +792,7 @@ class Drop:
     def out_now(self, sc, card):
         """True if a card without a number looks used or different than before the battle."""
         x = card["x"] - self.at
-        return sc.card_used(x) or _new_bar(self.start[card["x"]], sc, x)
+        return bool(sc.card_used(x) or _new_bar(self.start[card["x"]], sc, x) or card["x"] not in self.green and sc.health_bar(x))
 
     def drop(self, card, how, count=None):
         """Drops `count` (or all) of a card. If nothing comes out, moves further out and retries."""
@@ -825,6 +827,9 @@ class Drop:
                     return True
                 continue
             now = sc.count_of(card["x"] - self.at)
+            if now is None and want < card["count"]:      # not readable: more of them now would come out too early
+                card["count"] -= want
+                return True
             if now is not None and now < card["count"]:
                 left_of_want = want - (card["count"] - now)
                 card["count"] = now

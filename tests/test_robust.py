@@ -472,6 +472,22 @@ def test_opened_twice(data):
     assert subprocess.run([sys.executable, "-c", ask], input="\n", capture_output=True, text=True).stdout.strip() == "True"
 
 
+def test_an_older_version_is_still_open(tmp_path, monkeypatch):
+    """Its window was closed, so it hides next to the clock. Both would play on the same emulator."""
+    monkeypatch.delenv("COCMACRO_DATA", raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    for name in ("old", "new"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "SakuraMacro.exe").write_text("")
+    (tmp_path / "old" / "data").mkdir()
+    (tmp_path / "old" / "data" / "settings.json").write_text("{}")
+    held = config.hold(str(tmp_path / "old" / "data" / "open.lock"))
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "new" / "SakuraMacro.exe"))
+    assert not config.only_one() and not (tmp_path / "new" / "data").exists()      # nothing copied yet
+    held.close()
+    assert config.only_one() and (tmp_path / "new" / "data" / "settings.json").exists()
+
+
 # ------------------------------------------------------------------ Windows
 def test_no_notifications_do_not_stop_the_run(monkeypatch):
     def popen(*a, **k):
@@ -745,3 +761,30 @@ def test_programs_do_not_hold_the_macros_folder():
     """adb's server stays open after the macro, and Windows does not delete a folder that a program was started in."""
     where = adb._run([sys.executable, "-c", "import os; print(os.getcwd())"]).stdout.strip()
     assert os.path.realpath(where) == os.path.realpath(os.path.expanduser("~"))
+
+
+@pytest.mark.parametrize("size", [(1594, 900, 1.18), (1920, 1080, 1.0), (960, 540, 1.18)])
+def test_health_bar_like_the_real_one(tmp_path, size):
+    """It is as wide as the card and 25 high. It was taken for grass, so abilities only went off on the timer."""
+    game, bot = make(tmp_path, {"size": size})
+    game.start_base()
+    game.level = 0
+    bot.screen = bot.shot()
+    d = battle.Drop(bot, bot.preset_of("home"))
+    d.run()                                              # ends with the bar where the heroes are
+    d.check_heroes(bot.shot())
+    assert d.down and all(c["x"] in d.bars for c in d.cards if c["kind"] == "hero")
+
+
+def test_part_of_a_troop_whose_number_cannot_be_read(tmp_path, monkeypatch):
+    """It was dropped again and again, up to 12 times, and at last at the other sides of the base."""
+    game, bot = make(tmp_path)
+    game.start_base()
+    game.level = 0
+    bot.screen = bot.shot()
+    d = battle.Drop(bot, bot.preset_of("home"))
+    card = max((c for c in d.cards if c["kind"] == "troop"), key=lambda c: c["count"])
+    monkeypatch.setattr(Screen, "count_of", lambda sc, x: None)
+    had = card["count"]
+    d.drop(card, "line", 2)
+    assert card["count"] == had - 2 and len(game.deployed) == 2

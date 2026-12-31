@@ -809,9 +809,9 @@ class FakeGame:
                 self.siege_art(x, sp.y(980), self.siege)
             if k == "h" and i in getattr(self, "landed", {}) and self.place == "home" and self.health_bars:
                 hp = self.hero_health(i)
-                self.d.rectangle((x - 46 * s, sp.y(1040), x + 46 * s, sp.y(1050)), fill=(25, 25, 25))
+                self.d.rectangle((x - 54 * s, sp.y(926), x + 54 * s, sp.y(951)), fill=(25, 25, 25))      # like the real one
                 if hp > 0:
-                    self.d.rectangle((x - 46 * s, sp.y(1040), x - 46 * s + 92 * s * hp, sp.y(1050)),
+                    self.d.rectangle((x - 54 * s, sp.y(926), x - 54 * s + 108 * s * hp, sp.y(951)),
                                      fill=(80, 210, 40) if hp > .5 else (240, 200, 40) if hp > .25 else (225, 40, 30))
             if k == "o":                                 # one card for two camps
                 y, t = sp.y(938), f"{n}x"

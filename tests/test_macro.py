@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+import os
 import shutil
 import subprocess
 import urllib.error
@@ -882,8 +883,10 @@ def test_new_version_takes_over_the_settings(tmp_path):
     (renamed.parent / "SakuraMacro.exe").write_text("")
     shutil.rmtree(new.parent)
     assert config.carry_over(str(renamed)) == str(old) and (renamed / "settings.json").read_text() == "main"
-    third = version("ClashMacro-windows (2)")            # two old folders can be two accounts: never guess
-    assert config.carry_over(str(third)) is None and not third.exists()
+    (renamed / "settings.json").write_text("newer")
+    os.utime(old / "settings.json", (1, 1))
+    third = version("ClashMacro-windows (2)")            # more than one old folder: the one that was used last
+    assert config.carry_over(str(third)) == str(renamed) and (third / "settings.json").read_text() == "newer"
 
 
 def test_collects_every_6_to_8_hours_across_runs(tmp_path):

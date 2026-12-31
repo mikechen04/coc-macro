@@ -24,7 +24,7 @@ def main():
     if a.self_test:
         sys.exit(self_test())
     if not config.only_one():
-        notify("Sakura Macro is already open", "Find its icon next to the clock.")
+        notify("Sakura Macro is already open", "Find its icon next to the clock. An older version counts too: right-click the icon to quit it.")
         return
     m = Manager()
     m.set_hotkeys()
