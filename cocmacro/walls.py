@@ -45,8 +45,8 @@ def wall_rows(sc):
 
 
 def parse_question(text):
-    """'... selected Walls for 40 000 Gold?' -> (40000, 'gold')."""
-    m = re.search(r"for\s*([\d\s,.OoIl]+?)\s*(gold|elixir|gem|wall ?ring)", text, re.I)
+    """'... selected Walls for 40 000 Gold?' -> (40000, 'gold'). The Builder Base says Builder Gold."""
+    m = re.search(r"for\s*([\d\s,.OoIl]+?)\s*(?:bu\w{2,4}er\s*)?(gold|elixir|gem|wall ?ring)", text, re.I)
     if not m:
         return None, None
     return to_number(m.group(1)), m.group(2).lower()
@@ -134,6 +134,13 @@ def _adds(sc):
     return _buttons(sc, "addwall") + [t for t in _buttons(sc, "add") if _under(sc, t, "wall")]
 
 
+def _ten(sc, t):
+    """This Add Wall button adds ten at once: its picture says +10."""
+    s = sc.space.s
+    return any("10" in u.raw.replace("O", "0").replace("o", "0") for u in
+               sc.region((max(0, int(t.cx - 70 * s)), int(t.y - 75 * s), int(t.cx + 75 * s), int(t.y - 3 * s)), max(1.5, 1620 / sc.h)))
+
+
 def one_batch(bot, where, money, failed, full):
     """The fuller storage pays first. (walls upgraded, spent, resource, price). resource None = no wall can be paid."""
     from .bot import BUILD_BUTTON
@@ -199,7 +206,7 @@ def one_batch(bot, where, money, failed, full):
     want = max(1, min(count, money[r] // price, bot.cfg["walls"]["max_batch"]))
     if want > 1:
         sc = bot.shot()
-        adds = _adds(sc) or _adds(_closer(sc))
+        adds = [t for t in _adds(sc) or _adds(_closer(sc)) if not _ten(sc, t)]
         bot.save_shot("wall-add")
         if adds:
             t = min(adds, key=lambda t: abs(t.cx - spot[0]) + abs(t.cy - spot[1]))

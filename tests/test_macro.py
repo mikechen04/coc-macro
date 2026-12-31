@@ -65,6 +65,7 @@ def test_numbers():
     assert to_number("2O 5l0") == 20510
     assert to_number("Next") is None
     assert parse_question("Walls for 4 500 000 Gold?") == (4_500_000, "gold")
+    assert parse_question("Walls For 450000 Builder Gold?") == parse_question("Walls For 450000BuildeRGold?") == (450_000, "gold")
     assert parse_question("Buy for 40 gems?")[1] == "gem"
     assert parse_question("Upgrade Walls") == (None, None)
 
