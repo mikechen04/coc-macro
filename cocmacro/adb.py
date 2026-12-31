@@ -302,6 +302,11 @@ class Picture:
                 out += part
         return bytes(out)
 
+    def __str__(self):
+        """For the log: the usual seconds of each way."""
+        usual = {k: sorted(v)[len(v) // 2] for k, v in self.took.items() if v}
+        return " (" + ", ".join(f"{k} {v:.2f}" for k, v in usual.items()) + (", no network" if self.off else "") + ")"
+
     def close(self):
         self.off = True
         if self.line:
@@ -321,6 +326,9 @@ class Device:
             raise DeviceError("adb.exe was not found. Set your emulator's adb.exe or your LDPlayer folder on the Emulators page.")
         self._pinch, self._offline, self._touch, self._sent = None, 0, {}, set()
         self._picture = Picture()
+
+    def picture_ways(self):
+        return str(self._picture)
 
     # --- basics
     def _cmd(self, *args, timeout=15, text=True):
