@@ -1358,14 +1358,14 @@ def _camps(sc, xs):
 
 
 def _waits(sc, x):
-    """True if this card's troop is surely still to be dropped: the strip at its top is blue or purple. It turns dark
-    when the troop is out."""
+    """True if this card's troop is surely still to be dropped: the card's lower edge is blue. It is green or grey once
+    the troop is out. That edge stays in place when a card is picked or moves up, and no troop's picture reaches it."""
     s = sc.space.s
-    strip = sc.patch((int(x - 40 * s), sc.space.y(924), int(x + 40 * s), sc.space.y(944)))
-    if not strip.size:
+    rim = sc.patch((max(0, int(x - 36 * s)), sc.space.y(1058), int(x + 36 * s), sc.space.y(1076)))
+    if not rim.size:
         return False
-    h, sat, v = np.median(cv2.cvtColor(strip, cv2.COLOR_BGR2HSV).reshape(-1, 3), axis=0)
-    return 100 < h < 156 and sat > 140 and v > 180
+    h, sat, v = cv2.split(cv2.cvtColor(rim, cv2.COLOR_BGR2HSV))
+    return float(((h > 98) & (h < 126) & (sat > 110) & (v > 140)).mean()) > 0.15
 
 
 def _came_out(before, sc, x):
@@ -1383,7 +1383,17 @@ def _came_out(before, sc, x):
 
 def still_there(bot, sc):
     """The cards on the bar that are neither grey nor known to be out."""
-    return [x for x in sc.cards() if not sc.card_used(x) and (_waits(sc, x) or all(abs(x - d) > 50 * sc.space.s for d in bot.bb_down))]
+    s, xs = sc.space.s, sc.cards()
+    seen = [x for x in xs if not sc.card_used(x) and (_waits(sc, x) or all(abs(x - d) > 50 * s for d in bot.bb_down))]
+    known = sorted(set(bot.bb_slots) | set(xs))          # a card's edges are easily missed, so its place is looked at too
+    gaps = [b - a for a, b in zip(known, known[1:]) if 100 * s < b - a < 145 * s]
+    if gaps:
+        gap = float(np.median(gaps))
+        known += [round(known[0] + gap * i) for i in range(-3, 13)]
+    for x in known:
+        if 40 * s < x < sc.w - 40 * s and all(abs(x - o) > 50 * s for o in seen) and _waits(sc, x):
+            seen.append(x)
+    return sorted(seen)
 
 
 def builder_bar(bot):
@@ -1416,9 +1426,13 @@ def drop_builder(bot, stage):
     first = not bot.bb_down
     if first:
         bot.zoom_out_battle(stage)
+        bot.bb_slots = []
     sc, xs = builder_bar(bot)
     live = still_there(bot, sc)
-    if not xs:                                           # drop blindly: a tap on an empty place does nothing
+    xs = sorted({*xs, *(x for x in live if all(abs(x - o) > 50 * sc.space.s for o in xs))})
+    if first:
+        bot.bb_slots = xs
+    if not xs and first:                                 # drop blindly: a tap on an empty place does nothing
         bot.save_shot("builder-no-cards")
         bot.once("bb-cards", "The Builder Base troop bar could not be read, so every place on it is tried")
         corners = shape(ring(sc), 8)
