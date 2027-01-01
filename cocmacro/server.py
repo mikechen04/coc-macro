@@ -51,6 +51,9 @@ def make_server(manager, port=0):
             if hasattr(os, "startfile"):
                 os.startfile(folder)
             return {"folder": folder}
+        if path == "look":
+            m.update.next = 0
+            return m.view()
         if path == "update":
             if any(w.state != "stopped" for w in m.workers.values()):
                 raise ValueError("Press Stop first. The macro starts again after the update.")

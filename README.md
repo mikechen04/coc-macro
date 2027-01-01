@@ -56,7 +56,7 @@ You can use other windows while it runs. Do not minimize LDPlayer if it pauses w
 | F8 | Pause or resume |
 | F7 | Stop right away, also in the middle of an attack |
 
-Change the keys under Settings > Hotkeys. Closing the window hides it next to the clock. Right-click that icon
+Change the keys under Settings > App. Closing the window hides it next to the clock. Right-click that icon
 to quit.
 
 ## Profiles

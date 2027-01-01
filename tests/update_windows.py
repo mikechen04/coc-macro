@@ -47,6 +47,13 @@ for _ in range(240):                                     # packing the release t
     except OSError:
         time.sleep(0.5)
 try:
+    real = subprocess.Popen([os.path.join(root, "SakuraMacro.exe"), "--no-open", "--port", "8123"])
+    seen = until(lambda u: u["looked"])                  # the real GitHub, so that its certificate is checked too
+    print("GitHub itself:", seen)
+    assert "CERTIFICATE" not in seen["problem"].upper() and "URLError" not in seen["problem"], seen
+    real.kill()
+    real.wait()
+    time.sleep(1)
     first = subprocess.Popen([os.path.join(root, "SakuraMacro.exe"), "--no-open", "--port", "8123"],
                              env={**os.environ, "COCMACRO_UPDATES": "http://127.0.0.1:8124/latest"})
     print("open:", until(lambda u: u["new"] == 999999))
