@@ -124,6 +124,7 @@ class FakeGame:
             self.list_scroll = max(0, min(most, self.list_scroll + (a[1] - b[1]) / self.sp.s))
         if self.state == "build":
             self.scroll = max(0, min(1, self.scroll + (1 if b[1] < a[1] else -1)))
+            self.list_px = max(0, min(74 * len(self.LIST) - 680, self.list_px + (a[1] - b[1]) / self.sp.s * (1 + self.glide)))
 
     def write(self, text):
         if self.state == "rename":
@@ -234,7 +235,7 @@ class FakeGame:
             elif self.near(x, y, 105, 1010, 90, 90):
                 self.go("attack_menu" if self.place == "home" else "builder_menu")
             elif self.near(x, y, 1815, 975, 60, 60):
-                self.scroll = 0
+                self.scroll = self.list_px = 0
                 self.go("build")
             elif self.full_bubbles and (self.on_map(x, y, 900, 400) or self.on_map(x, y, 1100, 600)):
                 self.collected += 1
@@ -471,6 +472,29 @@ class FakeGame:
             self.quits += 1
             self.stop_game()
 
+    LIST = ("Push Trap", "Mega Mine", "Crusher", "Mine x 2", "Tesla", "Roaster", "WALL1", "WALL0", "Spring Trap", "Fire Trap", "Giant Cannon",
+            "Lava Launcher", "Zapper", "Guard Post", "Air Bombs", "Multi Mortar", "Star Laboratory", "Gold Storage", "Archer Tower")
+    deaf = False                                         # two quick presses on Add Wall count as one
+    glide = 0                                            # how much further than the finger the list slides
+
+    def list_rows(self):
+        """[(name, price, kind, y)]. The Builder Base's list as in a real picture: all walls together, somewhere in the middle."""
+        if self.place == "home":
+            return [(*row, 180 + i * 110) for i, row in enumerate(self.rows())]
+        out = []
+        for i, name in enumerate(self.LIST):
+            y = 110 + 74 * i - self.list_px
+            if name.startswith("WALL"):
+                n = int(name[-1])
+                if not self.walls[n][1]:
+                    continue
+                name, cost, kind = f"Wall x {self.walls[n][1]}", self.walls[n][0], f"wall{n}"
+            else:
+                cost, kind = 300_000 + 10_000 * i, "gold"
+            if 70 < y < 800:
+                out.append((name, cost, kind, y))
+        return out
+
     def rows(self):
         if self.scroll == 0:
             return [("Hidden Tesla", 5_200_000, "gold"), ("Wizard Tower x 2", 6_100_000, "gold"),
@@ -480,14 +504,15 @@ class FakeGame:
     def tap_build(self, x, y):
         if self.near(x, y, 1888, 34, 30, 30):
             return self.go("village")
-        for i, (name, _, kind) in enumerate(self.rows()):
-            if x > self.sp.x(1420) and abs(y - (180 + i * 110) * self.sp.s) < 45 * self.sp.s:
+        for name, _, kind, row in self.list_rows():
+            if x > self.sp.x(1420) and abs(y - row * self.sp.s) < (45 if self.place == "home" else 37) * self.sp.s:
                 if "Tree" in name:
                     self.obstacles_removed += 1
                 if kind.startswith("wall"):
                     self.picked, self.wall_n = int(kind[-1]), 1
                     self.go("wall_sel")
 
+    list_px = 0
     drags = 0                                            # so many pinches only drag a Builder Base battle to its corner
     moved = False                                        # and there it is now, closer than usual
     no_add = False                                       # a screen where Add Wall cannot be read
@@ -509,6 +534,9 @@ class FakeGame:
         if hit[0] == "Upgrade More":
             self.state = "wall_multi"
         elif hit[0].startswith("Add Wall"):
+            fast, self.added = self.clock.time() - getattr(self, "added", 0) < 0.25, self.clock.time()
+            if self.deaf and fast:
+                return
             self.wall_n = min(self.walls[self.picked][1], self.wall_n + (10 if hit[0].endswith("+10") else 1))
         elif hit[1]:
             self.pay = hit[1]
@@ -600,9 +628,10 @@ class FakeGame:
             if self.bars:
                 left, y, s = self.sp.x(1650 if k == "dark" else 1568), (48 + 62 * i) * self.sp.s, self.sp.s
                 right, top = self.sp.x(1903), 200_000 if k == "dark" else self.cap
-                self.d.rectangle((left, y - 22 * s, right, y + 22 * s), fill=(60, 50, 40))
+                self.d.rectangle((left, y - 22 * s, right, y + 22 * s), fill=(100, 95, 90))
                 self.d.rectangle((right - (right - left) * min(1, v / top), y - 22 * s, right, y + 22 * s),
                                  fill={"gold": (245, 200, 40), "elixir": (215, 60, 210), "dark": (60, 40, 80)}[k])
+                self.d.rectangle((left, y - 22 * s, right, y + 22 * s), outline=(15, 15, 15), width=max(2, round(3 * s)))
             self.text(f"{v:,}".replace(",", " "), 1740, 48 + 62 * i, 34, dim=dim)
         self.text("1 204", 1770, 48 + 62 * len(res), 34, dim=dim)
         self.rect(1665, 48 + 62 * len(res), 40, 40, (40, 180, 40))
@@ -648,10 +677,11 @@ class FakeGame:
                 self.close(1888, 34, size=48)
                 self.rect(105, 975, 160, 170, (96, 140, 60))              # the panel hides the Battle button
                 self.text("Buildings & Heroes", 1665, 34, 30, anchor="r")
-                self.text("Suggested upgrades", 1665, 100, 26, anchor="r")
-                for i, (name, cost, _) in enumerate(self.rows()):
-                    self.text(name, 1565, 180 + i * 110, 28, anchor="rt")
-                    self.text(f"{cost:,}".replace(",", " "), 1800, 180 + i * 110, 28, anchor="rt")
+                if self.place == "home":
+                    self.text("Suggested upgrades", 1665, 100, 26, anchor="r")
+                for name, cost, _, y in self.list_rows():
+                    self.text(name, 1565, y, 28, anchor="rt")
+                    self.text(f"{cost:,}".replace(",", " "), 1800, y + (18 if self.place == "builder" else 0), 28, anchor="rt")
             elif s.startswith("wall_") and s != "wall_q":
                 self.draw_wall(s)
             elif s == "wall_q":
@@ -773,6 +803,7 @@ class FakeGame:
             self.rect(1665, 540, 510, 1080, (60, 55, 50), "r")
             self.close(1888, 34, size=48)
             self.text("Buildings & Heroes", 1665, 34, 30, anchor="r")
+            self.text(f"Wall (Level 4)x {self.wall_n}", 700, 625, 34, anchor="l")
         else:
             self.text(f"Wall (Level 12) x {self.wall_n}", 960, 770, 34)
         for n, pay, x, y, a in self.wall_buttons():
@@ -832,7 +863,7 @@ class FakeGame:
         for i, (n, k, shown) in enumerate(self.cards):
             x, s = self.card_x(i), sp.s
             if self.real_bar and self.place == "builder":
-                self.real_card(x, n, k, i in self.landed)
+                self.real_card(x, n, k, i in self.landed or k == "h" and self.stage == 2)       # a survivor keeps its bar
                 continue
             box = (x - 54 * s, sp.y(918), x + 54 * s, sp.y(1068))
             fill = colours[k] if n > 0 else (120, 120, 120)
@@ -871,7 +902,8 @@ class FakeGame:
         d.rectangle((x0 + 2, y(914 - up), x1 - 2, y(1065)), fill=body)
         d.rectangle((x0 + 2, y(914 - up), x1 - 2, y(948 - up)), fill=(190, 70, 250) if k != "x" else (150, 150, 150))
         if k != "x":
-            d.ellipse((x - 34 * s, y(965), x + 34 * s, y(1040)), fill=(150, 110, 90) if k == "h" else (70, 190, 60))
+            high = 2 * up if k == "h" else 0
+            d.ellipse((x - 34 * s, y(965 - high), x + 34 * s, y(1040 - high)), fill=(150, 110, 90) if k == "h" else (70, 190, 60))
         if out and k != "x":
             top = 893 if k == "h" else 926
             inset = 9 * s if k == "h" else 2

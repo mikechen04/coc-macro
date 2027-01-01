@@ -138,8 +138,11 @@ async function ask(q) {
       attacks: () => [open],
     }[q.kind]()));
 }
+const lookedAt = u => u.looking || !u.looked ? "Looking for a new version" : u.problem ? `Could not look for a new version. ${u.problem}`
+  : u.new ? `Version ${u.new} is ready` : "This is the newest version";
 /* A new version: one press installs it. */
 function news(u) {
+  if (u && $("#looked")) put($("#looked"), lookedAt(u));
   const box = $("#update"), sig = JSON.stringify(u || "");
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
@@ -361,7 +364,7 @@ function editCard(p) {
 }
 
 /* ---------- settings ---------- */
-const TABS = {loot: "Loot", attack: "Attacks", walls: "Walls", stop: "Session", app: "Hotkeys"};
+const TABS = {loot: "Loot", attack: "Attacks", walls: "Walls", stop: "Session", app: "App"};
 function settings() {
   const v = prof.mode, home = v === "home", names = Object.keys(TABS).filter(k => home || k !== "loot");
   if (!names.includes(tab)) tab = "attack";
@@ -418,7 +421,8 @@ function hotkeys() {
         }}}))),
     field("Keep running when closed", "Right-click the icon next to the clock to quit", el("input", {type: "checkbox", class: "switch", checked: app.tray,
       "aria-label": "Keep running when closed", on: {change: act(async e => { app = await api("app", {set: {tray: e.target.checked}}); })}})),
-    ...(state.update?.build ? [field("Version", "New versions show up here by themselves", el("b", {}, state.update.build))] : [])];
+    ...(state.update?.build ? [field("Version", el("span", {id: "looked"}, lookedAt(state.update)), el("div", {class: "row"}, el("b", {}, state.update.build),
+      el("button", {on: {click: act(async () => { state = await api("look"); live(); })}}, "Look for updates")))] : [])];
 }
 
 /* ---------- profiles: one per game account, with its own settings and armies ---------- */

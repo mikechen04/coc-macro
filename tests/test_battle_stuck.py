@@ -370,11 +370,37 @@ def test_dragons_after_the_hero(tmp_path, ui):
     assert battle.still_there(bot, bot.shot()) == []
 
 
-def test_whole_builder_battle_at_hall_10(tmp_path):
+def test_whole_builder_battle_at_hall_10(tmp_path, monkeypatch):
     game, bot = make(tmp_path, {"size": (1600, 900, 1.18), "place": "builder"})
     game.real_bar, game.camps, game.second = True, "htttttt", "ttxtxtoo"
     bot.ui, bot.sizes = 1.16, {"window": (1600, 900), "seen": [1.16]}
     game.start_base()
+    drops, drop = [], battle.drop_builder
+    monkeypatch.setattr(battle, "drop_builder", lambda *a: drops.append(a[1]) or drop(*a))
     battle.builder_attack(bot, presets.get({}, "bh10-babies"))
-    assert game.stage == 2 and game.landed_1 == 7
+    assert game.stage == 2 and game.landed_1 == 7 and drops == [1, 2], "the hero that survived was pressed again"
     assert not [c for c in game.cards if c[0] > 0 and c[1] != "x"]
+
+
+@pytest.mark.parametrize("glide", [0, 0.9])
+def test_walls_in_the_middle_of_the_list(tmp_path, glide):
+    """Seen in a real game: the list was always read to its end, and walls that were not there were not picked."""
+    game, bot = make(tmp_path, {"size": (1600, 900, 1.18), "place": "builder", "walls": [(150_000, 128), (240_000, 51)]}, mode="builder")
+    game.glide, game.deaf, bot.ui = glide, bool(glide), 1.18
+    game.res["builder"].update(gold=556_028, elixir=938_704)
+    swipes, real = [], game.swipe
+    game.swipe = lambda a, b, ms=0: (swipes.append(a), real(a, b, ms))
+    bot.go_village()
+    assert walls.upgrade(bot, "builder", bot.resources("builder")) == game.walls_done == 3
+    assert len(swipes) <= 4, "the rest of the list was read for nothing"
+
+
+def test_no_walls_at_a_tenth_of_the_storage(tmp_path):
+    """Seen in a real game: the nearly empty bar could not be measured, so 200 000 gold counted as enough."""
+    game, bot = make(tmp_path, {"size": (1600, 900, 1.18), "place": "builder", "bars": True, "walls": [(150_000, 128), (240_000, 51)]}, mode="builder")
+    game.cap, bot.ui = 5_000_000, 1.18
+    for gold, want in ((556_028, 0), (4_700_000, 20)):
+        game.res["builder"].update(gold=gold, elixir=938_704)
+        bot.go_village()
+        res = bot.resources("builder")
+        assert walls.upgrade(bot, "builder", res) >= want and bool(game.walls_done) == bool(want)

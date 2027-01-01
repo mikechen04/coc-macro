@@ -1325,10 +1325,13 @@ def find_hero(bot, sc, live):
         alike = float(np.median([diff(rest[0], r) for r in rest[1:]]))
         if min(diff(first, r) for r in rest) <= max(12.0, 2 * alike):
             return None
-        bot.bb_icons = (first, rest[0])
+        bot.bb_icons = (first, rest[0], live[0])
         return live[0]
-    hero, dragon = bot.bb_icons
-    return next((x for x in live if diff(icons[x], hero) < min(25.0, diff(icons[x], dragon))), None)
+    hero, dragon, place = bot.bb_icons
+    found = next((x for x in live if diff(icons[x], hero) < min(25.0, diff(icons[x], dragon))), None)
+    if found is None:                                    # a hero that survived has a raised card with a health bar, in the same place
+        found = next((x for x in live if abs(x - place) < 30 * sc.space.s and diff(icons[x], hero) < diff(icons[x], dragon)), None)
+    return found
 
 
 def _art(sc, x):
@@ -1453,13 +1456,18 @@ def drop_builder(bot, stage):
     live.sort(key=lambda x: x != hero)
     if stage == 2 and first:
         bot.log.info("Second stage: %d to drop, survivors and reinforcements together", len(live))
+        if "ready" not in bot.bb_seen:                   # how the survivors look before they are dropped
+            bot.bb_seen.add("ready")
+            bot.save_shot("builder-stage-2-ready")
     mid = platform(sc)[:2]
     y = sc.space.y(978)                                  # above the button that swaps the troop
     before = {x: _art(sc, x) for x in live}
     hurt = hero is not None and sc.health_bar(hero)      # a hero that came back from stage 1 can have a bar already
 
     def came_out(sc, x):
-        return sc.card_used(x) or x == hero and not hurt and bool(sc.health_bar(x)) or _came_out(before[x], sc, x)
+        if x == hero and (bar := sc.health_bar(x)) and (not hurt or bar[0] < hurt[0] - 10 * sc.space.s):
+            return True                                  # a new bar, or the card was raised
+        return sc.card_used(x) or _came_out(before[x], sc, x)
     place = {x: around.index(corners[i % len(corners)][0]) for i, x in enumerate(live)}
     last, landed, beside = {}, [], [0]                                # where each card was tried last, and where troops came out
 
@@ -1490,7 +1498,7 @@ def drop_builder(bot, stage):
         bot.sleep(0.3)
         sc = bot.shot()
         refused = [x for x in left if not came_out(sc, x)]
-        if hero in refused and i > 4 and len(refused) == 1:
+        if hero in refused and i > (1 if hurt else 4) and len(refused) == 1:
             last[hero] = place[hero], 1.0                # every other troop is out, so the hero is too: its card was misread
             refused = []
         landed += [last[x] for x in left if x not in refused]

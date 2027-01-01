@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
@@ -17,7 +18,7 @@ import zlib
 log = logging.getLogger("coc")
 API = "https://api.github.com/repos/mikechen04/coc-macro/releases/latest"
 FILE = "SakuraMacro-windows.zip"
-EVERY = 3 * 3600
+EVERY = 3600
 
 
 def build():
@@ -29,8 +30,21 @@ def build():
         return 0
 
 
+def trusted():
+    """Windows only hands Python the certificates that were used on this PC before, so GitHub's can be missing. The
+    packed list has them, and the PC's own ones are for people behind a virus scanner that reads along."""
+    c = ssl.create_default_context()
+    try:
+        import certifi
+        c.load_verify_locations(certifi.where())
+    except (ImportError, OSError):
+        pass
+    return c
+
+
 def _open(url, headers=None):
-    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "SakuraMacro", **(headers or {})}), timeout=30)
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "SakuraMacro", **(headers or {})}),
+                                  timeout=30, context=trusted() if url.startswith("https") else None)
 
 
 class Remote(io.RawIOBase):
@@ -139,7 +153,7 @@ class Updater:
         self.root = root or (os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else "")
         self.api = api or os.environ.get("COCMACRO_UPDATES") or API
         self.build, self.next, self.new, self.state, self.error, self.done = build(), 0, None, "", "", 0
-        self.lock, self.looking = threading.Lock(), False
+        self.lock, self.looking, self.looked, self.problem = threading.Lock(), False, False, ""
         self.quit = lambda: os._exit(0)
         if self.root:
             shutil.rmtree(os.path.join(self.root, "update"), ignore_errors=True)       # what the last update moved away
@@ -149,7 +163,8 @@ class Updater:
         if self.root and self.build and not self.looking and time.time() >= self.next:
             self.looking, self.next = True, time.time() + EVERY
             threading.Thread(target=self.look, daemon=True).start()
-        return {"build": self.build, "new": self.new["build"] if self.new else 0, "state": self.state, "error": self.error, "done": self.done}
+        return {"build": self.build, "new": self.new["build"] if self.new else 0, "state": self.state, "error": self.error,
+                "done": self.done, "looking": self.looking, "looked": self.looked, "problem": self.problem}
 
     def look(self):
         try:
@@ -159,11 +174,12 @@ class Updater:
             file = next(a for a in d["assets"] if a["name"] == FILE)
             if n > self.build:
                 self.new = {"build": n, "url": file["browser_download_url"], "size": int(file["size"])}
+            self.problem = ""
         except Exception as e:                           # no internet, or no version was published yet
-            log.debug("Could not look for a new version: %s", e)
-            self.next = time.time() + 600
+            log.warning("Could not look for a new version: %s", e)
+            self.problem, self.next = f"{type(e).__name__}: {e}", time.time() + 600
         finally:
-            self.looking = False
+            self.looking, self.looked = False, True
 
     def start(self):
         with self.lock:

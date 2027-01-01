@@ -90,3 +90,20 @@ def test_no_update_to_the_same_or_an_older_version(world):
 def test_running_from_source_never_looks_for_updates():
     u = Updater()
     assert u.view()["build"] == 0 and not u.looking
+
+
+def test_certificates_do_not_depend_on_the_pc(monkeypatch):
+    """Seen on a real PC: Windows did not know GitHub's certificate yet, so the Update button never came."""
+    empty = update.ssl.SSLContext(update.ssl.PROTOCOL_TLS_CLIENT)
+    monkeypatch.setattr(update.ssl, "create_default_context", lambda: empty)
+    assert len(update.trusted().get_ca_certs()) > 50
+
+
+def test_window_says_why_it_could_not_look(world):
+    root, srv, u = world
+    good, u.api = u.api, "http://127.0.0.1:1/latest"
+    u.look()
+    assert "refused" in u.view()["problem"] and u.view()["looked"]
+    u.api = good
+    u.look()
+    assert not u.view()["problem"] and u.view()["new"] == 8
