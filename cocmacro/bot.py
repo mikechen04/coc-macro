@@ -524,8 +524,10 @@ class Bot:
             calm, was = float(np.abs(now - was).mean()) < 4, now
             if calm:
                 break
-        for _ in range(10):
+        for n in range(10):
+            self.dev.gentle = n % 4 > 1                  # two quick ones, two slow ones: the game misses a finger now and then
             if not self.timed("pinch", self.dev.zoom_out, 1):
+                self.dev.gentle = False
                 self.zoom_out()                          # says what to do by hand
                 return
             now = seen()
@@ -537,9 +539,12 @@ class Bot:
                 least = self.bb_half.get(stage)
                 if half < (least * 1.05 if least else 760):
                     self.bb_half[stage] = min(half, least or half)
+                    self.dev.gentle = False
+                    self.log.debug("Zoomed out after %d pinches, the platform is %d wide", n + 1, 2 * half)
                     return
             if still >= 8:                               # it does not get better: something hides the floor
                 break
+        self.dev.gentle = False
         self.log.info("Not sure that it is zoomed all the way out")
         if stage not in self.bb_unsure:
             self.bb_unsure.add(stage)
@@ -786,15 +791,16 @@ class Bot:
             return False
         caps = self.cfg["full"][where]
         names = ["gold", "elixir"] + (["dark"] if where == "home" and not self.low else [])
-        out = []
-        for i, n in enumerate(names):
-            share = self.screen.storage_share(i)
+        out, bars = [], [self.screen.storage_share(i) for i in range(len(names))]
+        for n, share in zip(names, bars):
             if share is not None and n in res:           # read right after the resources, on the same screen
                 out.append(share >= 0.985)
             elif caps.get(n):
                 out.append(res.get(n, 0) >= caps[n])
-            elif where == "builder" and gained and n in res and n in before:
-                out.append(res[n] <= before[n])
+            elif n != "dark" and n in res and any(b is not None for b in bars[:2]):
+                out.append(False)                        # the other bar is seen, so this one is nearly empty
+            elif where == "builder":                     # attacks only bring gold there, and a lost one brings none
+                out.append(res[n] <= before[n] if n == "gold" and gained.get(n, 0) > 0 and n in res and n in before else None)
             elif n in res and n in before and gained.get(n, 0) > (300 if n == "dark" else 5000):
                 out.append(res[n] - before[n] < 0.1 * gained[n])
             else:

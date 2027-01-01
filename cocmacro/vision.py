@@ -381,7 +381,7 @@ class Screen:
         y0 = int((20 + 62 * row) * s)
         hsv = cv2.cvtColor(self.img[y0:y0 + int(60 * s), left:sp.x(1830)], cv2.COLOR_BGR2HSV).astype(int)
         h, sat, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-        on = [(h >= 18) & (h <= 34) & (sat > 140) & (v > 160), (h >= 135) & (h <= 170) & (sat > 90) & (v > 130),
+        on = [(h >= 18) & (h <= 34) & (sat > 140) & (v > 160), (h >= 126) & (h <= 170) & (sat > 90) & (v > 130),
               (h >= 115) & (h <= 160) & (sat > 60) & (v < 110) & (v > 15)][row]
         best = 0
         for line in on:                                  # the longest run from the right on any pixel row

@@ -17,13 +17,17 @@ def main():
     ap.add_argument("--no-open", action="store_true", help="only run the server")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--self-test", action="store_true", help="check that text reading works, then quit")
+    ap.add_argument("--updated", action="store_true", help="started by the old version, which is still closing")
     a = ap.parse_args()
     if sys.stdout is None:                            # the .exe has no console
         sys.stdout = sys.stderr = open("nul" if sys.platform == "win32" else "/dev/null", "w")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if a.self_test:
         sys.exit(self_test())
-    if not config.only_one():
+    end = time.time() + (30 if a.updated else 0)
+    while not (alone := config.only_one()) and time.time() < end:
+        time.sleep(0.3)
+    if not alone:
         notify("Sakura Macro is already open", "Find its icon next to the clock. An older version counts too: right-click the icon to quit it.")
         return
     m = Manager()
@@ -64,6 +68,7 @@ def window(m, url):
             w.stop()
         win.destroy()
 
+    m.update.quit = quit_app
     icon = tray_icon(show, m.press, quit_app)
 
     def closing():

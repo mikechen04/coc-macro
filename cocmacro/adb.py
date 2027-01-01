@@ -317,6 +317,7 @@ class Picture:
 class Device:
     direct = Direct()
     _across = False                                      # the last pinch was side by side, not from corner to corner
+    gentle = False                                       # the fingers move slower, for when the game missed one of them
     _slow = False                                        # pinch with sendevent, because the quick way does not work here
 
     def __init__(self, serial, adb="", ld_dir="", ld_index=None):
@@ -551,11 +552,11 @@ class Device:
 
     def _pinch_file(self, touch, inward):
         """Puts the gesture into a file inside Android, once, so that later it is only started. Returns its name."""
-        name = PINCH_FILE.format("out" if inward else "in", "across" if self._across else "corners", "-slow" if self._slow else "")
+        name = PINCH_FILE.format("out" if inward else "in", "across" if self._across else "corners", "-slow" if self._slow else "-gentle" if self.gentle else "")
         if (name, touch) not in self._sent:
             if not self._slow:
                 bits = self.shell("od -An -tx1 -j4 -N1 /system/bin/cat").strip()     # 01 = 32-bit, 02 = 64-bit
-                if bits not in ("01", "02") or self.shell(quick_pinch(name, *touch, wide=bits == "02", inward=inward, across=self._across) + " 2>&1").strip():
+                if bits not in ("01", "02") or self.shell(quick_pinch(name, *touch, wide=bits == "02", inward=inward, across=self._across, gentle=self.gentle) + " 2>&1").strip():
                     self._slow = True                    # an Android without these tools
                     return self._pinch_file(touch, inward)
             else:
@@ -641,18 +642,19 @@ def parse_touch(text):
     return None
 
 
-def pinch_steps(mx, my, steps, inward, across=False):
+def pinch_steps(mx, my, steps, inward, across=False, gentle=False):
     """Two fingers moving to the middle, step by step: [([(type, code, value), ...], seconds to wait), ...]. The touch
     panel can be rotated against the screen; a pinch through the centre zooms out either way. Further out than 0.24, a
     finger would land on the troop bar or the Next button. across = side by side in the middle of the screen, else from
     corner to corner. The fingers land one after the other and rest before they leave: when the game misses the second
-    finger, or one leaves while moving, the view is dragged away instead of zoomed."""
+    finger, or one leaves while moving, the view is dragged away instead of zoomed. gentle = slower, for the next try."""
+    first, second, each, rest = (0.12, 0.15, 0.03, 0.3) if gentle else (0.04, 0.06, 0.01, 0.15)
     def at(sign, i):
         d = sign * (0.24 - 0.19 * (i if inward else steps - i) / steps)
         return [(3, 53, int(mx * (0.5 + d * (not across or mx >= my)))), (3, 54, int(my * (0.5 + d * (not across or mx < my))))]
-    out = [([(3, 47, 0), (3, 57, 700), *at(-1, 0), (1, 330, 1), (0, 0, 0)], 0.04),
-           ([(3, 47, 1), (3, 57, 701), *at(1, 0), (0, 0, 0)], 0.06)]
-    out += [([(3, 47, 0), *at(-1, i), (3, 47, 1), *at(1, i), (0, 0, 0)], 0.01 if i < steps else 0.15) for i in range(1, steps + 1)]
+    out = [([(3, 47, 0), (3, 57, 700), *at(-1, 0), (1, 330, 1), (0, 0, 0)], first),
+           ([(3, 47, 1), (3, 57, 701), *at(1, 0), (0, 0, 0)], second)]
+    out += [([(3, 47, 0), *at(-1, i), (3, 47, 1), *at(1, i), (0, 0, 0)], each if i < steps else rest) for i in range(1, steps + 1)]
     return [*out, ([(3, 47, 1), (3, 57, -1), (0, 0, 0)], 0.01), ([(3, 47, 0), (3, 57, -1), (1, 330, 0), (0, 0, 0)], 0)]
 
 
@@ -661,11 +663,11 @@ def pinch_script(dev, mx, my, steps=9, inward=True, across=False):
     return "; ".join(f"sendevent {dev} {t} {c} {v}" for step, _ in pinch_steps(mx, my, steps, inward, across) for t, c, v in step)
 
 
-def quick_pinch(name, dev, mx, my, wide=True, steps=9, inward=True, across=False):
+def quick_pinch(name, dev, mx, my, wide=True, steps=9, inward=True, across=False, gentle=False):
     """The command that prepares a pinch in Android: each step is one small file, and the touch panel is opened only once,
     because opening and closing it is what takes the time. wide = 64-bit Android, where the time in front of each value takes 16 bytes instead of 8."""
     parts, play = [], []
-    for i, (step, wait) in enumerate(pinch_steps(mx, my, steps, inward, across)):
+    for i, (step, wait) in enumerate(pinch_steps(mx, my, steps, inward, across, gentle)):
         data = b"".join(struct.pack("<qqHHi" if wide else "<iiHHi", 0, 0, t, c, v) for t, c, v in step)
         parts.append(f"echo {base64.b64encode(data).decode()} | base64 -d > {name}.{i}")
         play.append(f"cat {name}.{i} >&3" + (f"; sleep {wait}" if wait else ""))

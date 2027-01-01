@@ -1,0 +1,92 @@
+"""New versions install themselves."""
+
+import os
+import random
+import threading
+
+import pytest
+
+from cocmacro import update
+from cocmacro.update import Updater
+from update_server import packed, serve
+
+BIG = random.Random(1).randbytes(3_000_000)
+OLD = {"SakuraMacro.exe": b"old program", "_internal/a.dll": b"same", "_internal/big.dll": BIG, "_internal/web/app.js": b"old page",
+       "_internal/gone.dll": b"not needed anymore", "data/settings.json": b"mine"}
+NEW = {"SakuraMacro.exe": b"new program", "_internal/a.dll": b"same", "_internal/big.dll": BIG, "_internal/web/app.js": b"new page",
+       "_internal/web/more.js": b"new file", "data/settings.json": b"not mine", "_internal/../../evil.txt": b"x"}
+
+
+def files(root):
+    out = {}
+    for folder, dirs, names in os.walk(root):
+        if folder == str(root):
+            dirs[:] = [d for d in dirs if d != "update"]
+        for n in names:
+            with open(os.path.join(folder, n), "rb") as fh:
+                out[os.path.relpath(os.path.join(folder, n), root).replace(os.sep, "/")] = fh.read()
+    return out
+
+
+@pytest.fixture
+def world(tmp_path):
+    root = tmp_path / "SakuraMacro"
+    for name, data in OLD.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(data)
+    srv = serve(packed(NEW), 8)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    u = Updater(str(root), f"http://127.0.0.1:{srv.server_port}/latest")
+    u.build = 7
+    yield root, srv, u
+    srv.shutdown()
+
+
+def test_update_changes_the_program_but_not_the_settings(world):
+    root, srv, u = world
+    u.look()
+    assert u.view()["new"] == 8
+    u.install()
+    want = {k: v for k, v in NEW.items() if k != "_internal/../../evil.txt"} | {"data/settings.json": b"mine"}
+    assert files(root) == want and u.done == 100
+    assert not (root.parent / "evil.txt").exists()
+    Updater(str(root), "")
+    assert not (root / "update").exists(), "the next start tidies up"
+
+
+def test_update_only_loads_what_changed(world, monkeypatch):
+    root, srv, u = world
+    monkeypatch.setattr(update.io, "BufferedReader", lambda raw, size, real=update.io.BufferedReader: real(raw, 4096))
+    u.look()
+    u.install()
+    assert sum(srv.asked) < 100_000
+
+
+def test_update_that_fails_half_way_changes_nothing(world, monkeypatch):
+    root, srv, u = world
+    before, real = files(root), os.replace
+
+    def replace(a, b):
+        if b.endswith("more.js"):
+            raise OSError("disk full")
+        real(a, b)
+    monkeypatch.setattr(update.os, "replace", replace)
+    monkeypatch.setattr(update.subprocess, "Popen", lambda *a, **k: pytest.fail("started anyway"))
+    u.look()
+    u._run()
+    assert files(root) == before and "nothing was changed" in u.error and not u.state
+
+
+def test_no_update_to_the_same_or_an_older_version(world):
+    root, srv, u = world
+    for u.build in (8, 9):
+        u.look()
+        assert not u.new
+    u.api = "http://127.0.0.1:1/latest"                  # no internet
+    u.look()
+    assert not u.new and not u.looking
+
+
+def test_running_from_source_never_looks_for_updates():
+    u = Updater()
+    assert u.view()["build"] == 0 and not u.looking

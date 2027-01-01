@@ -31,6 +31,7 @@ jobs:
       - run: pip install -r requirements.txt pytest pyinstaller
       - run: python -m pytest -q tests -k "hotkey or window_server or numbers or ldplayer"
       - run: python -c "import logging; logging.basicConfig(level=10); from cocmacro.vision import Reader, reader; reader.ready(); print('Reads with', Reader.engine)"
+      - run: python -c "open('cocmacro/web/build.txt', 'w').write('${{ github.run_number }}'); from cocmacro.update import build; print(build())"
       - run: pyinstaller --noconfirm SakuraMacro.spec
       - name: The packed .exe can read text and serve its window
         shell: pwsh
@@ -43,5 +44,24 @@ jobs:
           if ($r.StatusCode -ne 200) { throw "no window server" }
           Stop-Process $p
           Remove-Item -Recurse -Force dist/SakuraMacro/data -ErrorAction SilentlyContinue
+      - name: The .exe can update itself while it runs
+        run: python tests/update_windows.py dist/SakuraMacro
       - uses: actions/upload-artifact@v7
         with: {name: SakuraMacro-windows, path: dist/SakuraMacro}
+  release:                                               # what the Update button in the window looks for
+    if: github.ref == 'refs/heads/main'
+    needs: [test, exe]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with: {name: SakuraMacro-windows, path: SakuraMacro}
+      - run: cd SakuraMacro && zip -qr ../SakuraMacro-windows.zip .
+      - run: gh release create build-${{ github.run_number }} SakuraMacro-windows.zip --target ${{ github.sha }} --latest
+          --title "Sakura Macro ${{ github.run_number }}" --notes "Unzip it and run SakuraMacro.exe. If you have an older version, press Update in its window instead."
+      - name: Keep the newest three
+        run: gh release list --limit 100 --json tagName --jq '.[3:][].tagName' | xargs -rn1 gh release delete --yes --cleanup-tag
