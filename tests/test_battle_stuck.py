@@ -187,6 +187,16 @@ def test_loads_the_army_into_the_game_by_itself(tmp_path, flow, size):
     untouched(game, old)
 
 
+def test_a_hero_card_is_tapped_above_its_button(tmp_path, monkeypatch):
+    """On a real PC the Grand Warden was switched between air and ground: a picked card is raised, and so is its button."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    once = battle.Drop.select
+    monkeypatch.setattr(battle.Drop, "select", lambda d, card: (once(d, card), once(d, card)))      # like after a drop on a bad spot
+    with pytest.raises(Stopped):
+        bot.run()
+    assert len(game.deployed) > 10 and game.switched == 0
+
+
 def test_a_locked_place_for_an_army_is_not_pressed(tmp_path):
     """Seen on a real PC: below the empty place was a dark one, and its button was pressed for a minute."""
     game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, stop=lambda g, b: g.attacks >= 1, walls={"home": False})

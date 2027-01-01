@@ -186,6 +186,7 @@ BB_MID_Y, BB_HALF = 568, (690, 514)                      # the Builder Base plat
 BB_SLOPE = 0.742
 BB_FLOORS = (((72, 50, 70), (92, 135, 140)), ((100, 20, 70), (150, 135, 170)))      # green in stage 1, purple in stage 2
 BATTLE_BUTTON = (105, 975)
+CARD_Y = 975                                             # where a card is tapped: above the button that changes its mode or troop, also when a picked card is raised
 
 
 def floor(sc):
@@ -930,7 +931,7 @@ class Drop:
         return None
 
     def spot(self, card):
-        return self.show(card), self.space.y(1000)
+        return self.show(card), self.space.y(CARD_Y)
 
     def out_now(self, sc, card):
         """True if a card without a number looks used or different than before the battle."""
@@ -1311,7 +1312,7 @@ def builder_attack(bot, preset):
             if hero and now - last_ability >= max(preset["ability_every"], 3) and \
                     now - fighting_since >= preset["ability_after"] and not sc.card_used(hero):
                 last_ability = now
-                bot.tap((hero, sc.space.y(1000)))  # only the hero's ability, never the dragons'
+                bot.tap((hero, sc.space.y(CARD_Y)))  # only the hero's ability, never the dragons'
             bot.sleep(0.8)
         elif state == "results":
             gold = builder_gold(bot, sc)
@@ -1501,7 +1502,7 @@ def drop_builder(bot, stage):
             bot.bb_seen.add("ready")
             bot.save_shot("builder-stage-2-ready")
     mid = platform(sc)[:2]
-    y = sc.space.y(978)                                  # above the button that swaps the troop
+    y = sc.space.y(CARD_Y)
     before = {x: _art(sc, x) for x in live}
     hurt = hero is not None and sc.health_bar(hero)      # a hero that came back from stage 1 can have a bar already
 

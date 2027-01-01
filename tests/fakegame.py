@@ -57,6 +57,7 @@ class FakeGame:
         self.clan = "30/45"                             # Clan Castle
         self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
         self.siege = "Battle Blimp"                     # on the bar
+        self.switched = 0                                # taps on the small button at the bottom of a hero or siege card
         self.locked_slot = False                         # a place below the empty one that is not unlocked yet
         self.link_army, self.link_flow = None, "use"    # what an army link brings, and which screens it opens
         self.list_scroll, self.overwritten = 0, 0       # how far the list of saved armies is dragged; armies lost by saving
@@ -431,6 +432,9 @@ class FakeGame:
         if y > sp.y(900):
             for i in range(len(self.cards)):
                 if abs(x - self.card_x(i)) < 54 * sp.s:
+                    if self.cards[i][1] in "hs" and self.cards[i][0] and y > sp.y(1021 - 26 * (self.sel == i)):
+                        self.switched += 1               # air or ground, or another siege machine: a picked card is raised
+                        return
                     self.sel = i
                     if self.cards[i][0] == 0:
                         self.abilities += 1
