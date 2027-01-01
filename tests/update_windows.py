@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import zipfile
 
 here, dist = os.path.dirname(os.path.abspath(__file__)), os.path.abspath(sys.argv[1])
 root = os.path.join(tempfile.mkdtemp(), "SakuraMacro")
@@ -64,6 +65,8 @@ try:
     assert first.wait(20) == 0
     with open(os.path.join(root, "SakuraMacro.exe"), "rb") as fh:
         assert fh.read().endswith(b"new")
+    with zipfile.ZipFile(os.path.join(root, "_internal", "base_library.zip")) as z:
+        assert "changed.txt" in z.namelist()
     assert os.path.exists(os.path.join(root, "data", "mine.txt"))
     assert ask("state")["build"] == 999999
 finally:

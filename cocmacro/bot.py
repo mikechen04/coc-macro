@@ -539,7 +539,7 @@ class Bot:
             if floor:
                 half = floor[2] / self.screen.space.map
                 least = self.bb_half.get(stage)
-                if half < (least * 1.08 if least else 760):
+                if half < max(700, least * 1.08 if least else 760):    # measured 630 to 690 when all the way out
                     self.bb_half[stage] = min(half, least or half)
                     self.dev.gentle = False
                     self.log.debug("Zoomed out after %d pinches, the platform is %d wide", n + 1, 2 * half)

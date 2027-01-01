@@ -107,3 +107,19 @@ def test_window_says_why_it_could_not_look(world):
     u.api = good
     u.look()
     assert not u.view()["problem"] and u.view()["new"] == 8
+
+
+def test_file_that_windows_keeps_locked_is_left_for_the_end(world, monkeypatch):
+    """Seen on a real PC: one library stays locked while the program runs, so the whole update failed."""
+    root, srv, u = world
+    new = root / "update" / "new" / "_internal"
+    started = []
+    monkeypatch.setattr(u, "install", lambda: (new.mkdir(parents=True), (new / "base_library.zip").write_bytes(b"new")))
+    monkeypatch.setattr(update.subprocess, "Popen", lambda args, **k: started.append(args))
+    monkeypatch.setattr(update.time, "sleep", lambda s: None)
+    monkeypatch.setattr(update.os, "_exit", lambda n: None)
+    u.quit = lambda: None
+    u._run()
+    assert started[0][:3] == ["cmd", "/c", os.path.join("update", "finish.cmd")] and started[0][-1] == "--updated"
+    text = (root / "update" / "finish.cmd").read_text()
+    assert 'move /y "update\\new\\_internal\\base_library.zip" "_internal\\base_library.zip"' in text
