@@ -68,6 +68,7 @@ class FakeGame:
         self.tree = False                               # one is selected: its Remove button shows
         self.name, self.tag, self.hall, self.windows = "Chief", "#2PYLQG8R", 12, 0      # the account, and its profile
         self.hall_text = False                          # the profile also says "Town Hall 12"
+        self.hang, self.cancelled = 0, []               # searches that find nothing until Cancel is pressed
         self.open = True
         self.label = "Battle"                           # the village's button; "Attack!" before October 2026
         self.menu, self.ranked_started = "normal", 0    # attack menu: normal, swapped (Ranked on top) or ranked_only
@@ -162,7 +163,7 @@ class FakeGame:
     def tick(self):
         if self.state == "loading" and self.age() > 5:
             self.go("village")
-        if self.state == "clouds" and self.age() > 4:
+        if self.state == "clouds" and self.age() > 4 and not self.hang:
             self.start_base()
         if self.state == "sailing" and self.age() > 4:
             self.place = "builder" if self.place == "home" else "home"
@@ -317,6 +318,9 @@ class FakeGame:
             self.tap_bb_army(x, y)
         elif s in ("scout", "battle"):
             self.tap_battle(x, y)
+        elif s == "clouds" and self.hang and self.near(x, y, 960, 760, 130, 45, "cc"):
+            self.hang, self.cancelled = self.hang - 1, self.cancelled + [self.age()]
+            self.go("village")
         elif s == "end_q":
             if self.near(x, y, 1133, 668, 140, 50):
                 self.finish() if self.order or self.place == "builder" else self.go("village")    # nothing dropped: no attack
@@ -659,6 +663,9 @@ class FakeGame:
         s = self.state
         if s == "closed":
             self.text("Play Store", 960, 540)
+        elif s == "clouds" and self.hang:
+            self.text("Searching for opponents...", 960, 540, anchor="cc")
+            self.button("Cancel", 960, 760, 260, 90, (220, 60, 50), anchor="cc")
         elif s in ("loading", "clouds", "sailing"):
             pass
         elif s in ("village", "wall_sel", "wall_multi", "build", "attack_menu", "wall_q"):

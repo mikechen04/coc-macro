@@ -12,6 +12,7 @@ from .vision import to_number
 
 LONG_WAITS = ("maintenance", "break", "other_device", "under_attack")      # they do not count as being stuck
 LOOT = ("gold", "elixir", "dark")
+SEARCH_LIMIT = 60        # seconds without a match, then the search is cancelled and started again
 DARK_WORTH = 60          # 1 dark elixir counts like 60 gold when loot is added up
 # The buildable diamond when fully zoomed out, on the 1920x1080 reference screen.
 MID, HALF_W, TOP, BOTTOM = (974, 525), 734, 515, 580
@@ -482,11 +483,12 @@ def start_search(bot):
     from .bot import Fatal, Stuck
     bot.do("Opening the attack menu")
     end, army_taps, normal, unsure, lost, switches = bot.clock.time() + 100, 0, False, 0, 0, 0
+    since = None                                         # when the search began
     while bot.clock.time() < end:
         sc = bot.recent()
         state = classify(sc)
         if state == "scouting" or state == "prepare" and bot.mine:
-            bot.refused = 0
+            bot.refused = bot.cancels = 0
             return True
         if state == "village":
             normal = False
@@ -542,6 +544,8 @@ def start_search(bot):
                 raise Fatal("The game would not start a battle. Check that your army is full, then press Start.")
             bot.mine = True
             bot.do("Searching for a base")
+            since = bot.clock.time()
+            end = since + SEARCH_LIMIT + 15              # a minute for the search itself
             wait_battle(bot, sc.find("Attack!", box=sc.space.box(1350, 780, 570, 260)))
         elif state == "dialog" and sc.says("shield", "guard"):
             t = sc.find("Okay", "Attack", "Continue")
@@ -555,6 +559,10 @@ def start_search(bot):
             raise Fatal("Your army is empty. Load the preset's army on the Attacks page first.")
         elif state in ("unknown", "loading"):
             bot.waiting("a base to show up", sc, state)
+            if since is not None and bot.cancel_search(sc, since):
+                since, end = bot.clock.time() - SEARCH_LIMIT + 10, bot.clock.time() + 100    # pressed again if it stays
+                army_taps = min(army_taps, 1)
+                continue
             lost = lost + 1 if state == "unknown" and not bot.mine else 0
             if lost > 3:                                 # nothing was searched yet, so these are not the clouds
                 bot.handle(state, sc, lost)
@@ -725,7 +733,9 @@ def search(bot):
                 bot.save_shot("no-next")
                 raise Fatal("Stopped: this battle has no Next button, so it may not be a normal one. Nothing was dropped.")
             if state in ("unknown", "loading", "scouting", "prepare"):
-                if now - blank > 60:
+                if bot.cancel_search(sc, blank):
+                    return None
+                if now - blank > SEARCH_LIMIT + 5:
                     bot.save_shot("search")
                     raise Stuck("No base showed up")
                 bot.waiting("a base with a Next button and readable loot", sc, state)
@@ -1236,7 +1246,7 @@ def builder_attack(bot, preset):
     from .bot import Fatal, Stuck
     bot.do("Opening the Builder Base attack menu")
     start, stage, fighting_since, hero, last_ability, lost, again = bot.clock.time(), 0, 0, None, 0, 0, 0
-    opened = moved = 0
+    opened, moved, since = 0, 0, None                    # since: when the search began
     bot.bb_icons = gold = None
     while bot.clock.time() - start < 480:
         sc = bot.recent()
@@ -1263,8 +1273,10 @@ def builder_attack(bot, preset):
                 raise Fatal("Your Builder Base army is empty. Fill it once in the game, then press Start.")
             bot.mine = True
             bot.do("Searching for a Builder Base")
+            since = bot.clock.time()
             wait_battle(bot, sc.find("Find Now!"))
         elif state in ("battle", "prepare") and (not stage or state == "prepare" and stage < 2 and now - fighting_since > 15):
+            bot.cancels = 0
             stage += 1                                   # the countdown comes back when stage 2 opens
             bot.do(f"Builder Base stage {stage}: dropping troops")
             bot.bb_down, bot.bb_hero, again = [], None, 0
@@ -1296,6 +1308,13 @@ def builder_attack(bot, preset):
             break
         elif state in ("unknown", "loading"):
             bot.waiting("the Builder Base battle", sc, state)
+            if not stage and since is not None:
+                if bot.cancel_search(sc, since):
+                    start, opened = bot.clock.time(), 0
+                    since = start - SEARCH_LIMIT + 10    # pressed again if it stays
+                    continue
+                if now - since > SEARCH_LIMIT + 15:
+                    raise Stuck("The search for a Builder Base found nothing")
             lost = lost + 1 if state == "unknown" and not bot.mine else 0
             if lost > 6:
                 bot.handle(state, sc, lost)
