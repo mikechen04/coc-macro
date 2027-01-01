@@ -57,6 +57,7 @@ class FakeGame:
         self.clan = "30/45"                             # Clan Castle
         self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
         self.siege = "Battle Blimp"                     # on the bar
+        self.locked_slot = False                         # a place below the empty one that is not unlocked yet
         self.link_army, self.link_flow = None, "use"    # what an army link brings, and which screens it opens
         self.list_scroll, self.overwritten = 0, 0       # how far the list of saved armies is dragged; armies lost by saving
         self.team, self.places = 4, 4                   # heroes on the My Army tab
@@ -613,6 +614,8 @@ class FakeGame:
                 self.button(t, 1641, y + dy, 160, 52, anchor="cc", size=30)
         for t, dy in (("Save" if saving else "Create", 12), ("Army" if saving else "New", 39)):
             self.text(t, 1641, ys[-1] + dy, 30, anchor="cc")
+            if saving and self.locked_slot:
+                self.text(t, 1641, ys[-1] + 190 + dy, 30, anchor="cc", dim=0.55)
 
     def close(self, x, y, anchor=None, size=66):
         self.rect(x, y, size, size, RED, anchor)

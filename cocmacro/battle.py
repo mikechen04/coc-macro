@@ -205,8 +205,10 @@ def floor(sc):
         left, right = -(bl + tl) / 2 / BB_SLOPE / z, (br + tr) / 2 / BB_SLOPE / z       # where its four sides meet
         ly, ry = (bl - tl) / 2 / z, (br - tr) / 2 / z
         half, mid = (right - left) / 2, (left + right) / 2
-        real = abs(mid - sp.w / 2) < 90 * sp.map and abs(ly - ry) < 40 * sp.map and 560 < half / sp.map < 960 \
-            and len(xs) / z / z > 0.3 * 2 * half * half * BB_SLOPE
+        off, lean = abs(mid - sp.w / 2) / sp.map, abs(ly - ry) / sp.map
+        share = len(xs) / z / z / (2 * half * half * BB_SLOPE)
+        # when both sides agree this well, much of it may be built over and a corner may be hidden
+        real = 560 < half / sp.map < 960 and (off < 90 and lean < 40 and share > 0.3 or off < 150 and lean < 8 and share > 0.2)
         if real and (best is None or len(xs) > best[0]):
             best = (len(xs), (mid, (ly + ry) / 2, half, half * BB_SLOPE))
     return best[1] if best else None
@@ -611,11 +613,19 @@ def switch_army(bot, sc):
     name, plan = bot.cfg["armies"][bot.want], bot.preset_of("home") if back else bot.backup_of() if bot.backup_of else None
     army = plan["army"] if plan else None
     share = recipes.fit(recipes.loaded(sc), army) if army else None
+    picked, bot.picked = bot.picked, False               # one of your saved armies with the right numbers was loaded just now
+    for _ in range(3 if picked else 0):
+        if share is not None and share >= recipes.EXACT:
+            break
+        bot.log.debug("The army screen reads %s, %s of the plan", recipes.loaded(sc), share)
+        bot.sleep(0.7)                                   # its numbers can still be changing
+        sc = bot.shot()
+        share = recipes.fit(recipes.loaded(sc), army) if army else None
     known = (getattr(bot.dev, "serial", id(bot.dev)), tuple(sorted(army.items()))) if army else None
     if bot.imported and share is not None and share >= recipes.CLOSE:
         ALMOST.add(known)                                # it came from the link, so this is as close as it gets
     least = recipes.CLOSE if known in ALMOST or not (plan and plan["link"]) else recipes.EXACT
-    ready = share is not None and share >= least
+    ready = share is not None and share >= least or picked and (share is None or share >= recipes.FITS)
     team = recipes.heroes(sc) if ready else None
     link = plan and plan["link"] and not bot.imported
     if ready and team and not team[0] and "=h" in plan["link"]:
@@ -637,6 +647,7 @@ def switch_army(bot, sc):
         if not ready and share is not None:
             bot.log.info("The army in the game is not %s", plan["name"])
         if recipes.use_saved(bot, sc, name, army, least):
+            bot.picked = bool(army)
             if not army:
                 loaded_now(bot, back)
             elif classify(bot.screen) != "army":         # the army screen without its Attack! button
