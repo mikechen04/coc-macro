@@ -40,6 +40,12 @@ def until(good, seconds=90):
     raise SystemExit(f"waited too long, last seen: {u}")
 
 
+for _ in range(240):                                     # packing the release takes it a while
+    try:
+        urllib.request.urlopen("http://127.0.0.1:8124/latest", timeout=5).close()
+        break
+    except OSError:
+        time.sleep(0.5)
 try:
     first = subprocess.Popen([os.path.join(root, "SakuraMacro.exe"), "--no-open", "--port", "8123"],
                              env={**os.environ, "COCMACRO_UPDATES": "http://127.0.0.1:8124/latest"})

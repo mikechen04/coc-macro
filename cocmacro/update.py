@@ -161,6 +161,7 @@ class Updater:
                 self.new = {"build": n, "url": file["browser_download_url"], "size": int(file["size"])}
         except Exception as e:                           # no internet, or no version was published yet
             log.debug("Could not look for a new version: %s", e)
+            self.next = time.time() + 600
         finally:
             self.looking = False
 
