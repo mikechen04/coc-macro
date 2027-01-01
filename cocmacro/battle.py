@@ -7,7 +7,7 @@ import numpy as np
 
 from . import account, presets, recipes
 from .presets import SPELL_SPACE, TROOP_SPACE, TROOPS, in_order, kind_of, role
-from .screens import attack_button, blue_button, classify, end_button, normal_match, timer
+from .screens import attack_button, blue_button, classify, end_button, normal_match, read_screen, timer
 from .vision import to_number
 
 LONG_WAITS = ("maintenance", "break", "other_device", "under_attack")      # they do not count as being stuck
@@ -575,6 +575,9 @@ def start_search(bot):
         else:
             before = bot.clock.time()
             bot.handle(state, sc)
+            if state == "gem_offer" and army_taps:       # the game offers gems for the gold that a search costs
+                bot.broke = True
+                return False
             if state in LONG_WAITS:
                 end += bot.clock.time() - before
     raise Stuck("The search did not start")
@@ -715,7 +718,7 @@ def search(bot):
     """Presses Next until a base has enough loot. Before that decision, only the three loot numbers are read."""
     from .bot import Fatal, Stuck
     rules, skipped, blank, spot, last, tapped = bot.cfg["loot"], 0, bot.clock.time(), None, None, -99
-    unread = 0
+    unread, broke = 0, False
 
     def skip():
         nonlocal skipped, blank, last, tapped
@@ -762,9 +765,15 @@ def search(bot):
                 bot.save_shot("search")
                 raise Stuck("Something stays open in front of the bases")
             bot.handle(state, sc)
+            if state == "gem_offer" and last:
+                broke = True
+            continue
+        if loot == last and not broke and read_screen(sc) == "gem_offer":       # Next did nothing: no gold for it
+            broke = True
+            bot.handle("gem_offer", sc)
             continue
         unread, spot = 0, button                         # only normal battles have a Next button
-        good = loot_ok(loot, rules, skipped)
+        good = broke or loot_ok(loot, rules, skipped)
         if not good or any(rules[r][1] for r in LOOT):   # numbers count up when a base appears, so a no is read twice
             again = read_loot(bot.shot())
             if again != loot:
@@ -773,6 +782,8 @@ def search(bot):
         bot.do(f"Looking at base {skipped + 1}: {loot.get('gold', 0):,} gold, {loot.get('elixir', 0):,} elixir, "
                f"{loot.get('dark', 0):,} dark elixir")
         if good:
+            if broke:
+                bot.log.info("No gold left for another search, so this base is attacked")
             bot.log.info("Attacking a base with %s gold, %s elixir, %s dark elixir",
                          *(f"{loot.get(r, 0):,}" for r in LOOT))
             bot.zoom_out(quick=True)

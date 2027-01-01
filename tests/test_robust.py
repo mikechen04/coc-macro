@@ -984,3 +984,52 @@ def test_the_platform_in_a_blue_cave():
     cv2.fillConvexPoly(img, np.array([(c + (800, 470)) // 2 for c in corners]), blue(111, 114, 104))
     found = battle.floor(Screen(img, 1.18))
     assert found and abs(found[2] - 542) < 15 and abs(found[0] - 800) < 15
+
+
+@pytest.mark.parametrize("gold", [0, 1_900])
+def test_no_gold_to_search_empties_the_collectors(tmp_path, gold):
+    """All gold went into walls. The game then only offered gems for a search, and the macro gave up."""
+    game, bot = make(tmp_path, {"gold": gold, "elixir": 500_000}, lambda g, b: g.state == "battle", walls={"home": False})
+    game.search_cost, game.in_collectors = 1_200, 50_000
+    bot.next_collect["home"] = game.clock.time() + 6 * 3600       # not their time yet
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.state == "battle" and not game.in_collectors
+    assert not bot.failures and not game.gems_spent and not game.starts and not bot.stats["gem_offers_closed"]
+
+
+def test_unreadable_gold_empties_the_collectors_after_the_gem_offer(tmp_path):
+    """The collectors are empty at first: it waits for them instead of giving up, and never buys gold."""
+    game, bot = make(tmp_path, {"gold": 0, "elixir": 500_000}, lambda g, b: g.state == "battle", walls={"home": False})
+    game.search_cost, game.in_collectors, told, start = 1_200, 0, [], game.clock.time()
+    bot.next_collect["home"], bot.alert = start + 6 * 3600, told.append
+    read, sleep = bot.resources, bot.sleep
+    bot.resources = lambda where, sc=None: {k: v for k, v in read(where, sc).items() if k != "gold" or v}
+
+    def wait(seconds):
+        if seconds == 300:
+            game.in_collectors = 30_000
+        sleep(seconds)
+    bot.sleep = wait
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.state == "battle" and len(told) == 1 and bot.stats["gem_offers_closed"] >= 1
+    assert not bot.failures and not game.gems_spent and not game.starts
+
+
+def test_gold_runs_out_while_searching(tmp_path):
+    """No gold for another Next: the base on the screen is attacked, which brings gold."""
+    poor = [{"gold": 300_000, "elixir": 200_000, "dark": 1_000}] * 3
+    game, bot = make(tmp_path, {"gold": 2_500, "elixir": 500_000, "bases": poor}, lambda g, b: g.state == "battle",
+                     walls={"home": False})
+    game.search_cost, game.in_collectors = 1_200, 0
+    bot.next_collect["home"] = game.clock.time() + 6 * 3600
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.state == "battle" and not game.gems_spent and not bot.failures and not game.starts
+
+
+def test_walls_leave_gold_for_searching():
+    from cocmacro import config, walls
+    assert walls.budget(config.DEFAULTS, "home", {"gold": 14_000_000, "elixir": 14_000_000}) == {"gold": 13_980_000, "elixir": 14_000_000}
+    assert walls.budget(config.DEFAULTS, "builder", {"gold": 900_000, "elixir": 0})["gold"] == 900_000

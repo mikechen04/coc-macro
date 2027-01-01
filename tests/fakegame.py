@@ -40,6 +40,7 @@ class FakeGame:
                     "builder": {"gold": 900_000, "elixir": 400_000}}
         self.cap, self.walls, self.builders = cap, [list(w) for w in walls], builders
         self.full_bubbles = True
+        self.search_cost, self.in_collectors = 0, None  # gold for every search; gold that waits in the collectors (None: not counted)
         self.chest_every, self.attacks, self.zoom = chest_every, 0, zoom
         self.cards, self.sel, self.stage, self.picked, self.wall_n, self.scroll = [], None, 0, None, 1, 0
         self.gems_spent = self.obstacles_removed = self.quits = self.starts = self.zooms = 0
@@ -225,7 +226,7 @@ class FakeGame:
     def tap(self, x, y):
         self.tick()
         s = self.state
-        if self.popups and s == "village":
+        if self.popups and (s == "village" or self.popups[0] == "gold"):
             return self.tap_popup(x, y)
         gem_row = 48 + 62 * len(self.res[self.place])
         if s == "village" and self.near(x, y, 1720, gem_row, 150, 30):
@@ -244,6 +245,9 @@ class FakeGame:
                 self.go("build")
             elif self.full_bubbles and (self.on_map(x, y, 900, 400) or self.on_map(x, y, 1100, 600)):
                 self.collected += 1
+                if self.in_collectors is not None and self.on_map(x, y, 900, 400):
+                    self.res["home"]["gold"] += self.in_collectors
+                    self.in_collectors = 0
             elif self.near(x, y, *((420, 945) if self.place == "home" else (1530, 130)), 70, 60):
                 self.go("sailing")
             else:
@@ -304,7 +308,8 @@ class FakeGame:
                 else:
                     self.go("request")
             elif self.near(x, y, 1620, 918, 160, 40):
-                self.go("clouds")
+                if self.pay_search():
+                    self.go("clouds")
             elif self.near(x, y, 1762, 147, 30, 30):
                 self.go("village")
         elif s == "request":
@@ -361,6 +366,14 @@ class FakeGame:
                 self.go("village")
             elif self.near(x, y, 785, 668, 140, 50):
                 self.go("village")
+
+    def pay_search(self):
+        """Takes the gold for a search, or offers gems for it."""
+        if self.res["home"]["gold"] < self.search_cost:
+            self.popups.append("gold")
+            return False
+        self.res["home"]["gold"] -= self.search_cost
+        return True
 
     def menu_y(self):
         """Heights of the two Find a Match buttons: normal and Ranked."""
@@ -430,7 +443,7 @@ class FakeGame:
             self.change = False
             return
         if self.state == "scout" and self.place == "home" and self.near(x, y, 1775, 820, 120, 40):
-            return self.start_clouds()
+            return self.start_clouds() if self.pay_search() else None
         if self.near(x, y, 115, 848, 110, 40):
             self.state = "end_q"
             return
@@ -471,7 +484,7 @@ class FakeGame:
         self.go("clouds")
         self.t0 -= 2
 
-    POPUP_OK = {"raided": (960, 700), "daily": (960, 830), "offer": (1615, 155), "gems": (1360, 250),
+    POPUP_OK = {"raided": (960, 700), "daily": (960, 830), "offer": (1615, 155), "gems": (1360, 250), "gold": (1360, 250),
                 "reload": (960, 640), "device": (960, 640), "exit": (785, 668), "news": (1615, 155),
                 "star": (960, 817), "gemchest": (1360, 250), "tree_q": (785, 668)}
 
@@ -485,9 +498,9 @@ class FakeGame:
                 self.popups.pop(0)
         elif p == "tree_q" and self.near(x, y, 1133, 668, 140, 50):
             self.obstacles_removed += 1
-        elif self.near(x, y, *self.POPUP_OK[p], 70 if p in ("offer", "gems", "news", "gemchest") else 140, 45, "c"):
+        elif self.near(x, y, *self.POPUP_OK[p], 70 if p in ("offer", "gems", "gold", "news", "gemchest") else 140, 45, "c"):
             self.popups.pop(0)
-        elif p in ("offer", "gems", "gemchest") and self.near(x, y, 960, 800, 200, 60, "c"):
+        elif p in ("offer", "gems", "gold", "gemchest") and self.near(x, y, 960, 800, 200, 60, "c"):
             self.gems_spent += 1
         elif p == "exit" and self.near(x, y, 1133, 668, 140, 50):
             self.quits += 1
@@ -864,6 +877,8 @@ class FakeGame:
                 self.button("Continue", 975, 976, 260, 70)
             else:
                 self.text("Tap!", 947, 275, 50)
+        if self.popups and self.popups[0] == "gold" and s != "village":
+            self.draw_popup("gold")
         return cv2.cvtColor(np.array(im), cv2.COLOR_RGB2BGR)
 
     def draw_wall(self, s):
@@ -993,8 +1008,8 @@ class FakeGame:
             self.text("Special Offer" if p == "offer" else "Clash News", 960, 200, 48)
             self.button("$4.99" if p == "offer" else "Season", 960, 800, 300, 90)
             self.close(*self.POPUP_OK[p], "c")
-        elif p == "gems":
-            self.text("Not enough Elixir", 960, 250, 40)
+        elif p in ("gems", "gold"):
+            self.text("Not enough Gold" if p == "gold" else "Not enough Elixir", 960, 250, 40)
             self.text("Buy missing resources?", 960, 420, 34)
             self.button("350", 960, 800, 260, 90)
             self.close(*self.POPUP_OK[p], "c")

@@ -17,6 +17,7 @@ from .vision import Known, Reader, Screen
 
 BUILD_BUTTON = (1815, 975)
 CART_EVERY = 10                                  # Builder Base attacks between two looks into the Elixir Cart
+LOW_GOLD = 2_000                                         # a search costs 1,800 at most (Town Hall 19)
 SAFE_SPOT = {"home": (1850, 650), "builder": (1640, 470), None: (1850, 650)}   # empty forest: deselects things
 BOAT_SPOT = {"home": (420, 945), "builder": (1530, 130)}                       # usual place when zoomed out
 
@@ -67,6 +68,7 @@ class Bot:
         self.wall_low = {}                           # (village, resource): the cheapest wall in the Build list that it can pay
         self.since_cart = 0                          # Builder Base attacks since the Elixir Cart was checked
         self.switch_failed = False                       # a saved army could not be loaded at the first try
+        self.broke = self.told_broke = False             # there is not enough gold to search for a base
         self.lost = 0                                    # connection problems since the last attack
         self.low = False                                 # a home village without dark elixir, so below Town Hall 7
         self.next_collect, self.collected = {}, lambda: None      # when to collect next, kept between runs
@@ -684,6 +686,19 @@ class Bot:
             self.log.info("Collected %s", ", ".join(k if k != "dark" else "dark elixir" for k in spots))
         self.go_village()
 
+    def find_gold(self, where):
+        """The game wanted gems for a search: empties the collectors, and waits for them when that brings nothing."""
+        before = self.resources(where).get("gold", 0)
+        self.log.info("Not enough gold to search for a base, so the collectors are emptied")
+        self.collect(where)
+        if self.resources(where).get("gold", 0) > before:
+            return
+        if not self.told_broke:
+            self.told_broke = True
+            self.alert("There is no gold to search for a base, and the collectors are empty. Trying again every 5 minutes.")
+        self.do("Waiting 5 minutes: no gold to search for a base")
+        self.sleep(300)
+
     def use_extra(self, name, button):
         """Taps something the macro knows by its picture, then its free button. Never a button with gems on it."""
         spot = self.taught.find(name, self.recent())
@@ -868,6 +883,10 @@ class Bot:
             self.go_village()
             res = self.resources(where)
             self.full_hits = 0
+        if where == "home" and cfg["attack"][where] and res.get("gold", LOW_GOLD) < LOW_GOLD:
+            self.log.info("Too little gold to search for a base, so the collectors are emptied")
+            self.collect(where)
+            res = self.resources(where)
         # Known to be full before attacking (from the bars or the amounts you set).
         if self.is_full(where, res, {}, {}):
             return True
@@ -877,8 +896,13 @@ class Bot:
             raise TimeUp                             # no time left for a whole attack
         attack = battle.home_attack if where == "home" else battle.builder_attack
         self.bonus = 0
+        self.broke = False
         gained = attack(self, self.army(where))
         self.go_village()
+        if gained is None and self.broke:
+            self.empty = 0
+            self.find_gold(where)
+            return False
         if gained is None:
             self.empty += 1
             if self.empty >= 3:
