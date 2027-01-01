@@ -973,7 +973,7 @@ class Bot:
                 full = self.round(where)
                 if full and (not self.cfg["walls"][where] or self.walls_done(where)):
                     self.do("Finished: storages are full")
-                    self.done = (f"Finished: your storages are full and {'all walls are maxed' if self.cfg['walls'][where] else 'wall upgrades are off'}. "
+                    self.done = (f"Finished: your storages are full and {'no walls to upgrade were found' if self.cfg['walls'][where] else 'wall upgrades are off'}. "
                                  "To attack anyway, turn on Attack with full storages.")
                     self.log.info("%s", self.done)
                     return

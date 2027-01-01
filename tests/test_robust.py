@@ -933,7 +933,7 @@ def test_says_why_it_finished(tmp_path, caplog):
     game, bot = make(tmp_path, {"place": "builder"}, mode="builder", walls={"home": False, "builder": True})
     bot.no_walls["builder"], bot.round = 2, lambda where: True
     bot.run()
-    assert "storages are full and all walls are maxed" in bot.done and bot.done in caplog.text
+    assert "storages are full and no walls to upgrade were found" in bot.done and bot.done in caplog.text
 
 
 def test_a_short_wait_is_not_reported(tmp_path, caplog):
