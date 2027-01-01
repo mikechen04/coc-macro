@@ -197,6 +197,25 @@ def test_a_hero_card_is_tapped_above_its_button(tmp_path, monkeypatch):
     assert len(game.deployed) > 10 and game.switched == 0
 
 
+def test_a_hero_whose_button_was_hit_is_still_dropped(tmp_path, monkeypatch):
+    """The button looks different after it was pressed, and that was taken for a hero that is out."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    game.mode_buttons, spot, hit, left = True, battle.Drop.spot, set(), []
+
+    def low(d, card):
+        x, y = spot(d, card)
+        if card["kind"] == "hero" and card["x"] not in hit:
+            hit.add(card["x"])
+            return x, d.space.y(1045)
+        return x, y
+    monkeypatch.setattr(battle.Drop, "spot", low)
+    end = battle.drop_army
+    monkeypatch.setattr(battle, "drop_army", lambda b, p: (end(b, p), left.extend(c for c in game.cards if c[1] in "hs" and c[0])))
+    with pytest.raises(Stopped):
+        bot.run()
+    assert hit and game.switched == len(hit) and not left
+
+
 def test_a_locked_place_for_an_army_is_not_pressed(tmp_path):
     """Seen on a real PC: below the empty place was a dark one, and its button was pressed for a minute."""
     game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, stop=lambda g, b: g.attacks >= 1, walls={"home": False})

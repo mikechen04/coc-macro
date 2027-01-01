@@ -58,6 +58,7 @@ class FakeGame:
         self.bars, self.request, self.requests = bars, request, 0       # request: None, 'free' or 'gems'
         self.siege = "Battle Blimp"                     # on the bar
         self.switched = 0                                # taps on the small button at the bottom of a hero or siege card
+        self.mode_buttons = False
         self.locked_slot = False                         # a place below the empty one that is not unlocked yet
         self.link_army, self.link_flow = None, "use"    # what an army link brings, and which screens it opens
         self.list_scroll, self.overwritten = 0, 0       # how far the list of saved armies is dragged; armies lost by saving
@@ -902,6 +903,9 @@ class FakeGame:
                 self.d.rectangle((x - 52 * s, sp.y(1058), x + 52 * s, sp.y(1067)), fill=(55, 110, 200) if n > 0 else (75, 129, 34))
             if k == "s" and n > 0:
                 self.siege_art(x, sp.y(980), self.siege)
+            if k in "hs" and n > 0 and self.place == "home" and self.mode_buttons:       # air or ground
+                self.d.rectangle((x - 8 * s, sp.y(1022), x + 50 * s, sp.y(1060)),
+                                 fill=(110, 200, 60) if self.switched % 2 else (240, 250, 250), outline=(20, 40, 20), width=max(1, round(3 * s)))
             if k == "h" and i in getattr(self, "landed", {}) and self.place == "home" and self.health_bars:
                 hp = self.hero_health(i)
                 self.d.rectangle((x - 54 * s, sp.y(926), x + 54 * s, sp.y(951)), fill=(25, 25, 25))      # like the real one

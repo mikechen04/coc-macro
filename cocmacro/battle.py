@@ -785,9 +785,10 @@ def _changed(a, b):
 
 def _new_bar(before, sc, x):
     """Did this card get a health bar, or another picture? A card that is only selected moves up a little."""
-    s, core = sc.space.s, before[2:-2, 2:-2]
+    s = sc.space.s
+    core = before[2:int(52 * s), 2:-2]                   # without the button at the bottom: it changes when it is pressed
     x0, y0, x1, y1 = sc.card_box(x)
-    after = sc.patch((max(0, int(x0 - 5 * s)), int(y0 - 16 * s), int(x1 + 5 * s), min(sc.h, int(y1 + 8 * s))))
+    after = sc.patch((max(0, int(x0 - 5 * s)), int(y0 - 34 * s), int(x1 + 5 * s), min(sc.h, int(y1 + 8 * s))))
     if after.shape[0] < core.shape[0] or after.shape[1] < core.shape[1]:
         return True
     _, _, (dx, dy), _ = cv2.minMaxLoc(cv2.matchTemplate(after, core, cv2.TM_SQDIFF))
@@ -1007,6 +1008,13 @@ class Drop:
         for c in todo:
             if c["count"] and not self.over:
                 self.drop(c, "line" if c["kind"] == "hero" else "middle")
+        if todo and not self.over and "heroes" not in self.bot.bb_seen:
+            self.bot.bb_seen.add("heroes")
+            self.bot.save_shot("heroes-out")             # how their cards really look once they are out
+        late = [c for c in todo if c["count"]]
+        if late and not self.over:
+            self.bot.log.info("%d of %d heroes and siege machines did not come out", len(late), len(todo))
+            self.bot.save_shot("hero-not-out")
 
     def rest(self):
         """Troops without a step of their own: tanks first, fragile ones last."""
