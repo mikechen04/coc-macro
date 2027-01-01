@@ -15,6 +15,7 @@ from .vision import to_number
 
 MAX_PAGES = 16
 BB_GOLD_ONLY = 240_000                                   # Builder Base walls up to level 6 cost this much at most, and only gold
+FAIL_PAUSE = 900                                         # seconds until a wall that failed twice is tried again
 MATCH_GOLD = 20_000                                     # stays for searching: every search costs a little gold
 TAB = {"home": (1542, 1010), "builder": (1530, 1010)}      # the list starts at 1489, and left of it is the Magic Items bag
 
@@ -113,9 +114,9 @@ def upgrade(bot, where, res):
             bot.log.info("Upgraded %d wall%s for %s %s", n, "" if n == 1 else "s", f"{spent:,}", r)
         elif r is None:
             break
-        else:
-            failed.add((price, r))                       # after two times: not again in this run
-            bot.wall_fails[(price, r)] = bot.wall_fails.get((price, r), 0) + 1
+        elif not bot.wall_single:                        # else: too many were picked, so one alone is tried next
+            failed.add((price, r))                       # after two times: not again for a while
+            bot.wall_fails[(price, r)] = (bot.wall_fails.get((price, r), (0, 0))[0] + 1, bot.clock.time())
         bot.go_village()
         if n and too_dear():
             break
@@ -190,6 +191,18 @@ def _picked(sc):
     return int(found.group(1)) if found else 0
 
 
+def _steady(bot):
+    """The number of picked walls once it stands still: the game counts quick taps late. 0 = not readable."""
+    last = None
+    for _ in range(8):
+        now = _picked(bot.shot())
+        if not now or now == last:
+            break
+        last = now
+        bot.sleep(0.4)
+    return now
+
+
 def _ten(sc, t):
     """This Add Wall button adds ten at once: its picture says +10."""
     s = sc.space.s
@@ -211,7 +224,7 @@ def one_batch(bot, where, money, failed, full):
         bot.log.info("The Build list did not open, so no walls this time")
         bot.save_shot("build-list")
         return none
-    failed = failed | {k for k, n in bot.wall_fails.items() if n >= 2}
+    failed = failed | {k for k, (n, at) in bot.wall_fails.items() if n >= 2 and bot.clock.time() - at < FAIL_PAUSE}
 
     def payer(price):
         """What pays for it, the fuller storage first, or None."""
@@ -281,7 +294,8 @@ def one_batch(bot, where, money, failed, full):
     spot = (more.cx, int(more.y - 45 * s))
     bot.tap(spot)
     bot.sleep(0.6)
-    want = max(1, min(count, money[r] // price, bot.cfg["walls"]["max_batch"]))
+    want = 1 if bot.wall_single else max(1, min(count, money[r] // price, bot.cfg["walls"]["max_batch"]))
+    bot.wall_single = False
     if want > 1:
         sc = bot.shot()
         adds = [t for t in _adds(sc) or _adds(_closer(sc)) if not _ten(sc, t)]
@@ -290,10 +304,9 @@ def one_batch(bot, where, money, failed, full):
             t = min(adds, key=lambda t: abs(t.cx - spot[0]) + abs(t.cy - spot[1]))
             for _ in range(want - 1):
                 bot.tap((t.cx, int(t.y - 25 * s)))
-                bot.sleep(0.15)
-            for _ in range(3):                           # the game misses some of them, so the title is checked
                 bot.sleep(0.3)
-                now = _picked(bot.shot())
+            for _ in range(3):                           # the game misses some of them, so the title is checked
+                now = _steady(bot)
                 if not now or now >= want:
                     break
                 for _ in range(want - now):
@@ -329,5 +342,8 @@ def one_batch(bot, where, money, failed, full):
             return fail
         return max(1, round(amount / price)), amount, r, price
     bot.save_shot("wall-question")
+    if want > 1 and amount and amount > money[r]:
+        bot.wall_single = True
+        bot.log.info("Too many walls were picked: %s %s instead of %s. Trying one wall.", f"{amount:,}", r, f"{want * price:,}")
     bot.close_window(sc)
     return fail

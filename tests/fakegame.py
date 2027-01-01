@@ -508,6 +508,7 @@ class FakeGame:
 
     LIST = ("Push Trap", "Mega Mine", "Crusher", "Mine x 2", "Tesla", "Roaster", "WALL1", "WALL0", "Spring Trap", "Fire Trap", "Giant Cannon",
             "Lava Launcher", "Zapper", "Guard Post", "Air Bombs", "Multi Mortar", "Star Laboratory", "Gold Storage", "Archer Tower")
+    lag = 0                                             # seconds until the title shows the walls that were added
     deaf = False                                         # two quick presses on Add Wall count as one
     real_list = False                                    # the home village's list as long and as narrow as on a real screen
     has_walls = True
@@ -558,7 +559,7 @@ class FakeGame:
                 if "Tree" in name:
                     self.obstacles_removed += 1
                 if kind.startswith("wall"):
-                    self.picked, self.wall_n = int(kind[-1]), 1
+                    self.picked, self.wall_n, self.counts = int(kind[-1]), 1, [(0, 1)]
                     self.go("wall_sel")
 
     tab = "Buildings & Heroes"                           # which list the Build button opens
@@ -581,6 +582,9 @@ class FakeGame:
             out.append(("Upgrade", "elixir", 1148, 971, "rb"))
         return out
 
+    def shown(self):
+        return [n for t, n in self.counts if t <= self.clock.time() - self.lag or not t][-1]
+
     def tap_wall(self, x, y):
         hit = next(((n, p) for n, p, wx, wy, a in self.wall_buttons() if self.near(x, y, wx, wy, 60, 60, a)), None)
         if hit is None:
@@ -592,6 +596,7 @@ class FakeGame:
             if self.deaf and fast:
                 return
             self.wall_n = min(self.walls[self.picked][1], self.wall_n + (10 if hit[0].endswith("+10") else 1))
+            self.counts.append((self.clock.time(), self.wall_n))
         elif hit[1]:
             self.pay = hit[1]
             self.go("wall_level" if self.wall_n == 1 and self.walls[self.picked][0] >= 400_000 else "wall_q")
@@ -887,9 +892,9 @@ class FakeGame:
             self.rect(1665, 540, 510, 1080, (60, 55, 50), "r")
             self.close(1888, 34, size=48)
             self.text(self.tab, 1665, 34, 30, anchor="r")
-            self.text(f"Wall (Level 4)x {self.wall_n}", 700, 625, 34, anchor="l")
+            self.text(f"Wall (Level 4)x {self.shown()}", 700, 625, 34, anchor="l")
         else:
-            self.text(f"Wall (Level 12) x {self.wall_n}", 960, 770, 34)
+            self.text(f"Wall (Level 12) x {self.shown()}", 960, 770, 34)
         for n, pay, x, y, a in self.wall_buttons():
             self.rect(x, y, 130, 130, (150, 140, 110), a)
             words = n.split()

@@ -1033,3 +1033,28 @@ def test_walls_leave_gold_for_searching():
     from cocmacro import config, walls
     assert walls.budget(config.DEFAULTS, "home", {"gold": 14_000_000, "elixir": 14_000_000}) == {"gold": 13_980_000, "elixir": 14_000_000}
     assert walls.budget(config.DEFAULTS, "builder", {"gold": 900_000, "elixir": 0})["gold"] == 900_000
+
+
+@pytest.mark.parametrize("lag", [1.2, 30])
+def test_walls_are_counted_late(tmp_path, lag):
+    """The title still showed the old number of walls, so more were added than the gold pays for. The game then asked for
+    too much, and after two of those the walls were left out for the whole run."""
+    from cocmacro import walls
+    game, bot = make(tmp_path, {"gold": 11_800_000, "elixir": 1_000_000, "walls": ((2_000_000, 220), (12_000_000, 20))}, walls={"start_at": 5})
+    game.lag = lag
+    bot.zoomed = True
+    bot.go_village()
+    done = walls.upgrade(bot, "home", bot.resources("home"))
+    assert done == game.walls_done == (5 if lag < 5 else 3) and not game.gems_spent
+    assert not bot.wall_fails
+
+
+def test_failed_walls_are_tried_again_later(tmp_path):
+    from cocmacro import walls
+    game, bot = make(tmp_path, {"gold": 5_000_000, "elixir": 1_000_000, "walls": ((2_000_000, 220), (12_000_000, 20))}, walls={"start_at": 5})
+    bot.zoomed, bot.wall_fails = True, {(2_000_000, "gold"): (2, bot.clock.time())}
+    bot.go_village()
+    assert walls.upgrade(bot, "home", bot.resources("home")) == 0
+    bot.sleep(walls.FAIL_PAUSE)
+    bot.go_village()
+    assert walls.upgrade(bot, "home", bot.resources("home")) == 2
