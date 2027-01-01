@@ -855,6 +855,20 @@ def test_home_walls_near_the_end_of_a_long_list(tmp_path, there, caplog):
     assert max(furthest) > 1400 and ("No walls to upgrade" in caplog.text) != there
 
 
+def test_known_walls_are_taken_at_once(tmp_path):
+    """The gold walls were found by reading the whole list. The elixir walls are the same row, so the list stops there."""
+    game, bot = make(tmp_path, {"gold": 15_000_000, "elixir": 15_000_000}, walls={"start_at": 5})
+    game.real_list, game.wall_row, batches = True, 12, []
+    swipe, go = game.swipe, game.go
+    game.swipe = lambda a, b, ms=0: (swipe(a, b, ms), batches[-1].append(b[1] > a[1]))[0]      # True: back up
+    game.go = lambda s: (batches.append([]) if s == "build" else None, go(s))[1]
+    bot.go_village()
+    walls.upgrade(bot, "home", bot.resources("home"))
+    safe(game)
+    assert len(batches) > 1 and any(batches[0]) and not any(up for b in batches[1:] for up in b)
+    assert len(batches[1]) < len(batches[0])
+
+
 def test_maxed_walls_are_skipped(tmp_path, caplog):
     caplog.set_level(logging.INFO)
     game, bot = make(tmp_path, {"gold": 15_000_000, "elixir": 15_000_000},

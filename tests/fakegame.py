@@ -511,7 +511,7 @@ class FakeGame:
     lag = 0                                             # seconds until the title shows the walls that were added
     deaf = False                                         # two quick presses on Add Wall count as one
     real_list = False                                    # the home village's list as long and as narrow as on a real screen
-    has_walls = True
+    has_walls, wall_row = True, 99                       # and where they are in it
     glide = 0                                            # how much further than the finger the list slides
 
     def list_rows(self):
@@ -523,7 +523,8 @@ class FakeGame:
                 names = [f"{b} x {n}" for n in (2, 3, 4) for b in ("Army Camp", "Crafting Station", "Scattershot", "Gold Storage", "Eagle Artillery",
                                                                    "Inferno Tower", "Air Defense", "Dark Barracks", "Hidden Tesla", "Wizard Tower")]
                 rows = [(n, 2_800_000 + 100_000 * i, "gold") for i, n in enumerate(names)]
-                rows += [(f"Wall x {self.walls[1][1]}", self.walls[1][0], "wall1"), ("Town Hall", 11_500_000, "gold")] * self.has_walls
+                rows.insert(self.wall_row, (f"Wall x {self.walls[1][1]}", self.walls[1][0], "wall1")) if self.has_walls else None
+                rows += [("Town Hall", 11_500_000, "gold")] * self.has_walls
                 return [(*row, y) for i, row in enumerate(rows) if 70 < (y := 110 + 73 * i - self.list_px) < 850]
             return [(*row, 180 + i * 110) for i, row in enumerate(self.rows())]
         out = []

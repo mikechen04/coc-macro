@@ -237,7 +237,11 @@ def one_batch(bot, where, money, failed, full):
         rows = wall_rows(sc)
         pays = [row for row in rows if payer(row[0])]
         under = where == "builder" and max((y for _, _, y in rows), default=0) + 76 * sc.space.s < sc.space.y(800)
-        return (*pays[0], payer(pays[0][0])) if pays and (pays[0][0] == best(end) or under) else None
+        if not pays:
+            return None
+        price, r = pays[0][0], payer(pays[0][0])
+        known = price <= bot.wall_low.get((where, r), 0)     # the whole list was read before: nothing is cheaper
+        return (*pays[0], r) if known or price == best(end) or under else None
 
     def best(end):
         """The cheapest one in the whole list, once all of it was read."""
