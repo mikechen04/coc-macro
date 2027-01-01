@@ -354,3 +354,27 @@ def test_builder_base_walls_only_take_gold():
         cfg = config.merge(config.DEFAULTS, {"walls": {"pay": pay, "keep_gold": 100}})
         assert walls.budget(cfg, "builder", {"gold": 900, "elixir": 5000}) == {"gold": 800}
     assert walls.budget(config.DEFAULTS, "home", {"gold": 900, "elixir": 5000}) == {"gold": 900, "elixir": 5000}
+
+
+@pytest.mark.parametrize("ui", [1.10, 1.16, 1.18, 1.25])
+def test_dragons_after_the_hero(tmp_path, ui):
+    """Seen in a real game with a size of 1.16: only the hero's card was found. Once out, its card looked like a
+    waiting one, so it was pressed again and again while six Baby Dragons stayed on the bar."""
+    game, bot = make(tmp_path, {"size": (1600, 900, 1.18), "place": "builder"})
+    game.real_bar, game.camps = True, "htttttt"
+    bot.ui, bot.sizes = ui, {"window": (1600, 900), "seen": [ui]}           # measured in the village, so it stays
+    game.start_base()
+    hero = battle.drop_builder(bot, 1)
+    assert abs(hero - game.card_x(0)) < 20
+    assert [o[0] for o in game.order] == list(range(7)) and game.abilities == 0
+    assert battle.still_there(bot, bot.shot()) == []
+
+
+def test_whole_builder_battle_at_hall_10(tmp_path):
+    game, bot = make(tmp_path, {"size": (1600, 900, 1.18), "place": "builder"})
+    game.real_bar, game.camps, game.second = True, "htttttt", "ttxtxtoo"
+    bot.ui, bot.sizes = 1.16, {"window": (1600, 900), "seen": [1.16]}
+    game.start_base()
+    battle.builder_attack(bot, presets.get({}, "bh10-babies"))
+    assert game.stage == 2 and game.landed_1 == 7
+    assert not [c for c in game.cards if c[0] > 0 and c[1] != "x"]

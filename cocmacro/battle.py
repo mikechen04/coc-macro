@@ -1267,12 +1267,12 @@ def builder_attack(bot, preset):
         elif state in ("battle", "prepare") and (not stage or state == "prepare" and stage < 2 and now - fighting_since > 15):
             stage += 1                                   # the countdown comes back when stage 2 opens
             bot.do(f"Builder Base stage {stage}: dropping troops")
-            bot.bb_down, again = [], 0
+            bot.bb_down, bot.bb_hero, again = [], None, 0
             hero = drop_builder(bot, stage)
             fighting_since = last_ability = bot.clock.time()
         elif state == "prepare" and now - fighting_since > 5:      # still the countdown, so nothing landed
             bot.do(f"Builder Base stage {stage}: dropping troops again")
-            bot.bb_down = []
+            bot.bb_down, bot.bb_hero = [], None
             hero = drop_builder(bot, stage) or hero
             fighting_since = last_ability = bot.clock.time()
         elif state in ("battle", "prepare") and again < 5 and still_there(bot, sc):
@@ -1383,15 +1383,16 @@ def _came_out(before, sc, x):
 
 def still_there(bot, sc):
     """The cards on the bar that are neither grey nor known to be out."""
-    s, xs = sc.space.s, sc.cards()
+    s, hero = sc.space.s, bot.bb_hero                    # its card only holds the ability now, so it never waits again
+    xs = [x for x in sc.cards() if hero is None or abs(x - hero) > 50 * s]
     seen = [x for x in xs if not sc.card_used(x) and (_waits(sc, x) or all(abs(x - d) > 50 * s for d in bot.bb_down))]
     known = sorted(set(bot.bb_slots) | set(xs))          # a card's edges are easily missed, so its place is looked at too
     gaps = [b - a for a, b in zip(known, known[1:]) if 100 * s < b - a < 145 * s]
-    if gaps:
-        gap = float(np.median(gaps))
-        known += [round(known[0] + gap * i) for i in range(-3, 13)]
+    if known:                                            # from the last card, because the gap next to the hero is wider
+        gap = float(np.median(gaps)) if gaps else 131 * s
+        known += [round(known[-1] + gap * i) for i in range(-12, 13)]
     for x in known:
-        if 40 * s < x < sc.w - 40 * s and all(abs(x - o) > 50 * s for o in seen) and _waits(sc, x):
+        if (hero is None or abs(x - hero) > 50 * s) and 40 * s < x < sc.w - 40 * s and all(abs(x - o) > 50 * s for o in seen) and _waits(sc, x):
             seen.append(x)
     return sorted(seen)
 
@@ -1455,6 +1456,10 @@ def drop_builder(bot, stage):
     mid = platform(sc)[:2]
     y = sc.space.y(978)                                  # above the button that swaps the troop
     before = {x: _art(sc, x) for x in live}
+    hurt = hero is not None and sc.health_bar(hero)      # a hero that came back from stage 1 can have a bar already
+
+    def came_out(sc, x):
+        return sc.card_used(x) or x == hero and not hurt and bool(sc.health_bar(x)) or _came_out(before[x], sc, x)
     place = {x: around.index(corners[i % len(corners)][0]) for i, x in enumerate(live)}
     last, landed, beside = {}, [], [0]                                # where each card was tried last, and where troops came out
 
@@ -1484,7 +1489,10 @@ def drop_builder(bot, stage):
     for i, to in enumerate((*BB_TRIES, "look")):
         bot.sleep(0.3)
         sc = bot.shot()
-        refused = [x for x in left if not sc.card_used(x) and not _came_out(before[x], sc, x)]
+        refused = [x for x in left if not came_out(sc, x)]
+        if hero in refused and i > 4 and len(refused) == 1:
+            last[hero] = place[hero], 1.0                # every other troop is out, so the hero is too: its card was misread
+            refused = []
         landed += [last[x] for x in left if x not in refused]
         left = refused
         if not left or to == "look" or classify(sc) not in ("battle", "prepare", "unknown"):
@@ -1494,11 +1502,13 @@ def drop_builder(bot, stage):
             beside[0] += 1
             bot.sleep(0.3)
             sc = bot.shot()
-            out = [x for x in left if sc.card_used(x) or _came_out(before[x], sc, x)]
+            out = [x for x in left if came_out(sc, x)]
             landed += [last[x] for x in out]
             left = [x for x in left if x not in out]
             drop(left, None)
     bot.bb_down += [x for x in live if x not in left]
+    if hero in bot.bb_down:
+        bot.bb_hero = hero
     if stage not in bot.bb_seen:                         # one picture of each stage, to check afterwards if they really came out
         bot.bb_seen.add(stage)
         bot.save_shot(f"builder-stage-{stage}")
