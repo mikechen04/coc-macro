@@ -346,8 +346,8 @@ class FakeGame:
             self.tap_build(x, y)
         elif s in ("wall_sel", "wall_multi"):
             self.tap_wall(x, y)
-        elif s == "wall_q":
-            if self.near(x, y, 1133, 668, 140, 50):
+        elif s in ("wall_q", "wall_level"):
+            if self.near(x, y, *((960, 940, 180, 80) if s == "wall_level" else (1133, 668, 140, 50))):
                 price = self.walls[self.picked][0] * self.wall_n
                 self.res[self.place][self.pay] -= price
                 assert self.res[self.place][self.pay] >= 0, "spent more than there was"
@@ -547,7 +547,7 @@ class FakeGame:
             self.wall_n = min(self.walls[self.picked][1], self.wall_n + (10 if hit[0].endswith("+10") else 1))
         elif hit[1]:
             self.pay = hit[1]
-            self.go("wall_q")
+            self.go("wall_level" if self.wall_n == 1 and self.walls[self.picked][0] >= 400_000 else "wall_q")
 
     # ---------------------------------------------------------------- drawing
     def card_x(self, i):
@@ -671,6 +671,17 @@ class FakeGame:
             self.button("Cancel", 960, 760, 260, 90, (220, 60, 50), anchor="cc")
         elif s in ("loading", "clouds", "sailing"):
             pass
+        elif s == "wall_level":                          # like in a real picture, where it fills the screen
+            self.rect(960, 540, 1400, 1060, (225, 225, 215))
+            self.text("Upgrade to level 7?", 910, 70, 56)
+            self.text("Wall", 550, 180, 40)
+            self.text("Hitpoints: 2 200+300", 1140, 200, 30)
+            self.text("Upgrade time", 430, 445, 24)
+            self.text("None", 430, 487, 40)
+            self.close(1606, 70)
+            self.rect(960, 940, 360, 160, (120, 200, 60))
+            self.text(f"{self.walls[self.picked][0]:,}".replace(",", " "), 910, 940, 50)
+            self.rect(1090, 940, 70, 70, {"gold": (250, 200, 40), "elixir": (215, 60, 210)}[self.pay])
         elif s in ("village", "wall_sel", "wall_multi", "build", "attack_menu", "wall_q"):
             covered = bool(self.popups) and s == "village" or s == "wall_q"
             self.village(0.45 if covered else 1.0)

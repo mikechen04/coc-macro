@@ -373,6 +373,17 @@ def test_builder_base_walls_take_elixir_from_level_7(tmp_path, prices, gold, eli
     assert not lists and game.gems_spent == 0
 
 
+@pytest.mark.parametrize("gold,elixir", [(4_800_000, 300_000), (300_000, 4_800_000)])
+def test_last_wall_of_a_level_has_its_own_window(tmp_path, gold, elixir):
+    """Seen in a real game: a single wall asks "Upgrade to level 7?" with the price on a green button."""
+    game, bot = make(tmp_path, {"size": (1600, 900, 1.18), "place": "builder", "bars": True, "walls": [(400_000, 1), (1_000_000, 0)]}, mode="builder")
+    game.cap, bot.ui = 5_000_000, 1.18
+    game.res["builder"].update(gold=gold, elixir=elixir)
+    bot.go_village()
+    assert walls.upgrade(bot, "builder", bot.resources("builder")) == game.walls_done == 1
+    assert sum(game.res["builder"].values()) == gold + elixir - 400_000 and game.gems_spent == 0
+
+
 def test_elixir_cart_is_checked_every_10_attacks(tmp_path, monkeypatch):
     game, bot = make(tmp_path, {"place": "builder"}, mode="builder", walls={"builder": False})
     bot.next_collect = {"builder": bot.clock.time() + 7 * 3600}
