@@ -1,8 +1,12 @@
 """Battles that hang, end early or cannot be read."""
 
+import os
+
+import cv2
+import numpy as np
 import pytest
 
-from cocmacro import battle, presets, recipes, walls
+from cocmacro import battle, presets, recipes, vision, walls
 from cocmacro.bot import Fatal, Stopped, Stuck
 from cocmacro.vision import Screen
 from test_macro import load, make
@@ -38,6 +42,20 @@ def test_watch_gives_up_on_a_window_that_never_closes(tmp_path, monkeypatch):
     endless(bot)
     with pytest.raises(Stuck):
         battle.watch(bot, {"gold": 1, "elixir": 1, "dark": 1}, bot.clock.time(), presets.get({}, "th12-main"))
+
+
+def test_elixir_cart_under_a_cut_off_red_bubble():
+    """All the way out the cart is at the top edge, and its bubble is cut off. It is red when the storage is full."""
+    from cocmacro.vision import KNOWN
+    noise = np.random.default_rng(1).integers(0, 40, (900, 1600, 3))
+    img = (noise + (40, 90, 60)).astype(np.uint8)
+    assert vision.find_known("elixir_cart", vision.Screen(img)) is None
+    cart = cv2.imread(os.path.join(KNOWN, "elixir_cart.png"), -1)
+    h, w = cart.shape[:2]
+    img[22:22 + h, 900:900 + w][cart[..., 3] > 127] = cart[..., :3][cart[..., 3] > 127]
+    img[0:24, 900:900 + w] = (30, 40, 200)
+    x, y = vision.find_known("elixir_cart", vision.Screen(img))
+    assert abs(x - 900 - w / 2) < 15 and abs(y - 22 - h / 2) < 15
 
 
 @pytest.mark.parametrize("where", ["home", "builder"])
