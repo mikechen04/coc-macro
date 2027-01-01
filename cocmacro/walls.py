@@ -15,6 +15,7 @@ from .vision import to_number
 
 MAX_PAGES = 16
 BB_GOLD_ONLY = 240_000                                   # Builder Base walls up to level 6 cost this much at most, and only gold
+MATCH_GOLD = 20_000                                     # stays for searching: every search costs a little gold
 TAB = {"home": (1542, 1010), "builder": (1530, 1010)}      # the list starts at 1489, and left of it is the Magic Items bag
 
 
@@ -23,7 +24,8 @@ def budget(cfg, where, res):
     w, out = cfg["walls"], {}
     for r in ("gold", "elixir"):
         if where == "builder" or w["pay"] in (r, "both"):
-            out[r] = max(0, res.get(r, 0) - w["keep_" + r])
+            keep = max(w["keep_" + r], MATCH_GOLD) if where == "home" and r == "gold" else w["keep_" + r]
+            out[r] = max(0, res.get(r, 0) - keep)
     return out
 
 
