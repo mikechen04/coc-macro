@@ -688,6 +688,9 @@ class Bot:
         """Taps something the macro knows by its picture, then its free button. Never a button with gems on it."""
         spot = self.taught.find(name, self.recent())
         if not spot:
+            if name == "elixir_cart":
+                self.log.info("The Elixir Cart was not found")
+                self.save_shot("no-cart")
             return
         self.tap(spot)
         self.sleep(1.2)
@@ -698,6 +701,9 @@ class Bot:
             sc.add(sc.region((int(cart.cx + 200 * s), int(cart.cy - 30 * s), int(cart.cx + 660 * s), int(cart.cy + 120 * s))))
             t = sc.find(button)
         if not t or sc.says("gems"):
+            if name == "elixir_cart":
+                self.log.info("The Elixir Cart had no Collect button")
+                self.save_shot("cart")
             return
         around = (int(t.cx - 58 * s), int(t.y - 105 * s), int(t.cx + 58 * s), int(t.y - 2 * s))
         priced = any(ch.isdigit() for n in sc.region(around, max(1.5, 1620 / sc.h)) for ch in n.raw)
