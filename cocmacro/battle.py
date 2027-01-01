@@ -184,7 +184,8 @@ def side_points(space, side, n, out=1.05):
 STEPS = 72
 BB_MID_Y, BB_HALF = 568, (690, 514)                      # the Builder Base platform, if it cannot be measured
 BB_SLOPE = 0.742
-BB_FLOORS = (((72, 50, 70), (92, 135, 140)), ((100, 20, 70), (150, 135, 170)))      # green in stage 1, purple in stage 2
+BB_FLOORS = (((72, 50, 70), (92, 135, 140)), ((100, 20, 70), (150, 135, 170)),      # green in stage 1, purple in stage 2
+             ((104, 70, 70), (116, 150, 135)))      # blue stone in a cave, where the rocks around it are only a stronger blue
 BATTLE_BUTTON = (105, 975)
 CARD_Y = 975                                             # where a card is tapped: above the button that changes its mode or troop, also when a picked card is raised
 
