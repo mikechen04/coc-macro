@@ -812,6 +812,7 @@ class Drop:
         self.start = {c["x"]: bar["pictures"].get(c["x"], sc.patch(sc.card_box(c["x"]))).copy() for c in self.cards}
         # Cards that look like they have a health bar already, or that are past the edge, where that is not known.
         self.green = {c["x"] for c in self.cards if c["x"] > sc.w - 50 * self.space.s or sc.health_bar(c["x"])}
+        self.light = float(sc.img.mean())
         self.sides = SIDE_ORDER[:preset["sides"]]
         self.out, self.proved, self.over = bot.drop_out, False, False      # how far out, does that work, did the battle end
         self.heroes_at = None                            # when the first hero came out
@@ -880,6 +881,23 @@ class Drop:
     def select(self, card):
         self.bot.tap(self.spot(card))
 
+    def menu(self, sc):
+        """True if the "Change Troops" window is open. It opens when a card that is picked already is tapped again, and
+        the game picks the next card by itself. Everything behind it is dark."""
+        return float(sc.img.mean()) < 0.75 * self.light and \
+            any("changetroop" in t.key for t in sc.region((0, sc.space.y(560), sc.w, sc.space.y(720))))
+
+    def close_menu(self, sc, p=None):
+        """A tap on the map closes it and drops nothing. The card stays picked."""
+        if not self.menu(sc):
+            return False
+        p = p or next(iter(self.points("middle", 1, self.out)), None)
+        if p:
+            self.bot.log.debug("Closed the window that changes a troop")
+            self.bot.tap(p, closing=True)
+            self.bot.pace()
+        return bool(p)
+
     def place(self, card, pts):
         """Picks the card and drops one at each point, with a pause after every tap. Looks at the screen every few
         seconds: a hero can need its ability, and nothing may be tapped once the battle is over. False if it is."""
@@ -888,6 +906,8 @@ class Drop:
             self.heroes_at = looked
         self.select(card)
         bot.pace()
+        if card["kind"] in ("hero", "siege") and pts:
+            self.close_menu(bot.shot(), pts[0])
         for p in pts:
             if bot.clock.time() - looked > 3:
                 sc = self.look()
@@ -923,6 +943,8 @@ class Drop:
         village those same spots are something else."""
         for _ in range(3):
             sc = self.bot.shot()
+            if self.close_menu(sc):
+                continue
             seen = sc.cards()
             if any(abs(x - c["x"] + self.at) < 12 * self.space.s for x in seen for c in self.cards):
                 return sc
@@ -1118,17 +1140,21 @@ def watch(bot, first, start, preset):
         bot.do(f"Fighting: {share:.0%} of the loot is left", quiet=True)
         if state == "battle":
             d = bot.drop
+            if d.close_menu(sc):
+                continue
             d.check_heroes(sc)
             if not timer_done and now >= bot.ability_at:
                 timer_done = True
+                for c in [c for c in d.cards if c["kind"] == "hero" and c["count"]]:
+                    d.drop(c, "line")                    # one more try, its card is not for an ability yet
                 for c in d.plain():                      # health bar not found: use the timer instead
-                    if c["kind"] == "hero" and c["x"] not in d.bars and c["x"] not in d.used:
+                    if c["kind"] == "hero" and not c["count"] and c["x"] not in d.bars and c["x"] not in d.used:
                         d.ability(c)
                         bot.once("hero-bar", "Could not see a hero's health bar, so its ability went off on the timer")
                 bot.saw_heroes(len(d.heroes()))
             if now >= bot.ability_at + 60:               # a bar that never moves is not a health bar
                 for c in d.heroes():
-                    if c["x"] not in d.moved | d.used:
+                    if not c["count"] and c["x"] not in d.moved | d.used:
                         d.ability(c)
         end = end_button(sc)                             # it says Surrender until you have a star
         has_star = end is not None and not sc.find("Surrender", box=sc.space.box(0, 700, 420, 220))

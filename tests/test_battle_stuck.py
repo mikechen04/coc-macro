@@ -197,6 +197,16 @@ def test_a_hero_card_is_tapped_above_its_button(tmp_path, monkeypatch):
     assert len(game.deployed) > 10 and game.switched == 0
 
 
+def test_a_hero_that_is_picked_already_is_dropped(tmp_path, monkeypatch):
+    """Seen on a real PC: the game picks the next card by itself, and a tap on it then opens "Change Troops", again and again."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    game.next_card, left, end = True, [], battle.drop_army
+    monkeypatch.setattr(battle, "drop_army", lambda b, p: (end(b, p), left.extend(c for c in game.cards if c[1] in "hs" and c[0])))
+    with pytest.raises(Stopped):
+        bot.run()
+    assert 0 < game.menus <= 4 and not left and not game.menu and game.switched == 0 and bot.stats["restarts"] == 0
+
+
 def test_a_hero_whose_button_was_hit_is_still_dropped(tmp_path, monkeypatch):
     """The button looks different after it was pressed, and that was taken for a hero that is out."""
     game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, stop=lambda g, b: g.attacks >= 1, walls={"home": False})

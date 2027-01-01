@@ -59,6 +59,7 @@ class FakeGame:
         self.siege = "Battle Blimp"                     # on the bar
         self.switched = 0                                # taps on the small button at the bottom of a hero or siege card
         self.mode_buttons = False
+        self.next_card, self.menu, self.menus = False, False, 0     # the next card is picked by itself; tapped again, it opens "Change Troops"
         self.locked_slot = False                         # a place below the empty one that is not unlocked yet
         self.link_army, self.link_flow = None, "use"    # what an army link brings, and which screens it opens
         self.list_scroll, self.overwritten = 0, 0       # how far the list of saved armies is dragged; armies lost by saving
@@ -425,6 +426,9 @@ class FakeGame:
 
     def tap_battle(self, x, y):
         sp = self.sp
+        if self.menu:                                    # any tap next to it only closes it
+            self.menu = False
+            return
         if self.state == "scout" and self.place == "home" and self.near(x, y, 1775, 820, 120, 40):
             return self.start_clouds()
         if self.near(x, y, 115, 848, 110, 40):
@@ -435,6 +439,11 @@ class FakeGame:
                 if abs(x - self.card_x(i)) < 54 * sp.s:
                     if self.cards[i][1] in "hs" and self.cards[i][0] and y > sp.y(1021 - 26 * (self.sel == i)):
                         self.switched += 1               # air or ground, or another siege machine: a picked card is raised
+                        self.menu = self.next_card
+                        return
+                    if self.next_card and self.cards[i][1] == "h" and self.cards[i][0] and self.sel == i:
+                        self.menu = True                 # the game had picked it already
+                        self.menus += 1
                         return
                     self.sel = i
                     if self.cards[i][0] == 0:
@@ -453,6 +462,8 @@ class FakeGame:
         self.landed[self.sel] = self.clock.time()
         (self.spells if c[1] == "p" else self.deployed).append((x, y))
         self.order.append((self.sel, self.clock.time(), self.level))
+        if self.next_card and c[0] == 0:
+            self.sel = next((i for i in range(self.sel + 1, len(self.cards)) if self.cards[i][0]), self.sel)
         if self.state == "scout":
             self.go("battle")
 
@@ -798,6 +809,10 @@ class FakeGame:
                     self.art(389 + 126.5 * c, (697, 825)[r], (c, r), (c, r) == (3, 1) and self.bb_locked)
         elif s in ("scout", "battle"):
             self.draw_battle(im)
+            if self.menu:
+                im.paste(Image.blend(im, Image.new("RGB", im.size), 0.6))
+                self.words = []
+                self.text("Change Troops", 1184, 622, 34)
         elif s == "end_q":
             self.rect(960, 520, 900, 440, (225, 225, 215))
             self.text("End Battle?", 960, 400, 44)
