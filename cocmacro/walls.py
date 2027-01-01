@@ -7,6 +7,7 @@ amount inside the budget.
 
 import re
 
+import cv2
 import numpy as np
 
 from .screens import classify
@@ -71,6 +72,8 @@ def upgrade(bot, where, res):
         ready |= share >= cfg["start_at"] / 100 if share is not None else money[r] >= cfg["min_spend_" + where]
     if not ready:
         return 0
+    if max(money.values()) < bot.wall_low.get(where, 0):
+        return 0                                         # the cheapest wall costs more, as seen last time
     if classify(sc) != "village":
         return 0
     if bot.free_builders(sc) == 0:
@@ -91,6 +94,8 @@ def upgrade(bot, where, res):
             failed.add((price, r))                       # after two times: not again in this run
             bot.wall_fails[(price, r)] = bot.wall_fails.get((price, r), 0) + 1
         bot.go_village()
+        if n and max(money.values()) < bot.wall_low.get(where, 0):
+            break
         if not n:                                        # it can have been paid after all: count again
             money = budget(bot.cfg, where, bot.resources(where))
     return done
@@ -101,6 +106,23 @@ def _scroll(bot, sc, pages):
     for _ in range(abs(pages)):
         bot.dev.swipe(*((a, b) if pages > 0 else (b, a)), 700 if pages > 0 else 200)
         bot.sleep(0.5 if pages > 0 else 0.3)
+
+
+def _next(bot, sc):
+    """Scrolls the list on. A list that slides on by itself can skip rows, so the last row seen must still be there."""
+    box = sc.space.box(1420, 620, 300, 110, "r")
+    last = sc.patch(box)
+    _scroll(bot, sc, 1)
+    sc = bot.shot()
+    for _ in range(3):
+        part = sc.patch(sc.space.box(1410, 60, 320, 830, "r"))
+        if last.std() < 8 or float(cv2.matchTemplate(part, last, cv2.TM_CCOEFF_NORMED).max()) > 0.8:
+            break
+        a, b = sc.space.pt(1650, 400), sc.space.pt(1650, 600)
+        bot.dev.swipe(a, b, 700)
+        bot.sleep(0.5)
+        sc = bot.shot()
+    return sc
 
 
 def _area(sc):
@@ -134,6 +156,12 @@ def _adds(sc):
     return _buttons(sc, "addwall") + [t for t in _buttons(sc, "add") if _under(sc, t, "wall")]
 
 
+def _picked(sc):
+    """How many walls are picked: the title over the buttons says "Wall (Level 4) x 3"."""
+    found = re.search(r"wall\s*\(.*?\)\s*[x×]\s*(\d+)", " ".join(t.raw for t in _closer(sc).texts), re.I)
+    return int(found.group(1)) if found else 0
+
+
 def _ten(sc, t):
     """This Add Wall button adds ten at once: its picture says +10."""
     s = sc.space.s
@@ -154,38 +182,51 @@ def one_batch(bot, where, money, failed, full):
         bot.log.info("The Build list did not open, so no walls this time")
         bot.save_shot("build-list")
         return none
-    found, seen, scrolled = [], None, 0                               # read the whole list: lowest walls first
-    for page in range(MAX_PAGES):
+    failed = failed | {k for k, n in bot.wall_fails.items() if n >= 2}
+
+    def payer(price):
+        """What pays for it, the fuller storage first, or None."""
+        return next((r for r in sorted(money, key=lambda r: (-full.get(r, 0), -money[r])) if money[r] >= price and (price, r) not in failed), None)
+
+    def here(sc, end):
+        """The cheapest wall on this screen that can be paid. The Builder Base lists all walls together, so once
+        something else follows below them there is no need to read on."""
         rows = wall_rows(sc)
-        found += [(price, page) for price, _, _ in rows]
+        pays = [row for row in rows if payer(row[0])]
+        under = where == "builder" and max((y for _, _, y in rows), default=0) + 76 * sc.space.s < sc.space.y(800)
+        return (*pays[0], payer(pays[0][0])) if pays and (pays[0][0] == best(end) or under) else None
+
+    def best(end):
+        """The cheapest one in the whole list, once all of it was read."""
+        return min((p for p in found if payer(p)), default=None) if end else None
+    found, seen, pick, back = [], None, None, 0
+    for _ in range(MAX_PAGES):
         look = sc.patch(sc.space.box(1410, 70, 505, 800, "r"))
-        if seen is not None and float(np.abs(look.astype(int) - seen).mean()) < 2:
-            break                                        # the list did not move: this is the end
+        end = seen is not None and float(np.abs(look.astype(int) - seen).mean()) < 2        # the list did not move
+        found += [price for price, _, _ in wall_rows(sc)]
+        pick = here(sc, end)
+        if pick or end:
+            break
         seen = look
-        _scroll(bot, sc, 1)
-        scrolled += 1
+        sc = _next(bot, sc)
+    while not pick and best(True) and back < MAX_PAGES:  # further up, so the list is read again on the way back
+        _scroll(bot, sc, -1)
+        sc, back = bot.shot(), back + 1
+        pick = here(sc, True)
+    if pick and seen is not None:                        # it may still have been sliding
         sc = bot.shot()
+        pick = next(((*row, pick[3]) for row in wall_rows(sc) if row[0] == pick[0]), None)
     bot.no_walls[where] = 0 if found else bot.no_walls.get(where, 0) + 1
     if not found:
         bot.log.info("No walls to upgrade in the Build list, so they are probably all maxed.%s",
                      " Walls are skipped from now on." if bot.walls_done(where) else "")
         return none
-    failed = failed | {k for k, n in bot.wall_fails.items() if n >= 2}
-    pick = None
-    for price, page in sorted(found):
-        pay = [r for r in sorted(money, key=lambda r: (-full.get(r, 0), -money[r])) if money[r] >= price and (price, r) not in failed]
-        if pay:
-            _scroll(bot, sc, -min(MAX_PAGES, scrolled + 1))      # back to the top
-            _scroll(bot, sc, page)
-            sc = bot.shot()
-            row = next((x for x in wall_rows(sc) if x[0] == price), None)
-            if row:
-                pick = (*row, pay[0])
-            break
+    bot.wall_low[where] = min(found)
     if not pick:
-        low = min(found)[0]
+        low = min(found)
         if any(m >= low for m in money.values()):
             bot.log.info("There is enough for a wall (%s), but upgrading it did not work, so walls are left out for now", f"{low:,}")
+            bot.save_shot("wall-list")
         else:
             bot.log.info("No wall that can be paid right now. The cheapest costs %s, and there is %s to spend.", f"{low:,}",
                          " and ".join(f"{m:,} {r}" for r, m in money.items()))
@@ -213,6 +254,14 @@ def one_batch(bot, where, money, failed, full):
             for _ in range(want - 1):
                 bot.tap((t.cx, int(t.y - 25 * s)))
                 bot.sleep(0.15)
+            for _ in range(3):                           # the game misses some of them, so the title is checked
+                bot.sleep(0.3)
+                now = _picked(bot.shot())
+                if not now or now >= want:
+                    break
+                for _ in range(want - now):
+                    bot.tap((t.cx, int(t.y - 25 * s)))
+                    bot.sleep(0.3)
         else:                                            # never blindly: something else could be there
             bot.log.info("Could not find the Add Wall button, so only one wall at a time")
     bot.sleep(0.4)

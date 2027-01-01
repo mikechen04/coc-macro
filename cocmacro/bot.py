@@ -61,6 +61,7 @@ class Bot:
         self.seen_at = None
         self.counted = None                              # when the storages were read last, and what was in them
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
+        self.wall_low = {}                           # village: the cheapest wall seen in the Build list
         self.switch_failed = False                       # a saved army could not be loaded at the first try
         self.lost = 0                                    # connection problems since the last attack
         self.low = False                                 # a home village without dark elixir, so below Town Hall 7
@@ -538,7 +539,7 @@ class Bot:
             if floor:
                 half = floor[2] / self.screen.space.map
                 least = self.bb_half.get(stage)
-                if half < (least * 1.05 if least else 760):
+                if half < (least * 1.08 if least else 760):
                     self.bb_half[stage] = min(half, least or half)
                     self.dev.gentle = False
                     self.log.debug("Zoomed out after %d pinches, the platform is %d wide", n + 1, 2 * half)

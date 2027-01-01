@@ -375,7 +375,7 @@ class Screen:
 
     def storage_share(self, row):
         """How full a storage bar is (0 to 1), or None. row 0 = gold, 1 = elixir, 2 = dark elixir.
-        The bar fills from the right, where its icon is."""
+        The bar fills from the right, where its icon is. Below a quarter or so the icon hides it, which is given as 0.1."""
         sp, s = self.space, self.space.s
         left, right = sp.x(1650 if row == 2 else 1568), sp.x(1903)
         y0 = int((20 + 62 * row) * s)
@@ -388,8 +388,12 @@ class Screen:
             off = np.flatnonzero(~line[::-1])
             gaps = off[:-3][off[3:] - off[:-3] == 3] if len(off) > 3 else off[:0]     # 4 other pixels in a row
             best = max(best, int(gaps[0]) if len(gaps) else len(line))
-        if best < 12 * s:
-            return None
+        if best < 12 * s:                                # an empty one still has its black frame: two lines, 43 apart
+            dark = (v[:, int(12 * s):] < 40).mean(axis=1) > 0.9
+            inside = v[int(14 * s):int(46 * s)].mean()
+            lines = np.flatnonzero(dark)
+            framed = len(lines) > 1 and 36 * s < lines[-1] - lines[0] < 52 * s and dark.sum() < 14 * s and inside > 45
+            return 0.1 if framed else None
         return min(1.0, (best + right - sp.x(1830)) / (right - left))
 
     # --- the troop bar
