@@ -659,7 +659,8 @@ KNOWN_ZOOM = {}                                          # picture: the zoom it 
 
 def find_known(name, screen, threshold=0.70):
     """Looks for a picture that comes with the macro, or None. Its see-through part (grass, water) does not count,
-    so it is also found on other scenery, and at any zoom. Wrong places score up to 0.61 on real screenshots."""
+    so it is also found on other scenery, and at any zoom. Wrong places score up to 0.61 on real screenshots.
+    Something that looks different at times has a second picture, such as a cart that is nearly empty."""
     path = os.path.join(KNOWN, name + ".png")
     if not os.path.isfile(path):
         return None
@@ -683,7 +684,7 @@ def find_known(name, screen, threshold=0.70):
             my, mx = np.nonzero(mask[..., 0])
             KNOWN_ZOOM[name] = zoom if top >= threshold else last
             best = (top, (round((x + mx.mean()) * screen.h / 540), round((y + my.mean()) * screen.h / 540)))
-    return best[1] if best[0] >= threshold else None
+    return best[1] if best[0] >= threshold else find_known(name + "_2", screen, threshold)
 
 
 class Taught:
