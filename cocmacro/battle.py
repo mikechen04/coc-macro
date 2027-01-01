@@ -205,7 +205,7 @@ def floor(sc):
         left, right = -(bl + tl) / 2 / BB_SLOPE / z, (br + tr) / 2 / BB_SLOPE / z       # where its four sides meet
         ly, ry = (bl - tl) / 2 / z, (br - tr) / 2 / z
         half, mid = (right - left) / 2, (left + right) / 2
-        real = abs(mid - sp.w / 2) < 60 * sp.map and abs(ly - ry) < 40 * sp.map and 560 < half / sp.map < 960 \
+        real = abs(mid - sp.w / 2) < 90 * sp.map and abs(ly - ry) < 40 * sp.map and 560 < half / sp.map < 960 \
             and len(xs) / z / z > 0.3 * 2 * half * half * BB_SLOPE
         if real and (best is None or len(xs) > best[0]):
             best = (len(xs), (mid, (ly + ry) / 2, half, half * BB_SLOPE))
