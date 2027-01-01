@@ -155,6 +155,15 @@ def classify(sc: Screen) -> str:
     return state
 
 
+def on_table(sc):
+    """A reward on the wooden table that fills the screen, without a word on it. It waits for taps in the middle."""
+    if len([t for t in sc.texts if len(t.key) > 2]) > 2:
+        return False
+    hsv = cv2.cvtColor(cv2.resize(sc.img, (192, 108), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2HSV)
+    wood = (hsv[..., 0] > 4) & (hsv[..., 0] < 22) & (hsv[..., 1] > 70)
+    return min(wood[11:97, 44:59].mean(), wood[11:97, 136:146].mean()) > 0.88
+
+
 def read_screen(sc: Screen) -> str:
     says, find, box = sc.says, sc.find, sc.space.box
     if says("confirm exit", "quit the game", "exit the game", "leave the game"):
@@ -199,6 +208,8 @@ def read_screen(sc: Screen) -> str:
         return "loading"
     if find(*SAFE_BUTTONS, box=box(330, 380, 1260, 660, "cc")):
         return "dialog"
+    if on_table(sc):
+        return "chest"
     # A lone small button is easily missed when reading a whole screen, so look at it up close.
     corner = box(0, 780, 420, 130, "l")
     if not any(corner[0] <= t.cx <= corner[2] and corner[1] <= t.cy <= corner[3] for t in sc.texts):
