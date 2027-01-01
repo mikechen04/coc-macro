@@ -840,6 +840,21 @@ def test_home_walls_from_the_right_tab(tmp_path, tab):
     assert got == game.walls_done > 0 and not game.bag
 
 
+@pytest.mark.parametrize("there", [True, False])
+def test_home_walls_near_the_end_of_a_long_list(tmp_path, there, caplog):
+    """On a real screen the list jumped back to its top after every page, and then it seemed to have no walls."""
+    caplog.set_level(logging.INFO)
+    game, bot = make(tmp_path, {"gold": 15_000_000, "elixir": 15_000_000}, walls={"start_at": 5})
+    game.real_list, game.has_walls = True, there
+    furthest, swipe = [], game.swipe
+    game.swipe = lambda *a: (swipe(*a), furthest.append(game.list_px))[0]
+    bot.go_village()
+    got = walls.upgrade(bot, "home", bot.resources("home"))
+    safe(game)
+    assert got == game.walls_done and (got > 0) == there
+    assert max(furthest) > 1400 and ("No walls to upgrade" in caplog.text) != there
+
+
 def test_maxed_walls_are_skipped(tmp_path, caplog):
     caplog.set_level(logging.INFO)
     game, bot = make(tmp_path, {"gold": 15_000_000, "elixir": 15_000_000},

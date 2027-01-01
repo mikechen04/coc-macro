@@ -129,7 +129,7 @@ class FakeGame:
             self.list_scroll = max(0, min(most, self.list_scroll + (a[1] - b[1]) / self.sp.s))
         if self.state == "build":
             self.scroll = max(0, min(1, self.scroll + (1 if b[1] < a[1] else -1)))
-            self.list_px = max(0, min(74 * len(self.LIST) - 680, self.list_px + (a[1] - b[1]) / self.sp.s * (1 + self.glide)))
+            self.list_px = max(0, min(73 * 32 - 680 if self.real_list else 74 * len(self.LIST) - 680, self.list_px + (a[1] - b[1]) / self.sp.s * (1 + self.glide)))
 
     def write(self, text):
         if self.state == "rename":
@@ -496,6 +496,8 @@ class FakeGame:
     LIST = ("Push Trap", "Mega Mine", "Crusher", "Mine x 2", "Tesla", "Roaster", "WALL1", "WALL0", "Spring Trap", "Fire Trap", "Giant Cannon",
             "Lava Launcher", "Zapper", "Guard Post", "Air Bombs", "Multi Mortar", "Star Laboratory", "Gold Storage", "Archer Tower")
     deaf = False                                         # two quick presses on Add Wall count as one
+    real_list = False                                    # the home village's list as long and as narrow as on a real screen
+    has_walls = True
     glide = 0                                            # how much further than the finger the list slides
 
     def list_rows(self):
@@ -503,6 +505,12 @@ class FakeGame:
         if self.place == "home":
             if self.bag or self.tab != "Buildings & Heroes":
                 return []
+            if self.real_list:                           # 73 apart, longer than five screens, the walls near its end
+                names = [f"{b} x {n}" for n in (2, 3, 4) for b in ("Army Camp", "Crafting Station", "Scattershot", "Gold Storage", "Eagle Artillery",
+                                                                   "Inferno Tower", "Air Defense", "Dark Barracks", "Hidden Tesla", "Wizard Tower")]
+                rows = [(n, 2_800_000 + 100_000 * i, "gold") for i, n in enumerate(names)]
+                rows += [(f"Wall x {self.walls[1][1]}", self.walls[1][0], "wall1"), ("Town Hall", 11_500_000, "gold")] * self.has_walls
+                return [(*row, y) for i, row in enumerate(rows) if 70 < (y := 110 + 73 * i - self.list_px) < 850]
             return [(*row, 180 + i * 110) for i, row in enumerate(self.rows())]
         out = []
         for i, name in enumerate(self.LIST):
@@ -722,11 +730,17 @@ class FakeGame:
                         self.text(name, 273, y - 110, 36, anchor="lb")
                         self.button("Find a Match", 273, y, 335, 60, fill, anchor="lb")
             elif s == "build":
-                self.rect(1665, 540, 510, 1080, (60, 55, 50), "r")
+                if self.real_list:                       # the village next to the list, which does not scroll with it
+                    self.rect(1665, 540, 510, 1080, (60, 140, 40), "r")
+                    for i in range(54):
+                        self.rect(1420 + i * 37 % 60, 10 + 20 * i, 30, 16, ((240, 240, 230), (30, 30, 90), (220, 150, 30))[i % 3], "r", 2)
+                    self.rect(1705, 540, 431, 1080, (60, 55, 50), "r")
+                else:
+                    self.rect(1665, 540, 510, 1080, (60, 55, 50), "r")
                 self.close(1888, 34, size=48)
                 self.rect(105, 975, 160, 170, (96, 140, 60))              # the panel hides the Battle button
                 self.text(self.tab, 1665, 34, 30, anchor="r")
-                if self.place == "home":
+                if self.place == "home" and not self.real_list:
                     self.text("Suggested upgrades", 1665, 100, 26, anchor="r")
                 for name, cost, _, y in self.list_rows():
                     self.text(name, 1565, y, 28, anchor="rt")

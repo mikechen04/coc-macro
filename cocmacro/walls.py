@@ -13,7 +13,7 @@ import numpy as np
 from .screens import classify
 from .vision import to_number
 
-MAX_PAGES = 12
+MAX_PAGES = 16
 BB_GOLD_ONLY = 240_000                                   # Builder Base walls up to level 6 cost this much at most, and only gold
 TAB = {"home": (1542, 1010), "builder": (1530, 1010)}      # the list starts at 1489, and left of it is the Magic Items bag
 
@@ -130,14 +130,14 @@ def _scroll(bot, sc, pages):
 
 
 def _next(bot, sc):
-    """Scrolls the list on. A list that slides on by itself can skip rows, so the last row seen must still be there."""
-    box = sc.space.box(1420, 620, 300, 110, "r")
-    last = sc.patch(box)
+    """Scrolls the list on. A list that slides on by itself can skip rows, so one of the last rows seen must still be
+    there. Only the list itself is compared (it starts at 1489): the village next to it stays where it is."""
+    rows = [sc.patch(sc.space.box(1500, y, 300, 110, "r")) for y in (620, 540, 460)]
     _scroll(bot, sc, 1)
     sc = bot.shot()
     for _ in range(3):
-        part = sc.patch(sc.space.box(1410, 60, 320, 830, "r"))
-        if last.std() < 8 or float(cv2.matchTemplate(part, last, cv2.TM_CCOEFF_NORMED).max()) > 0.8:
+        part = sc.patch(sc.space.box(1495, 60, 310, 830, "r"))
+        if any(row.std() < 8 or float(cv2.matchTemplate(part, row, cv2.TM_CCOEFF_NORMED).max()) > 0.8 for row in rows):
             break
         a, b = sc.space.pt(1650, 400), sc.space.pt(1650, 600)
         bot.dev.swipe(a, b, 700)
@@ -227,9 +227,9 @@ def one_batch(bot, where, money, failed, full):
     def best(end):
         """The cheapest one in the whole list, once all of it was read."""
         return min((p for p in found if payer(p)), default=None) if end else None
-    found, seen, pick, back, still, pages = [], None, None, 0, 0, []
+    found, seen, pick, back, still, pages, end = [], None, None, 0, 0, [], False
     for _ in range(MAX_PAGES):
-        look = sc.patch(sc.space.box(1410, 70, 505, 800, "r"))
+        look = sc.patch(sc.space.box(1495, 70, 420, 800, "r"))
         still = still + 1 if seen is not None and float(np.abs(look.astype(int) - seen).mean()) < 2 else 0
         end = still > 1 or still == 1 and bool(found)    # the list did not move. Without any wall that counts twice only
         pages.append(sc)
@@ -246,11 +246,11 @@ def one_batch(bot, where, money, failed, full):
     if pick and seen is not None:                        # it may still have been sliding
         sc = bot.shot()
         pick = next(((*row, pick[3]) for row in wall_rows(sc) if row[0] == pick[0]), None)
-    bot.no_walls[where] = 0 if found else bot.no_walls.get(where, 0) + 1
+    bot.no_walls[where] = 0 if found or not end else bot.no_walls.get(where, 0) + 1
     if not found:
-        bot.log.info("No walls to upgrade in the Build list, so they are probably all maxed.%s",
-                     " Walls are skipped from now on." if bot.walls_done(where) else "")
-        for i, page in enumerate(pages[:6]):
+        bot.log.info("No walls to upgrade were found in the Build list (%d screens read).%s", len(pages), " Trying again later, because its end was "
+                     "not reached." if not end else " Walls are skipped from now on." if bot.walls_done(where) else "")
+        for i, page in enumerate(pages[-6:]):
             bot.save_shot(f"no-walls-{i + 1}", page)
         return none
     lows = {r: min((p for p in found if takes(where, r, p)), default=float("inf")) for r in ("gold", "elixir")}
