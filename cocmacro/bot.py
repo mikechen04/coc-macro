@@ -16,6 +16,7 @@ from .screens import GEM_WORDS, NEVER, RISKY_WORDS, SAFE_BUTTONS, classify, cost
 from .vision import Known, Reader, Screen
 
 BUILD_BUTTON = (1815, 975)
+CART_EVERY = 10                                  # Builder Base attacks between two looks into the Elixir Cart
 SAFE_SPOT = {"home": (1850, 650), "builder": (1640, 470), None: (1850, 650)}   # empty forest: deselects things
 BOAT_SPOT = {"home": (420, 945), "builder": (1530, 130)}                       # usual place when zoomed out
 
@@ -62,7 +63,8 @@ class Bot:
         self.seen_at = None
         self.counted = None                              # when the storages were read last, and what was in them
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
-        self.wall_low = {}                           # village: the cheapest wall seen in the Build list
+        self.wall_low = {}                           # (village, resource): the cheapest wall in the Build list that it can pay
+        self.since_cart = 0                          # Builder Base attacks since the Elixir Cart was checked
         self.switch_failed = False                       # a saved army could not be loaded at the first try
         self.lost = 0                                    # connection problems since the last attack
         self.low = False                                 # a home village without dark elixir, so below Town Hall 7
@@ -666,6 +668,7 @@ class Bot:
                   "builder": (("elixir_cart", "Collect"), ("clock_tower", "Boost"))}[where]
         for name, button in extras:
             self.use_extra(name, button)
+        self.since_cart = 0
         self.tap_ref(*SAFE_SPOT[where])
         hours = random.uniform(0, 2) + self.cfg["collect_hours"]
         self.next_collect[where] = self.clock.time() + hours * 3600
@@ -840,6 +843,11 @@ class Bot:
         if self.clock.time() >= due or due - self.clock.time() > (cfg["collect_hours"] + 2) * 3600:
             self.collect(where)
             self.counted = None
+        elif where == "builder" and self.since_cart >= CART_EVERY:
+            self.do("Checking the Elixir Cart")
+            self.village_zoom()
+            self.use_extra("elixir_cart", "Collect")
+            self.since_cart, self.counted = 0, None
         if self.go_village() not in (where, None) and not self.travel(where):
             raise Fatal("The game is in the other village and the boat was not found.")
         counted, self.counted = self.counted, None       # right after an attack they are known already
@@ -881,6 +889,7 @@ class Bot:
         after = self.resources(where)
         self.counted = (self.clock.time(), after)
         if where == "builder":
+            self.since_cart += 1
             if "gold" not in gained:                     # the result screen could not be read
                 gained = {"gold": max(0, after.get("gold", 0) - res.get("gold", 0) - self.bonus)}
             self.stats["gold"] += gained["gold"]

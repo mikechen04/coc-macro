@@ -529,7 +529,10 @@ class FakeGame:
         if self.place == "home":
             return [(n, p, x, 890, "c") for n, p, x in zip(names + ["Upgrade"] * 2, (None,) * 3 + ("gold", "elixir"), (660, 810, 960, 1110, 1260))]
         names = names if one else ["Remove Wall", "More Info", "Info"] if self.no_add else ["Remove Wall", "Add Wall +10", "Add Wall +1"]
-        return [(n, p, x, y, "rb") for n, p, x, y in zip([*names, "Upgrade"], (None, None, None, "gold"), (798, 973, 798, 973), (812, 812, 971, 971))]
+        out = [(n, p, x, y, "rb") for n, p, x, y in zip([*names, "Upgrade"], (None, None, None, "gold"), (798, 973, 798, 973), (812, 812, 971, 971))]
+        if self.walls[self.picked][0] >= 400_000:        # from level 7 on
+            out.append(("Upgrade", "elixir", 1148, 971, "rb"))
+        return out
 
     def tap_wall(self, x, y):
         hit = next(((n, p) for n, p, wx, wy, a in self.wall_buttons() if self.near(x, y, wx, wy, 60, 60, a)), None)
