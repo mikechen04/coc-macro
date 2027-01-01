@@ -529,7 +529,11 @@ class Device:
                                                   if w not in dead and (w != "ld" or self._ld_exe())]
         for way in ways:
             try:
-                touch = self._touch.get(way) or parse_touch(self._as(way, "getevent -pl"))
+                touch = self._touch.get(way)
+                if not touch:
+                    said = self._as(way, "getevent -pl")
+                    touch = parse_touch(said)
+                    log.debug("Touch panel: %s. %s", touch, " ".join(re.findall(r"add device.*|ABS_MT_\w+|max \d+", said))[:900])
                 if not touch:
                     continue
                 self._touch[way] = touch
@@ -647,13 +651,16 @@ def pinch_steps(mx, my, steps, inward, across=False, gentle=False):
     panel can be rotated against the screen; a pinch through the centre zooms out either way. Further out than 0.24, a
     finger would land on the troop bar or the Next button. across = side by side in the middle of the screen, else from
     corner to corner. The fingers land one after the other and rest before they leave: when the game misses the second
-    finger, or one leaves while moving, the view is dragged away instead of zoomed. gentle = slower, for the next try."""
+    finger, or one leaves while moving, the view is dragged away instead of zoomed. gentle = slower, for the next try.
+    Each finger also says how hard it presses and how big it is: on a panel that knows pressure, Android takes a finger
+    without any for one that only hovers, and the second finger has none until something else gave it one."""
     first, second, each, rest = (0.12, 0.15, 0.03, 0.3) if gentle else (0.04, 0.06, 0.01, 0.15)
     def at(sign, i):
         d = sign * (0.24 - 0.19 * (i if inward else steps - i) / steps)
         return [(3, 53, int(mx * (0.5 + d * (not across or mx >= my)))), (3, 54, int(my * (0.5 + d * (not across or mx < my))))]
-    out = [([(3, 47, 0), (3, 57, 700), *at(-1, 0), (1, 330, 1), (0, 0, 0)], first),
-           ([(3, 47, 1), (3, 57, 701), *at(1, 0), (0, 0, 0)], second)]
+    press = [(3, 58, 60), (3, 48, 6)]                    # a panel without these ignores them
+    out = [([(3, 47, 0), (3, 57, 700), *at(-1, 0), *press, (1, 330, 1), (0, 0, 0)], first),
+           ([(3, 47, 1), (3, 57, 701), *at(1, 0), *press, (0, 0, 0)], second)]
     out += [([(3, 47, 0), *at(-1, i), (3, 47, 1), *at(1, i), (0, 0, 0)], each if i < steps else rest) for i in range(1, steps + 1)]
     return [*out, ([(3, 47, 1), (3, 57, -1), (0, 0, 0)], 0.01), ([(3, 47, 0), (3, 57, -1), (1, 330, 0), (0, 0, 0)], 0)]
 

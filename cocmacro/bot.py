@@ -544,7 +544,9 @@ class Bot:
             calm, was = float(np.abs(now - was).mean()) < 4, now
             if calm:
                 break
-        for n in range(10):
+        end, n = self.clock.time() + 30, -1              # the game gives about a minute before a battle starts by itself
+        while self.clock.time() < end:
+            n += 1
             self.dev.gentle = n % 4 > 1                  # two quick ones, two slow ones: the game misses a finger now and then
             if not self.timed("pinch", self.dev.zoom_out, 1):
                 self.dev.gentle = False
@@ -562,10 +564,12 @@ class Bot:
                     self.dev.gentle = False
                     self.log.debug("Zoomed out after %d pinches, the platform is %d wide", n + 1, 2 * half)
                     return
-            if still >= 8:                               # it does not get better: something hides the floor
+            if floor and still >= 8:                     # the whole platform is on the screen, and it does not get smaller
                 break
         self.dev.gentle = False
         self.log.info("Not sure that it is zoomed all the way out")
+        if not battle.floor(self.screen):
+            self.once("battle-zoom", "Could not zoom out in a battle. In LDPlayer, hold Ctrl and scroll down once.")
         if stage not in self.bb_unsure:
             self.bb_unsure.add(stage)
             self.save_shot(f"builder-zoom-{stage}")
