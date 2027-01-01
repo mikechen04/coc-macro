@@ -204,7 +204,7 @@ def test_a_hero_that_is_picked_already_is_dropped(tmp_path, monkeypatch):
     monkeypatch.setattr(battle, "drop_army", lambda b, p: (end(b, p), left.extend(c for c in game.cards if c[1] in "hs" and c[0])))
     with pytest.raises(Stopped):
         bot.run()
-    assert 0 < game.menus <= 4 and not left and not game.menu and game.switched == 0 and bot.stats["restarts"] == 0
+    assert 0 < game.menus <= 4 and not left and not game.change and game.switched == 0 and bot.stats["restarts"] == 0
 
 
 def test_a_hero_whose_button_was_hit_is_still_dropped(tmp_path, monkeypatch):
