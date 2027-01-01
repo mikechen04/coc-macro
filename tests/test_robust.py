@@ -972,3 +972,15 @@ def test_a_lost_builder_attack_does_not_mean_full(tmp_path):
     assert not bot.is_full("builder", low, {"gold": 0}, low)
     bars[0] = 1.0
     assert bot.is_full("builder", {"gold": 500_000, "elixir": 400_000}, {"gold": 0}, low)
+
+
+def test_the_platform_in_a_blue_cave():
+    """Real colours of a blue scenery: the floor and the rocks around it differ in how strong the blue is, not in its hue."""
+    def blue(*hsv):
+        return cv2.cvtColor(np.uint8([[hsv]]), cv2.COLOR_HSV2BGR)[0, 0].tolist()
+    img = np.full((900, 1600, 3), blue(108, 170, 100), np.uint8)
+    corners = [np.array(p) for p in ((258, 470), (800, 470 - 402), (1342, 470), (800, 872))]
+    cv2.fillConvexPoly(img, np.array(corners), blue(109, 144, 99))
+    cv2.fillConvexPoly(img, np.array([(c + (800, 470)) // 2 for c in corners]), blue(111, 114, 104))
+    found = battle.floor(Screen(img, 1.18))
+    assert found and abs(found[2] - 542) < 15 and abs(found[0] - 800) < 15
