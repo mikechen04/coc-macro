@@ -15,7 +15,7 @@ from .vision import to_number
 
 MAX_PAGES = 12
 BB_GOLD_ONLY = 240_000                                   # Builder Base walls up to level 6 cost this much at most, and only gold
-TAB = {"home": (1468, 1010), "builder": (1530, 1010)}
+TAB = {"home": (1542, 1010), "builder": (1530, 1010)}      # the list starts at 1489, and left of it is the Magic Items bag
 
 
 def budget(cfg, where, res):
@@ -146,10 +146,15 @@ def _next(bot, sc):
     return sc
 
 
+def _right_tab(sc):
+    """The title of the list says Buildings & Heroes."""
+    return any("building" in t.key or "heroes" in t.key for t in sc.region(sc.space.box(1480, 0, 440, 64, "r"), max(1.0, 1080 / sc.h)))
+
+
 def _area(sc):
     """Where the buttons of a selected wall are: low on the screen, next to the Build list. They are in one row or in
     two, and further left while the list is open."""
-    return 0, int(sc.h * 0.55), sc.space.x(1410, "r"), sc.h
+    return 0, int(sc.h * 0.55), sc.space.x(1485, "r"), sc.h
 
 
 def _closer(sc):
@@ -195,11 +200,12 @@ def one_batch(bot, where, money, failed, full):
     from .bot import BUILD_BUTTON
     none = (0, 0, None, 0)
     bot.tap_ref(*BUILD_BUTTON)
-    bot.sleep(0.5)
-    bot.tap_ref(*TAB[where])
-    bot.sleep(0.4)
-    sc = bot.shot()
-    if classify(sc) not in ("build_panel", "window"):
+    bot.sleep(0.5)                                       # it slides in
+    sc = bot.look(_right_tab, 1)
+    if not _right_tab(sc):                               # it opens on the tab that was used last
+        bot.tap_ref(*TAB[where])
+        sc = bot.look(_right_tab, 1.5)
+    if not _right_tab(sc) or classify(sc) not in ("build_panel", "window"):
         bot.log.info("The Build list did not open, so no walls this time")
         bot.save_shot("build-list")
         return none
