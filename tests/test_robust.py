@@ -849,6 +849,16 @@ def test_the_platform_is_seen_when_a_corner_is_built_over():
     assert battle.floor(Screen(img, 1.18)) is None
 
 
+def test_a_reward_on_the_table_is_opened_like_a_chest():
+    """Seen on a real PC after battles: no words at all, so it took 13 seconds until something was pressed."""
+    table = np.full((900, 1600, 3), (50, 95, 140), np.uint8)
+    table[170:760, 530:1120] = (120, 110, 110)
+    table[200:680, 680:970] = (30, 40, 200)
+    assert classify(Screen(table, [], 1.18)) == "chest"
+    grass = np.full((900, 1600, 3), (60, 145, 100), np.uint8)
+    assert classify(Screen(grass, [], 1.18)) == "unknown"
+
+
 def test_both_fingers_of_a_pinch_press():
     """Seen on a real PC after LDPlayer was opened again: only the first finger counted, so the view was dragged into a corner."""
     for gentle in (False, True):
