@@ -1275,8 +1275,12 @@ def builder_attack(bot, preset):
             bot.bb_down, bot.bb_hero = [], None
             hero = drop_builder(bot, stage) or hero
             fighting_since = last_ability = bot.clock.time()
-        elif state in ("battle", "prepare") and again < 5 and still_there(bot, sc):
+        elif state in ("battle", "prepare") and again < 5 and still_there(bot, sc) and (rest := missed(bot)):
             again += 1                                   # a card was missed, so its troop still waits on the bar
+            bot.log.debug("Cards that still wait: %s, hero %s, dropped %s", rest, bot.bb_hero, bot.bb_down)
+            if "rest" not in bot.bb_seen:
+                bot.bb_seen.add("rest")
+                bot.save_shot("builder-rest")
             bot.do(f"Builder Base stage {stage}: dropping the rest")
             hero = drop_builder(bot, stage) or hero
         elif state in ("battle", "prepare"):
@@ -1398,6 +1402,13 @@ def still_there(bot, sc):
         if (hero is None or abs(x - hero) > 50 * s) and 40 * s < x < sc.w - 40 * s and all(abs(x - o) > 50 * s for o in seen) and _waits(sc, x):
             seen.append(x)
     return sorted(seen)
+
+
+def missed(bot):
+    """A second look, a moment later: a card that only flashes, like the hero's when its ability is ready, does not wait."""
+    first = still_there(bot, bot.screen)
+    bot.sleep(0.5)
+    return [x for x in still_there(bot, bot.shot()) if any(abs(x - o) < 50 * bot.screen.space.s for o in first)]
 
 
 def builder_bar(bot):
