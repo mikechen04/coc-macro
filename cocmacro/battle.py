@@ -186,6 +186,7 @@ BB_MID_Y, BB_HALF = 568, (690, 514)                      # the Builder Base plat
 BB_SLOPE = 0.742
 BB_FLOORS = (((72, 50, 70), (92, 135, 140)), ((100, 20, 70), (150, 135, 170)))      # green in stage 1, purple in stage 2
 BATTLE_BUTTON = (105, 975)
+CARD_Y = 975                                             # where a card is tapped: above the button that changes its mode or troop, also when a picked card is raised
 
 
 def floor(sc):
@@ -205,8 +206,10 @@ def floor(sc):
         left, right = -(bl + tl) / 2 / BB_SLOPE / z, (br + tr) / 2 / BB_SLOPE / z       # where its four sides meet
         ly, ry = (bl - tl) / 2 / z, (br - tr) / 2 / z
         half, mid = (right - left) / 2, (left + right) / 2
-        real = abs(mid - sp.w / 2) < 90 * sp.map and abs(ly - ry) < 40 * sp.map and 560 < half / sp.map < 960 \
-            and len(xs) / z / z > 0.3 * 2 * half * half * BB_SLOPE
+        off, lean = abs(mid - sp.w / 2) / sp.map, abs(ly - ry) / sp.map
+        share = len(xs) / z / z / (2 * half * half * BB_SLOPE)
+        # when both sides agree this well, much of it may be built over and a corner may be hidden
+        real = 560 < half / sp.map < 960 and (off < 90 and lean < 40 and share > 0.3 or off < 150 and lean < 8 and share > 0.2)
         if real and (best is None or len(xs) > best[0]):
             best = (len(xs), (mid, (ly + ry) / 2, half, half * BB_SLOPE))
     return best[1] if best else None
@@ -611,11 +614,19 @@ def switch_army(bot, sc):
     name, plan = bot.cfg["armies"][bot.want], bot.preset_of("home") if back else bot.backup_of() if bot.backup_of else None
     army = plan["army"] if plan else None
     share = recipes.fit(recipes.loaded(sc), army) if army else None
+    picked, bot.picked = bot.picked, False               # one of your saved armies with the right numbers was loaded just now
+    for _ in range(3 if picked else 0):
+        if share is not None and share >= recipes.EXACT:
+            break
+        bot.log.debug("The army screen reads %s, %s of the plan", recipes.loaded(sc), share)
+        bot.sleep(0.7)                                   # its numbers can still be changing
+        sc = bot.shot()
+        share = recipes.fit(recipes.loaded(sc), army) if army else None
     known = (getattr(bot.dev, "serial", id(bot.dev)), tuple(sorted(army.items()))) if army else None
     if bot.imported and share is not None and share >= recipes.CLOSE:
         ALMOST.add(known)                                # it came from the link, so this is as close as it gets
     least = recipes.CLOSE if known in ALMOST or not (plan and plan["link"]) else recipes.EXACT
-    ready = share is not None and share >= least
+    ready = share is not None and share >= least or picked and (share is None or share >= recipes.FITS)
     team = recipes.heroes(sc) if ready else None
     link = plan and plan["link"] and not bot.imported
     if ready and team and not team[0] and "=h" in plan["link"]:
@@ -637,6 +648,7 @@ def switch_army(bot, sc):
         if not ready and share is not None:
             bot.log.info("The army in the game is not %s", plan["name"])
         if recipes.use_saved(bot, sc, name, army, least):
+            bot.picked = bool(army)
             if not army:
                 loaded_now(bot, back)
             elif classify(bot.screen) != "army":         # the army screen without its Attack! button
@@ -773,9 +785,10 @@ def _changed(a, b):
 
 def _new_bar(before, sc, x):
     """Did this card get a health bar, or another picture? A card that is only selected moves up a little."""
-    s, core = sc.space.s, before[2:-2, 2:-2]
+    s = sc.space.s
+    core = before[2:int(52 * s), 2:-2]                   # without the button at the bottom: it changes when it is pressed
     x0, y0, x1, y1 = sc.card_box(x)
-    after = sc.patch((max(0, int(x0 - 5 * s)), int(y0 - 16 * s), int(x1 + 5 * s), min(sc.h, int(y1 + 8 * s))))
+    after = sc.patch((max(0, int(x0 - 5 * s)), int(y0 - 34 * s), int(x1 + 5 * s), min(sc.h, int(y1 + 8 * s))))
     if after.shape[0] < core.shape[0] or after.shape[1] < core.shape[1]:
         return True
     _, _, (dx, dy), _ = cv2.minMaxLoc(cv2.matchTemplate(after, core, cv2.TM_SQDIFF))
@@ -799,6 +812,7 @@ class Drop:
         self.start = {c["x"]: bar["pictures"].get(c["x"], sc.patch(sc.card_box(c["x"]))).copy() for c in self.cards}
         # Cards that look like they have a health bar already, or that are past the edge, where that is not known.
         self.green = {c["x"] for c in self.cards if c["x"] > sc.w - 50 * self.space.s or sc.health_bar(c["x"])}
+        self.light = float(sc.img.mean())
         self.sides = SIDE_ORDER[:preset["sides"]]
         self.out, self.proved, self.over = bot.drop_out, False, False      # how far out, does that work, did the battle end
         self.heroes_at = None                            # when the first hero came out
@@ -867,6 +881,23 @@ class Drop:
     def select(self, card):
         self.bot.tap(self.spot(card))
 
+    def menu(self, sc):
+        """True if the "Change Troops" window is open. It opens when a card that is picked already is tapped again, and
+        the game picks the next card by itself. Everything behind it is dark."""
+        return float(sc.img.mean()) < 0.75 * self.light and \
+            any("changetroop" in t.key for t in sc.region((0, sc.space.y(560), sc.w, sc.space.y(720))))
+
+    def close_menu(self, sc, p=None):
+        """A tap on the map closes it and drops nothing. The card stays picked."""
+        if not self.menu(sc):
+            return False
+        p = p or next(iter(self.points("middle", 1, self.out)), None)
+        if p:
+            self.bot.log.debug("Closed the window that changes a troop")
+            self.bot.tap(p, closing=True)
+            self.bot.pace()
+        return bool(p)
+
     def place(self, card, pts):
         """Picks the card and drops one at each point, with a pause after every tap. Looks at the screen every few
         seconds: a hero can need its ability, and nothing may be tapped once the battle is over. False if it is."""
@@ -875,6 +906,8 @@ class Drop:
             self.heroes_at = looked
         self.select(card)
         bot.pace()
+        if card["kind"] in ("hero", "siege") and pts:
+            self.close_menu(bot.shot(), pts[0])
         for p in pts:
             if bot.clock.time() - looked > 3:
                 sc = self.look()
@@ -910,6 +943,8 @@ class Drop:
         village those same spots are something else."""
         for _ in range(3):
             sc = self.bot.shot()
+            if self.close_menu(sc):
+                continue
             seen = sc.cards()
             if any(abs(x - c["x"] + self.at) < 12 * self.space.s for x in seen for c in self.cards):
                 return sc
@@ -919,7 +954,7 @@ class Drop:
         return None
 
     def spot(self, card):
-        return self.show(card), self.space.y(1000)
+        return self.show(card), self.space.y(CARD_Y)
 
     def out_now(self, sc, card):
         """True if a card without a number looks used or different than before the battle."""
@@ -995,6 +1030,13 @@ class Drop:
         for c in todo:
             if c["count"] and not self.over:
                 self.drop(c, "line" if c["kind"] == "hero" else "middle")
+        if todo and not self.over and "heroes" not in self.bot.bb_seen:
+            self.bot.bb_seen.add("heroes")
+            self.bot.save_shot("heroes-out")             # how their cards really look once they are out
+        late = [c for c in todo if c["count"]]
+        if late and not self.over:
+            self.bot.log.info("%d of %d heroes and siege machines did not come out", len(late), len(todo))
+            self.bot.save_shot("hero-not-out")
 
     def rest(self):
         """Troops without a step of their own: tanks first, fragile ones last."""
@@ -1098,17 +1140,21 @@ def watch(bot, first, start, preset):
         bot.do(f"Fighting: {share:.0%} of the loot is left", quiet=True)
         if state == "battle":
             d = bot.drop
+            if d.close_menu(sc):
+                continue
             d.check_heroes(sc)
             if not timer_done and now >= bot.ability_at:
                 timer_done = True
+                for c in [c for c in d.cards if c["kind"] == "hero" and c["count"]]:
+                    d.drop(c, "line")                    # one more try, its card is not for an ability yet
                 for c in d.plain():                      # health bar not found: use the timer instead
-                    if c["kind"] == "hero" and c["x"] not in d.bars and c["x"] not in d.used:
+                    if c["kind"] == "hero" and not c["count"] and c["x"] not in d.bars and c["x"] not in d.used:
                         d.ability(c)
                         bot.once("hero-bar", "Could not see a hero's health bar, so its ability went off on the timer")
                 bot.saw_heroes(len(d.heroes()))
             if now >= bot.ability_at + 60:               # a bar that never moves is not a health bar
                 for c in d.heroes():
-                    if c["x"] not in d.moved | d.used:
+                    if not c["count"] and c["x"] not in d.moved | d.used:
                         d.ability(c)
         end = end_button(sc)                             # it says Surrender until you have a star
         has_star = end is not None and not sc.find("Surrender", box=sc.space.box(0, 700, 420, 220))
@@ -1300,7 +1346,7 @@ def builder_attack(bot, preset):
             if hero and now - last_ability >= max(preset["ability_every"], 3) and \
                     now - fighting_since >= preset["ability_after"] and not sc.card_used(hero):
                 last_ability = now
-                bot.tap((hero, sc.space.y(1000)))  # only the hero's ability, never the dragons'
+                bot.tap((hero, sc.space.y(CARD_Y)))  # only the hero's ability, never the dragons'
             bot.sleep(0.8)
         elif state == "results":
             gold = builder_gold(bot, sc)
@@ -1490,7 +1536,7 @@ def drop_builder(bot, stage):
             bot.bb_seen.add("ready")
             bot.save_shot("builder-stage-2-ready")
     mid = platform(sc)[:2]
-    y = sc.space.y(978)                                  # above the button that swaps the troop
+    y = sc.space.y(CARD_Y)
     before = {x: _art(sc, x) for x in live}
     hurt = hero is not None and sc.health_bar(hero)      # a hero that came back from stage 1 can have a bar already
 

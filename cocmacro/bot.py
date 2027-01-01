@@ -51,6 +51,7 @@ class Bot:
         self.mine = False                                # the battle on screen was started by the macro
         self.cancels = 0                                 # searches in a row that found nothing
         self.log = log or logging.getLogger("coc")
+        device.log = self.log                             # so that what it says about the touch panel lands in the log file
         self.shots_dir, self.clock = shots_dir, clock
         self.ticks = getattr(clock, "monotonic", clock.time)     # does not jump when the PC's clock is changed
         self.began, self.empty = self.ticks(), 0         # empty = tries in a row without a battle
@@ -92,6 +93,7 @@ class Bot:
         self.bb_seen = set()                         # stages with a saved picture in this run
         self.bb_unsure = set()                       # stages where the zoom could not be confirmed, also with a picture
         self.share = None                            # how well the loaded army fits the plan, when it was checked last
+        self.picked = False                          # a saved army that fits was loaded just now
         self.sure = False                            # the chosen army was seen on the army screen
         self.bb_down = []                            # Builder Base: the cards whose troops are out
         self.bb_hero = None                          # and the hero's card, once the hero is out

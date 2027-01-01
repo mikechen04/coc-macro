@@ -210,7 +210,8 @@ def empty_slot(sc):
     """The Save Army button of the empty place on the "Save army as new recipe" screen. The others would overwrite
     one of your armies: their cards show an army above the button."""
     s = sc.space.s
-    for t in sorted((t for t in sc.texts if t.key in ("save", "savearmy") and t.cx > sc.space.x(1500, "c")), key=lambda t: -t.cy):
+    for t in sorted((t for t in sc.texts if t.key in ("save", "savearmy") and t.cx > sc.space.x(1500, "c")
+                     and not sc.dimmed(t)), key=lambda t: -t.cy):       # a dark one below it is a place that is not unlocked yet
         box = (sc.space.x(200, "c"), max(0, round(t.cy - 139 * s)), sc.space.x(1545, "c"), min(sc.h, round(t.cy + 60 * s)))
         hsv = cv2.cvtColor(sc.patch(box), cv2.COLOR_BGR2HSV)
         tiles = ((hsv[..., 0] > 35) & (hsv[..., 0] < 165) & (hsv[..., 1] > 70) & (hsv[..., 2] > 110)).sum() > 150 * s * s
@@ -260,9 +261,9 @@ def import_army(bot, preset):
                 return True
             break
         if sc.says(SAVE_SCREEN):
-            t = to_empty(bot)
+            t = to_empty(bot) if sum(t.key.startswith("save") for t in pressed) < 3 else None
             if not t:
-                bot.log.info("There is no empty place for another saved army in the game")
+                bot.log.info("The army could not be saved in an empty place in the game")
                 break
             bot.new_slot = True
         else:

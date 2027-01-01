@@ -2,7 +2,7 @@
 
 import pytest
 
-from cocmacro import battle, presets, walls
+from cocmacro import battle, presets, recipes, walls
 from cocmacro.bot import Fatal, Stopped, Stuck
 from cocmacro.vision import Screen
 from test_macro import load, make
@@ -185,6 +185,76 @@ def test_loads_the_army_into_the_game_by_itself(tmp_path, flow, size):
     assert len(game.links) == 1 and game.army == game.link_army
     assert game.saved["Sakura 1"] == game.army and len(game.saved) <= 5       # saved under its own name
     untouched(game, old)
+
+
+def test_a_hero_card_is_tapped_above_its_button(tmp_path, monkeypatch):
+    """On a real PC the Grand Warden was switched between air and ground: a picked card is raised, and so is its button."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    once = battle.Drop.select
+    monkeypatch.setattr(battle.Drop, "select", lambda d, card: (once(d, card), once(d, card)))      # like after a drop on a bad spot
+    with pytest.raises(Stopped):
+        bot.run()
+    assert len(game.deployed) > 10 and game.switched == 0
+
+
+def test_a_hero_that_is_picked_already_is_dropped(tmp_path, monkeypatch):
+    """Seen on a real PC: the game picks the next card by itself, and a tap on it then opens "Change Troops", again and again."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    game.next_card, left, end = True, [], battle.drop_army
+    monkeypatch.setattr(battle, "drop_army", lambda b, p: (end(b, p), left.extend(c for c in game.cards if c[1] in "hs" and c[0])))
+    with pytest.raises(Stopped):
+        bot.run()
+    assert 0 < game.menus <= 4 and not left and not game.change and game.switched == 0 and bot.stats["restarts"] == 0
+
+
+def test_a_hero_whose_button_was_hit_is_still_dropped(tmp_path, monkeypatch):
+    """The button looks different after it was pressed, and that was taken for a hero that is out."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    game.mode_buttons, spot, hit, left = True, battle.Drop.spot, set(), []
+
+    def low(d, card):
+        x, y = spot(d, card)
+        if card["kind"] == "hero" and card["x"] not in hit:
+            hit.add(card["x"])
+            return x, d.space.y(1045)
+        return x, y
+    monkeypatch.setattr(battle.Drop, "spot", low)
+    end = battle.drop_army
+    monkeypatch.setattr(battle, "drop_army", lambda b, p: (end(b, p), left.extend(c for c in game.cards if c[1] in "hs" and c[0])))
+    with pytest.raises(Stopped):
+        bot.run()
+    assert hit and game.switched == len(hit) and not left
+
+
+def test_a_locked_place_for_an_army_is_not_pressed(tmp_path):
+    """Seen on a real PC: below the empty place was a dark one, and its button was pressed for a minute."""
+    game, bot = make(tmp_path, {"size": (1594, 900, 1.18)}, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    old = {"Main": WRONG, "Army 2": OTHER}
+    game.link_army, game.link_flow, game.saved, game.army, game.locked_slot = game.army, "save", dict(old), WRONG, True
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.army == game.link_army and len(game.links) == 1 and bot.stats["restarts"] == 0
+    untouched(game, old)
+
+
+@pytest.mark.parametrize("bad", [1, 99])
+def test_a_saved_army_that_was_just_loaded_is_not_imported_again(tmp_path, monkeypatch, bad):
+    """The right saved army was loaded, but one number on the army screen was not read."""
+    game, bot = make(tmp_path, stop=lambda g, b: g.attacks >= 1, walls={"home": False})
+    right, game.army = game.army, WRONG
+    game.link_army, game.saved = right, {"Army 1": right, "Army 2": OTHER}
+    old, left, read = dict(game.saved), [bad], recipes.loaded
+
+    def poor(sc):
+        troops, spells = read(sc)
+        if game.loaded == "Army 1" and left[0] and bot.want:
+            left[0] -= 1
+            return troops, spells[:-1]
+        return troops, spells
+    monkeypatch.setattr(recipes, "loaded", poor)
+    with pytest.raises(Stopped):
+        bot.run()
+    assert game.army == right and game.links == [] and game.saved == old and left[0] < bad
 
 
 def test_army_link_that_does_nothing_stops_soon(tmp_path):

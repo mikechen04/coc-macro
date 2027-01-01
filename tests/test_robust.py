@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.request
 
+import cv2
 import numpy as np
 import pytest
 
@@ -832,6 +833,20 @@ def test_a_pinch_has_two_fingers_that_rest(panel, across):
     lands = [[v for t, c, v in ev if (t, c) in ((3, 53), (3, 54))] for ev, _ in steps[:2]]
     apart = [abs(a - b) for a, b in zip(*lands)]
     assert apart[panel.index(1600)] == 768 and (apart[panel.index(900)] == 0) == across
+
+
+def test_the_platform_is_seen_when_a_corner_is_built_over():
+    """Two real views that were zoomed out all the way were missed: one was mostly built over, one had its right corner hidden."""
+    img = np.full((900, 1600, 3), (70, 40, 40), np.uint8)
+    cv2.fillConvexPoly(img, np.array([(228, 400), (800, 400 - 424), (1372, 400), (800, 824)]),
+                       cv2.cvtColor(np.uint8([[[85, 110, 100]]]), cv2.COLOR_HSV2BGR)[0, 0].tolist())
+    whole = battle.floor(Screen(img, 1.18))
+    assert whole and abs(whole[2] - 572) < 15
+    img[:, 1190:] = (70, 40, 40)
+    hidden = battle.floor(Screen(img, 1.18))
+    assert hidden and abs(hidden[2] - 572) < 110
+    img[:, 600:] = (70, 40, 40)                          # only half of it, like a view that is dragged away
+    assert battle.floor(Screen(img, 1.18)) is None
 
 
 def test_both_fingers_of_a_pinch_press():

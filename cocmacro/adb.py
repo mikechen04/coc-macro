@@ -533,7 +533,7 @@ class Device:
                 if not touch:
                     said = self._as(way, "getevent -pl")
                     touch = parse_touch(said)
-                    log.debug("Touch panel: %s. %s", touch, " ".join(re.findall(r"add device.*|ABS_MT_\w+|max \d+", said))[:900])
+                    getattr(self, "log", log).debug("Touch panel: %s. %s", touch, " ".join(re.findall(r"add device.*|ABS_MT_\w+|max \d+", said))[:900])
                 if not touch:
                     continue
                 self._touch[way] = touch
