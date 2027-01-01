@@ -120,6 +120,18 @@ def changed(z, root):
     return out, gone
 
 
+# Windows keeps this file locked while the program runs, so it is moved after the program has closed.
+LOCKED = os.path.join("_internal", "base_library.zip")
+FINISH = """@echo off
+for /l %%i in (1,1,60) do (
+  move /y "update\\new\\_internal\\base_library.zip" "_internal\\base_library.zip" >nul 2>&1 && goto done
+  ping -n 2 127.0.0.1 >nul
+)
+:done
+start "" SakuraMacro.exe %*
+"""
+
+
 def swap(root, stage, names, gone):
     """Windows does not let a running program be overwritten, but it can be moved away. All files change, or none."""
     done = []
@@ -136,7 +148,7 @@ def swap(root, stage, names, gone):
                 time.sleep(0.1)
         done.append((a, b))
     try:
-        for n in [*names, *gone]:
+        for n in [n for n in (*names, *gone) if os.path.normcase(n) != os.path.normcase(LOCKED)]:
             here = os.path.join(root, n)
             if os.path.exists(here):
                 move(here, os.path.join(stage, "old", n))
@@ -193,7 +205,12 @@ class Updater:
             self.install()
             self.state = "restarting"
             again = [a for a in sys.argv[1:] if a != "--updated"]
-            subprocess.Popen([os.path.join(self.root, "SakuraMacro.exe"), *again, "--updated"], cwd=self.root,
+            start = [os.path.join(self.root, "SakuraMacro.exe")]
+            if os.path.exists(os.path.join(self.root, "update", "new", LOCKED)):
+                with open(os.path.join(self.root, "update", "finish.cmd"), "w", encoding="ascii", newline="\r\n") as fh:
+                    fh.write(FINISH)
+                start = ["cmd", "/c", os.path.join("update", "finish.cmd")]
+            subprocess.Popen([*start, *again, "--updated"], cwd=self.root, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                              env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}, close_fds=True)
             time.sleep(1.5)                              # so that the window can still say it
             self.quit()

@@ -55,4 +55,8 @@ if __name__ == "__main__":
     files["SakuraMacro.exe"] += b"new"
     files["_internal/cocmacro/web/build.txt"] = b"999999"
     files["_internal/cocmacro/web/app.js"] += b"\n// changed\n"
+    library = io.BytesIO(files["_internal/base_library.zip"])       # Windows keeps this one locked while the program runs
+    with zipfile.ZipFile(library, "a") as z:
+        z.writestr("changed.txt", "x")
+    files["_internal/base_library.zip"] = library.getvalue()
     serve(packed(files), 999999, int(sys.argv[2])).serve_forever()
