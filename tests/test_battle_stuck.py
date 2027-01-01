@@ -404,3 +404,31 @@ def test_no_walls_at_a_tenth_of_the_storage(tmp_path):
         bot.go_village()
         res = bot.resources("builder")
         assert walls.upgrade(bot, "builder", res) >= want and bool(game.walls_done) == bool(want)
+
+
+@pytest.mark.parametrize("where", ["home", "builder"])
+def test_search_that_finds_nothing_is_cancelled(tmp_path, where):
+    """Seen in a real game: "Searching for opponents..." stayed for three minutes."""
+    game, bot = make(tmp_path, {"place": where}, lambda g, b: b.stats["attacks"] >= 1, mode=where, walls={where: False})
+    game.hang = 2
+    with pytest.raises(Stopped):
+        bot.run()
+    assert len(game.cancelled) == 2 and all(55 < s < 75 for s in game.cancelled), game.cancelled
+    assert bot.stats["attacks"] == 1 and bot.stats["restarts"] == 0 and game.gems_spent == 0
+
+
+def test_next_that_finds_nothing_is_cancelled(tmp_path):
+    game, bot = make(tmp_path, {}, lambda g, b: b.stats["attacks"] >= 1, walls={"home": False})
+    real = game.start_clouds
+    game.start_clouds = lambda: (setattr(game, "hang", 0 if game.cancelled else 1), real())
+    with pytest.raises(Stopped):
+        bot.run()
+    assert len(game.cancelled) == 1 and bot.stats["restarts"] == 0
+
+
+def test_search_that_never_finds_anything_restarts_the_game(tmp_path):
+    game, bot = make(tmp_path, {"place": "builder"}, lambda g, b: b.stats["restarts"] >= 1, mode="builder", walls={"builder": False})
+    game.hang = 99
+    with pytest.raises(Stopped):
+        bot.run()
+    assert len(game.cancelled) == 5

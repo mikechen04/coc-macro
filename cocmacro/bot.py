@@ -12,7 +12,7 @@ import numpy as np
 from . import account, battle, walls
 from .presets import DARK_FROM
 from .adb import DeviceError
-from .screens import NEVER, RISKY_WORDS, SAFE_BUTTONS, classify, costs, tap_hint, village
+from .screens import GEM_WORDS, NEVER, RISKY_WORDS, SAFE_BUTTONS, classify, costs, tap_hint, village
 from .vision import Known, Reader, Screen
 
 BUILD_BUTTON = (1815, 975)
@@ -48,6 +48,7 @@ class Bot:
     def __init__(self, device, cfg, preset_of, taught, log=None, shots_dir=None, clock=time):
         self.dev, self.cfg, self.preset_of, self.taught = device, cfg, preset_of, taught
         self.mine = False                                # the battle on screen was started by the macro
+        self.cancels = 0                                 # searches in a row that found nothing
         self.log = log or logging.getLogger("coc")
         self.shots_dir, self.clock = shots_dir, clock
         self.ticks = getattr(clock, "monotonic", clock.time)     # does not jump when the PC's clock is changed
@@ -487,6 +488,21 @@ class Bot:
             listed = "home"
         hall = self.accounts.village_of(account.hall_picture(sc)) if self.accounts else None
         return None if hall and listed and hall != listed else hall or listed
+
+    def cancel_search(self, sc, since):
+        """Presses Cancel when a search has found nothing for a minute. True if it was pressed: search again then."""
+        if self.clock.time() - since < battle.SEARCH_LIMIT or not sc.says("searching for"):
+            return False
+        t = sc.find("Cancel")
+        if not t or sc.says(*GEM_WORDS):
+            return False
+        if self.cancels >= 5:
+            raise Stuck("Five searches in a row found no match")
+        self.cancels += 1
+        self.log.info("No match after a minute. Cancelling and searching again")
+        self.mine = False
+        self.press(t, 3)
+        return True
 
     def restart_game(self, why, count=True):
         if count:
