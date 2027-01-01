@@ -90,6 +90,7 @@ class Bot:
         self.share = None                            # how well the loaded army fits the plan, when it was checked last
         self.sure = False                            # the chosen army was seen on the army screen
         self.bb_down = []                            # Builder Base: the cards whose troops are out
+        self.bb_hero = None                          # and the hero's card, once the hero is out
         self.bb_slots = []                           # and where all cards of this stage are
         self.bb_ready, self.bb_icons = False, None   # Builder Base: army checked, pictures of its cards
         self.waited = self.waiting_since = -999      # when it last had to wait for something

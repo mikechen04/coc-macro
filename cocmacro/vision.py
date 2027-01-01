@@ -446,8 +446,9 @@ class Screen:
     def _empty_slot(self, cx):
         """The dashed outlines after the last card: no coloured rim at the bottom, or dark with no picture inside."""
         s = self.space.s
-        rim = self.patch((int(cx - 40 * s), self.space.y(1064), int(cx + 40 * s), self.space.y(1070)))
-        if rim.size and float(rim.max(axis=2).mean()) < 90 and not self.card_used(cx):       # no card here: the map shows through
+        # Two looks: real cards end at about 1066, so with a slightly wrong button size the lower one is already below them.
+        rims = [self.patch((int(cx - 40 * s), self.space.y(y), int(cx + 40 * s), self.space.y(y + 6))) for y in (1054, 1064)]
+        if all(r.size and float(r.max(axis=2).mean()) < 90 for r in rims) and not self.card_used(cx):     # the map shows through
             return True
         x0, y0, x1, y1 = self.card_box(cx)
         dx, dy = (x1 - x0) // 5, (y1 - y0) // 5
@@ -468,12 +469,13 @@ class Screen:
         dropped, while the bar is still full, so its exact place does not have to be known. None if not seen."""
         s = self.space.s
         x0, x1 = max(0, int(cx - 70 * s)), min(self.w, int(cx + 70 * s))
-        y0 = self.space.y(908)                           # the card's top edge: real bars sit right at the top
+        y0 = self.space.y(860)                           # real bars sit at the card's top edge, and a hero's card is raised
         part = self.img[y0:self.space.y(1078), x0:x1]
         if part.size == 0:                               # past the edge of the screen
             return None
         hsv = cv2.cvtColor(part, cv2.COLOR_BGR2HSV)
-        green = (hsv[..., 0] >= 38) & (hsv[..., 0] <= 85) & (hsv[..., 1] > 120) & (hsv[..., 2] > 110)
+        sat, val = hsv[..., 1], hsv[..., 2]              # a white shine runs over the card when the hero lands
+        green = (hsv[..., 0] >= 38) & (hsv[..., 0] <= 85) & ((sat > 120) & (val > 110) | (sat > 60) & (val > 215))
         rows = []
         for i, line in enumerate(green):
             edge = np.flatnonzero(np.diff(np.concatenate([[0], line.astype(np.int8), [0]])))

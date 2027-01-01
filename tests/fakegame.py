@@ -47,6 +47,7 @@ class FakeGame:
         self.walls_done, self.wall_spent, self.collected = 0, 0, 0
         self.abilities, self.shots, self.links, self.used_kinds = 0, 0, [], set()
         self.health_bars = True
+        self.real_bar = False                           # Builder Base cards exactly as the real game draws them
         self.slid = 0                                   # the troop bar, when it is wider than the screen
         self.camps = "htttttt"                          # Builder Base: hero and six camps
         self.saved, self.loaded, self.camp = {"Sakura 1": self.army}, "Sakura 1", ("280/280", "11/11")
@@ -194,6 +195,7 @@ class FakeGame:
             self.cards = [[n or 1, k, n] for n, k in self.army]
             self.landed, self.ability_health = {}, []
         else:
+            self.landed = {}
             self.stage, self.cards = 1, [[2 if k == "o" else 1, k, None if k == "h" else 0] for k in self.camps]
 
     def finish(self):
@@ -437,8 +439,7 @@ class FakeGame:
             self.deployed_bad += 1
             return
         c[0] -= 1
-        if self.place == "home":
-            self.landed[self.sel] = self.clock.time()
+        self.landed[self.sel] = self.clock.time()
         (self.spells if c[1] == "p" else self.deployed).append((x, y))
         self.order.append((self.sel, self.clock.time(), self.level))
         if self.state == "scout":
@@ -515,6 +516,9 @@ class FakeGame:
 
     # ---------------------------------------------------------------- drawing
     def card_x(self, i):
+        if self.real_bar and self.place == "builder":    # measured on a real 1600x900 picture: a wider gap behind the hero
+            hero = self.camps.startswith("h")
+            return self.sp.x(163 if hero else 180, "l") + round((i * 128.7 + 17 * (hero and i > 0)) * self.sp.s)
         return self.sp.x(330, "l") + round(i * 116 * self.sp.s) - self.slid
 
     def bar_room(self):
@@ -827,6 +831,9 @@ class FakeGame:
             self.d.rectangle((x - 54 * s, sp.y(918), x + 54 * s, sp.y(1068)), outline=(200, 200, 200), width=max(2, round(3 * s)))
         for i, (n, k, shown) in enumerate(self.cards):
             x, s = self.card_x(i), sp.s
+            if self.real_bar and self.place == "builder":
+                self.real_card(x, n, k, i in self.landed)
+                continue
             box = (x - 54 * s, sp.y(918), x + 54 * s, sp.y(1068))
             fill = colours[k] if n > 0 else (120, 120, 120)
             if n <= 0 and k != "x" and (self.place == "builder" or k == "h"):           # stays coloured: its ability can be used
@@ -853,6 +860,22 @@ class FakeGame:
                             stroke_width=max(1, round(3 * s)), stroke_fill=(20, 20, 20))
                 y = sp.y(938)
                 self.words.append((f"x{n}", int(x), int(y - 12 * s), int(x + 36 * s), int(y + 12 * s), 1.0))
+
+    def real_card(self, x, n, k, out):
+        """Like a real picture: the card ends at 1066 with a blue edge, and a hero's card is raised and stays blue once it is out."""
+        s, y, d = self.sp.s, self.sp.y, self.d
+        up, blue = 26 * (out and k != "x"), (85, 145, 255)
+        x0, x1 = round(x - 56 * s), round(x + 56 * s)
+        d.rectangle((x0, y(912 - up), x1, y(1066)), fill=(20, 20, 30))
+        body = (120, 120, 120) if k == "x" else blue if n > 0 or k == "h" else (130, 190, 60)
+        d.rectangle((x0 + 2, y(914 - up), x1 - 2, y(1065)), fill=body)
+        d.rectangle((x0 + 2, y(914 - up), x1 - 2, y(948 - up)), fill=(190, 70, 250) if k != "x" else (150, 150, 150))
+        if k != "x":
+            d.ellipse((x - 34 * s, y(965), x + 34 * s, y(1040)), fill=(150, 110, 90) if k == "h" else (70, 190, 60))
+        if out and k != "x":
+            top = 893 if k == "h" else 926
+            inset = 9 * s if k == "h" else 2
+            d.rectangle((x0 + inset, y(top), x1 - inset, y(top + 12 if k == "h" else top + 25)), fill=(140, 230, 20))
 
     def draw_popup(self, p):
         self.rect(960, 480, 1100, 760, (215, 210, 195) if p not in ("reload", "device") else (28, 30, 34))
