@@ -1,4 +1,4 @@
-"""Wall upgrades with gold or elixir, in the Builder Base only with gold. Gems and Wall Rings are never used.
+"""Wall upgrades with gold or elixir, in the Builder Base with elixir only from level 7 on. Gems and Wall Rings are never used.
 
 Build panel -> cheapest wall row -> Upgrade More -> pick how many -> Upgrade -> the game asks
 "... for 40000 Gold?". Okay is pressed only when that question names the right resource and an
@@ -14,19 +14,22 @@ from .screens import classify
 from .vision import to_number
 
 MAX_PAGES = 12
+BB_GOLD_ONLY = 240_000                                   # Builder Base walls up to level 6 cost this much at most, and only gold
 TAB = {"home": (1468, 1010), "builder": (1530, 1010)}
 
 
 def budget(cfg, where, res):
-    """What walls may cost. Builder Base walls only take gold."""
-    w = cfg["walls"]
-    if where == "builder":
-        return {"gold": max(0, res.get("gold", 0) - w["keep_gold"])}
-    out = {}
+    """What walls may cost."""
+    w, out = cfg["walls"], {}
     for r in ("gold", "elixir"):
-        if w["pay"] in (r, "both"):
+        if where == "builder" or w["pay"] in (r, "both"):
             out[r] = max(0, res.get(r, 0) - w["keep_" + r])
     return out
+
+
+def takes(where, r, price):
+    """Can a wall with this price be paid with this resource?"""
+    return where == "home" or r == "gold" or price > BB_GOLD_ONLY
 
 
 def wall_rows(sc):
@@ -61,7 +64,7 @@ def upgrade(bot, where, res):
         return 0
     sc = bot.recent()
     # Waits for a nearly full storage. Where the bar cannot be read, for a set amount instead.
-    ready, full = False, {}
+    ready, full = set(), {}
     for i, r in enumerate(("gold", "elixir")):
         if r not in money:
             continue
@@ -69,11 +72,15 @@ def upgrade(bot, where, res):
         if share is None and cap:
             share = res.get(r, 0) / cap
         full[r] = share or 0
-        ready |= share >= cfg["start_at"] / 100 if share is not None else money[r] >= cfg["min_spend_" + where]
-    if not ready:
+        if share >= cfg["start_at"] / 100 if share is not None else money[r] >= cfg["min_spend_" + where]:
+            ready.add(r)
+
+    def too_dear():
+        """The cheapest wall that each one can pay costs more, as seen last time."""
+        return all(m < bot.wall_low.get((where, r), 0) for r, m in money.items())
+    money = {r: m for r, m in money.items() if r in ready}   # the other storage keeps filling up
+    if not money or too_dear():
         return 0
-    if max(money.values()) < bot.wall_low.get(where, 0):
-        return 0                                         # the cheapest wall costs more, as seen last time
     if classify(sc) != "village":
         return 0
     if bot.free_builders(sc) == 0:
@@ -94,10 +101,10 @@ def upgrade(bot, where, res):
             failed.add((price, r))                       # after two times: not again in this run
             bot.wall_fails[(price, r)] = bot.wall_fails.get((price, r), 0) + 1
         bot.go_village()
-        if n and max(money.values()) < bot.wall_low.get(where, 0):
+        if n and too_dear():
             break
         if not n:                                        # it can have been paid after all: count again
-            money = budget(bot.cfg, where, bot.resources(where))
+            money = {r: m for r, m in budget(bot.cfg, where, bot.resources(where)).items() if r in ready}
     return done
 
 
@@ -186,7 +193,8 @@ def one_batch(bot, where, money, failed, full):
 
     def payer(price):
         """What pays for it, the fuller storage first, or None."""
-        return next((r for r in sorted(money, key=lambda r: (-full.get(r, 0), -money[r])) if money[r] >= price and (price, r) not in failed), None)
+        return next((r for r in sorted(money, key=lambda r: (-full.get(r, 0), -money[r])) if
+                     money[r] >= price and takes(where, r, price) and (price, r) not in failed), None)
 
     def here(sc, end):
         """The cheapest wall on this screen that can be paid. The Builder Base lists all walls together, so once
@@ -221,12 +229,15 @@ def one_batch(bot, where, money, failed, full):
         bot.log.info("No walls to upgrade in the Build list, so they are probably all maxed.%s",
                      " Walls are skipped from now on." if bot.walls_done(where) else "")
         return none
-    bot.wall_low[where] = min(found)
+    lows = {r: min((p for p in found if takes(where, r, p)), default=float("inf")) for r in ("gold", "elixir")}
+    bot.wall_low.update({(where, r): low for r, low in lows.items()})
     if not pick:
-        low = min(found)
-        if any(m >= low for m in money.values()):
+        low = min(lows[r] for r in money)
+        if any(m >= lows[r] for r, m in money.items()):
             bot.log.info("There is enough for a wall (%s), but upgrading it did not work, so walls are left out for now", f"{low:,}")
             bot.save_shot("wall-list")
+        elif low == float("inf"):
+            bot.log.info("Elixir only pays for walls from level 7 on, and there are none to upgrade yet")
         else:
             bot.log.info("No wall that can be paid right now. The cheapest costs %s, and there is %s to spend.", f"{low:,}",
                          " and ".join(f"{m:,} {r}" for r, m in money.items()))

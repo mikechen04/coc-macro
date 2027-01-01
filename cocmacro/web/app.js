@@ -390,7 +390,7 @@ function settings() {
       ...(prof.walls[v] ? [home && field("Pay with", "", choice("walls.pay", "Pay with", [["gold", "Gold"], ["elixir", "Elixir"], ["both", "Both"]])),
         slider("walls.start_at", "Start when storage is", 5, 100, 5, n => n + "% full"),
         slider("walls.keep_gold", "Always keep gold", 0, 2e7, 25e4, short),
-        home && slider("walls.keep_elixir", "Always keep elixir", 0, 2e7, 25e4, short),
+        slider("walls.keep_elixir", "Always keep elixir", 0, 2e7, 25e4, short),
         number("walls.min_spend_" + v, "Start at this amount if the bar can't be read", 50000)] : [])],
     stop: () => [slider("stop_after", "Stop after", 30, 480, 30, n => n / 60 + " h"),
       slider("collect_hours", "Collect every", 1, 12, 1, n => `${n} to ${n + 2} h`),

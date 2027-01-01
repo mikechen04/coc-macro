@@ -2,7 +2,7 @@
 
 import pytest
 
-from cocmacro import battle, config, presets, walls
+from cocmacro import battle, presets, walls
 from cocmacro.bot import Fatal, Stopped, Stuck
 from cocmacro.vision import Screen
 from test_macro import load, make
@@ -349,11 +349,40 @@ def test_simple_attack_still_drops_everything(tmp_path):
     assert not [c for c in game.cards if c[0]]
 
 
-def test_builder_base_walls_only_take_gold():
-    for pay in ("both", "elixir", "gold"):
-        cfg = config.merge(config.DEFAULTS, {"walls": {"pay": pay, "keep_gold": 100}})
-        assert walls.budget(cfg, "builder", {"gold": 900, "elixir": 5000}) == {"gold": 800}
-    assert walls.budget(config.DEFAULTS, "home", {"gold": 900, "elixir": 5000}) == {"gold": 900, "elixir": 5000}
+@pytest.mark.parametrize("prices,gold,elixir,want", [
+    ([(240_000, 9), (400_000, 20)], 300_000, 4_800_000, {"elixir": 12}),       # level 7 walls take elixir
+    ([(150_000, 9), (240_000, 20)], 300_000, 4_800_000, {}),                   # lower ones never do
+    ([(150_000, 9), (400_000, 20)], 4_700_000, 4_800_000, {"gold": 9, "elixir": 12})])
+def test_builder_base_walls_take_elixir_from_level_7(tmp_path, prices, gold, elixir, want):
+    game, bot = make(tmp_path, {"size": (1600, 900, 1.18), "place": "builder", "bars": True, "walls": prices}, mode="builder")
+    game.cap, bot.ui = 5_000_000, 1.18
+    game.res["builder"].update(gold=gold, elixir=elixir)
+    bot.go_village()
+    done = walls.upgrade(bot, "builder", bot.resources("builder"))
+    left = game.res["builder"]
+    assert done == game.walls_done and (elixir - left["elixir"]) // 400_000 == want.get("elixir", 0)
+    assert done >= sum(want.values()) and ("gold" in want or left["gold"] == gold)
+    lists, one_batch = [], walls.one_batch
+    if not want:                                         # not opened again after every attack
+        walls.one_batch = lambda *a: lists.append(a) or one_batch(*a)
+        try:
+            bot.go_village()
+            walls.upgrade(bot, "builder", bot.resources("builder"))
+        finally:
+            walls.one_batch = one_batch
+    assert not lists and game.gems_spent == 0
+
+
+def test_elixir_cart_is_checked_every_10_attacks(tmp_path, monkeypatch):
+    game, bot = make(tmp_path, {"place": "builder"}, mode="builder", walls={"builder": False})
+    bot.next_collect = {"builder": bot.clock.time() + 7 * 3600}
+    looks, attacks = [], []
+    monkeypatch.setattr(battle, "builder_attack", lambda *a: attacks.append(1) or {"gold": 50_000})
+    bot.use_extra = lambda name, button: looks.append((len(attacks), name))
+    bot.time_left, bot.full_hits = lambda: 9999, 0
+    for _ in range(21):
+        bot.round("builder")
+    assert looks == [(10, "elixir_cart"), (20, "elixir_cart")]
 
 
 @pytest.mark.parametrize("ui", [1.10, 1.16, 1.18, 1.25])
