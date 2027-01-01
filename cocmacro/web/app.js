@@ -148,7 +148,7 @@ function news(u) {
   box.dataset.sig = sig;
   box.hidden = !u?.new;
   if (box.hidden) return;
-  if (u.state) return box.replaceChildren(u.state === "loading" ? `Updating to version ${u.new}: ${u.done}%` : "Starting the new version");
+  if (u.state) return box.replaceChildren(u.state === "loading" ? `Updating to version ${u.new}${u.done ? `: ${u.done}%` : ""}` : "Starting the new version");
   box.replaceChildren(u.error || `Version ${u.new} is ready.`,
     el("button", {class: "link", on: {click: act(async () => { state = await api("update"); live(); })}}, u.error ? "Try again" : "Update"));
 }

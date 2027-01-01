@@ -834,6 +834,21 @@ def test_a_pinch_has_two_fingers_that_rest(panel, across):
     assert apart[panel.index(1600)] == 768 and (apart[panel.index(900)] == 0) == across
 
 
+def test_both_fingers_of_a_pinch_press():
+    """Seen on a real PC after LDPlayer was opened again: only the first finger counted, so the view was dragged into a corner."""
+    for gentle in (False, True):
+        slot, press = None, {}
+        for step, _ in adb.pinch_steps(1600, 900, 9, True, False, gentle):
+            for kind, code, value in step:
+                if (kind, code) == (3, 47):
+                    slot = value
+                if (kind, code) == (3, 58):
+                    press[slot] = value
+            if step[0] == (3, 47, 1):
+                break
+        assert press.keys() == {0, 1} and min(press.values()) > 0
+
+
 def test_a_quick_pinch_without_effect_becomes_the_slow_one(tmp_path, monkeypatch):
     ran = []
     monkeypatch.setattr(adb, "find_adb", lambda *a: "adb")
