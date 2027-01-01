@@ -41,7 +41,9 @@ def wall_rows(sc):
         if not re.match(r"wa[l1i]{2}($|x|\d)", k) or "wreck" in k:
             continue
         m = re.search(r"[x×]\s*(\d+)", t.raw)
-        nums = [(n.x, n.raw) for n in lines if n is not t and abs(n.cy - t.cy) < 26 * s and n.x > t.x + t.w - 5]
+        # the price is next to the name or up to 27 below it. The next row starts 74 further down.
+        nums = [(n.x, n.raw) for n in lines if n is not t and -20 * s < n.cy - t.cy < 42 * s and n.x > t.x + t.w - 5
+                and to_number(n.raw) is not None]
         price = to_number("".join(raw for _, raw in sorted(nums)))
         if price and price >= 1000:
             out.append((price, int(m.group(1)) if m else 1, t.cy))
@@ -219,10 +221,12 @@ def one_batch(bot, where, money, failed, full):
     def best(end):
         """The cheapest one in the whole list, once all of it was read."""
         return min((p for p in found if payer(p)), default=None) if end else None
-    found, seen, pick, back = [], None, None, 0
+    found, seen, pick, back, still, pages = [], None, None, 0, 0, []
     for _ in range(MAX_PAGES):
         look = sc.patch(sc.space.box(1410, 70, 505, 800, "r"))
-        end = seen is not None and float(np.abs(look.astype(int) - seen).mean()) < 2        # the list did not move
+        still = still + 1 if seen is not None and float(np.abs(look.astype(int) - seen).mean()) < 2 else 0
+        end = still > 1 or still == 1 and bool(found)    # the list did not move. Without any wall that counts twice only
+        pages.append(sc)
         found += [price for price, _, _ in wall_rows(sc)]
         pick = here(sc, end)
         if pick or end:
@@ -240,6 +244,8 @@ def one_batch(bot, where, money, failed, full):
     if not found:
         bot.log.info("No walls to upgrade in the Build list, so they are probably all maxed.%s",
                      " Walls are skipped from now on." if bot.walls_done(where) else "")
+        for i, page in enumerate(pages[:6]):
+            bot.save_shot(f"no-walls-{i + 1}", page)
         return none
     lows = {r: min((p for p in found if takes(where, r, p)), default=float("inf")) for r in ("gold", "elixir")}
     bot.wall_low.update({(where, r): low for r, low in lows.items()})

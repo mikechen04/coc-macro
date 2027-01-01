@@ -721,7 +721,9 @@ class FakeGame:
                     self.text("Suggested upgrades", 1665, 100, 26, anchor="r")
                 for name, cost, _, y in self.list_rows():
                     self.text(name, 1565, y, 28, anchor="rt")
-                    self.text(f"{cost:,}".replace(",", " "), 1800, y + (18 if self.place == "builder" else 0), 28, anchor="rt")
+                    self.text(f"{cost:,}".replace(",", " "), 1800, y + (18 if self.place == "builder" else 27), 28, anchor="rt")
+                    if self.place == "home" and not name.startswith("Wall x"):
+                        self.text("10d", 1840, y, 22, anchor="rt")
             elif s.startswith("wall_") and s != "wall_q":
                 self.draw_wall(s)
             elif s == "wall_q":

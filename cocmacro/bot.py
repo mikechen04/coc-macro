@@ -303,23 +303,23 @@ class Bot:
         finally:
             self.question = None
 
-    def save_shot(self, tag):
+    def save_shot(self, tag, sc=None):
         """Keeps the last 40 confusing screens so they can be looked at later."""
-        if not self.shots_dir or self.screen is None:
+        if not self.shots_dir or (sc or self.screen) is None:
             return
         try:
-            self._save_shot(tag)
+            self._save_shot(tag, sc or self.screen)
         except OSError as e:                             # one is open in a viewer, or the disk is full
             self.once("shots", f"Could not save a picture of the screen: {e}")
 
-    def _save_shot(self, tag):
+    def _save_shot(self, tag, sc):
         os.makedirs(self.shots_dir, exist_ok=True)
         old = sorted(os.listdir(self.shots_dir))
         for f in old[:-39]:
             os.remove(os.path.join(self.shots_dir, f))
         name = f"{int(self.clock.time())}-{tag}.jpg"
         with open(os.path.join(self.shots_dir, name), "wb") as fh:
-            fh.write(cv2.imencode(".jpg", self.screen.img)[1].tobytes())
+            fh.write(cv2.imencode(".jpg", sc.img)[1].tobytes())
 
     # ------------------------------------------------------------------ popups and getting home
     def close_window(self, sc):
