@@ -225,15 +225,16 @@ class Updater:
         shutil.rmtree(stage, ignore_errors=True)
         with zipfile.ZipFile(io.BufferedReader(Remote(self.new["url"], self.new["size"]), 1 << 20)) as z:
             files, gone = changed(z, self.root)
-            total, got, names = sum(i.compress_size for i in files) or 1, 0, []
+            total, got, names = sum(i.file_size for i in files) or 1, 0, []
             for i in files:
                 name = os.path.normpath(i.filename)
                 to = os.path.join(stage, "new", name)
                 os.makedirs(os.path.dirname(to), exist_ok=True)
                 with z.open(i) as src, open(to, "wb") as out:      # its check number is compared at the end
-                    shutil.copyfileobj(src, out, 1 << 20)
+                    while part := src.read(1 << 18):
+                        out.write(part)
+                        got += len(part)
+                        self.done = round(100 * got / total)     # nearly all of it is one file
                 names.append(name)
-                got += i.compress_size
-                self.done = round(100 * got / total)
         swap(self.root, stage, names, gone)
         log.info("Updated to version %s: %d files changed", self.new["build"], len(names))

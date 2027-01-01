@@ -54,6 +54,27 @@ def test_update_changes_the_program_but_not_the_settings(world):
     assert not (root / "update").exists(), "the next start tidies up"
 
 
+def test_progress_counts_up_inside_one_big_file(world, monkeypatch):
+    """Seen on a real PC: it said 0% until the end, because nearly all of the download is one file."""
+    root, srv, u = world
+    seen = []
+
+    class Watched(Updater):
+        def __setattr__(self, k, v):
+            if k == "done":
+                seen.append(v)
+            super().__setattr__(k, v)
+    srv.shutdown()
+    big = serve(packed({**NEW, "SakuraMacro.exe": os.urandom(2 << 20)}), 9)
+    threading.Thread(target=big.serve_forever, daemon=True).start()
+    w = Watched(str(root), f"http://127.0.0.1:{big.server_port}/latest")
+    w.build = 7
+    w.look()
+    w.install()
+    big.shutdown()
+    assert len({v for v in seen if 0 < v < 100}) >= 5 and seen == sorted(seen) and seen[-1] == 100
+
+
 def test_update_only_loads_what_changed(world, monkeypatch):
     root, srv, u = world
     monkeypatch.setattr(update.io, "BufferedReader", lambda raw, size, real=update.io.BufferedReader: real(raw, 4096))
