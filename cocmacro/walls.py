@@ -56,6 +56,18 @@ def parse_question(text):
     return to_number(m.group(1)), m.group(2).lower()
 
 
+def level_window(sc):
+    """(price, 'gold' or 'elixir', its button) in the window "Upgrade to level 7?" of a single wall, or None."""
+    if not sc.says("upgrade to level") or not any(t.key in ("wall", "walls") for t in sc.texts):
+        return None
+    for t in sc.texts:
+        price = to_number(t.raw)
+        if price and price >= 1000 and 0.38 * sc.w < t.cx < 0.62 * sc.w and t.cy > 0.7 * sc.h:
+            r = sc.price_colour((t.x + t.w, t.y - t.h // 2, t.x + t.w + 3 * t.h, t.y + t.h * 3 // 2), ("gold", "elixir"))
+            return (price, r, t) if r else None          # the coin is right of the number
+    return None
+
+
 def upgrade(bot, where, res):
     """Upgrades as many walls as the budget allows. Returns how many."""
     cfg = bot.cfg["walls"]
@@ -287,7 +299,13 @@ def one_batch(bot, where, money, failed, full):
         bot.save_shot("wall-buttons")
         return fail
     bot.tap((button.cx, int(button.y - 25 * s)))
-    sc = bot.look(lambda now: classify(now) == "wall_question", 2)
+    sc = bot.look(lambda now: classify(now) == "wall_question" or now.says("upgrade to level"), 2)
+    one = level_window(sc)
+    if one and one[:2] == (price, r) and price <= money[r]:      # a single wall can get this window instead of the question
+        bot.tap_text(one[2])
+        sc = bot.look(lambda now: not now.says("upgrade to level"), 2)
+        if not sc.says("upgrade to level") and classify(sc) != "gem_offer":
+            return 1, price, r, price
     amount, named = parse_question(" ".join(t.raw for t in sc.texts))
     if classify(sc) == "wall_question" and named == r and amount and amount <= money[r]:
         bot.tap_text(sc.find("Okay"))
