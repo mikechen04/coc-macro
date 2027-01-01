@@ -65,6 +65,7 @@ class Bot:
         self.seen_at = None
         self.counted = None                              # when the storages were read last, and what was in them
         self.ui, self.zoomed, self.told, self.no_walls, self.wall_fails = 1.0, False, 0, {}, {}
+        self.wall_single = False                     # pick only one wall the next time
         self.wall_low = {}                           # (village, resource): the cheapest wall in the Build list that it can pay
         self.since_cart = 0                          # Builder Base attacks since the Elixir Cart was checked
         self.switch_failed = False                       # a saved army could not be loaded at the first try

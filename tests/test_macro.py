@@ -881,7 +881,7 @@ def test_wall_without_upgrade_more_is_skipped(tmp_path):
         bot.run()
     safe(game)
     assert game.attacks == 3 and game.walls_done == 0
-    assert max(bot.wall_fails.values()) == 2             # not tried forever
+    assert max(n for n, _ in bot.wall_fails.values()) == 2             # not tried forever
 
 
 def test_zooms_out_first_everywhere(tmp_path):
