@@ -501,6 +501,8 @@ class FakeGame:
     def list_rows(self):
         """[(name, price, kind, y)]. The Builder Base's list as in a real picture: all walls together, somewhere in the middle."""
         if self.place == "home":
+            if self.bag or self.tab != "Buildings & Heroes":
+                return []
             return [(*row, 180 + i * 110) for i, row in enumerate(self.rows())]
         out = []
         for i, name in enumerate(self.LIST):
@@ -525,6 +527,11 @@ class FakeGame:
     def tap_build(self, x, y):
         if self.near(x, y, 1888, 34, 30, 30):
             return self.go("village")
+        if self.place == "home":                         # as in a real picture: four tabs, and a bag left of them
+            if self.near(x, y, 1440, 1010, 47, 55):
+                self.bag = True
+            if self.near(x, y, 1542, 1010, 50, 50):
+                self.tab = "Buildings & Heroes"
         for name, _, kind, row in self.list_rows():
             if x > self.sp.x(1420) and abs(y - row * self.sp.s) < (45 if self.place == "home" else 37) * self.sp.s:
                 if "Tree" in name:
@@ -533,6 +540,8 @@ class FakeGame:
                     self.picked, self.wall_n = int(kind[-1]), 1
                     self.go("wall_sel")
 
+    tab = "Buildings & Heroes"                           # which list the Build button opens
+    bag = False                                          # the Magic Items were opened by mistake
     list_px = 0
     drags = 0                                            # so many pinches only drag a Builder Base battle to its corner
     moved = False                                        # and there it is now, closer than usual
@@ -716,7 +725,7 @@ class FakeGame:
                 self.rect(1665, 540, 510, 1080, (60, 55, 50), "r")
                 self.close(1888, 34, size=48)
                 self.rect(105, 975, 160, 170, (96, 140, 60))              # the panel hides the Battle button
-                self.text("Buildings & Heroes", 1665, 34, 30, anchor="r")
+                self.text(self.tab, 1665, 34, 30, anchor="r")
                 if self.place == "home":
                     self.text("Suggested upgrades", 1665, 100, 26, anchor="r")
                 for name, cost, _, y in self.list_rows():
@@ -848,7 +857,7 @@ class FakeGame:
         if self.place == "builder":
             self.rect(1665, 540, 510, 1080, (60, 55, 50), "r")
             self.close(1888, 34, size=48)
-            self.text("Buildings & Heroes", 1665, 34, 30, anchor="r")
+            self.text(self.tab, 1665, 34, 30, anchor="r")
             self.text(f"Wall (Level 4)x {self.wall_n}", 700, 625, 34, anchor="l")
         else:
             self.text(f"Wall (Level 12) x {self.wall_n}", 960, 770, 34)

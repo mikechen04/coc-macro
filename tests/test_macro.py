@@ -829,6 +829,17 @@ def test_builder_walls_with_the_list_open(tmp_path, size, no_add):
     assert game.res["builder"]["gold"] == 484_775 - got * 50_000 and game.res["builder"]["elixir"] == 400_000
 
 
+@pytest.mark.parametrize("tab", ["Buildings & Heroes", "Army Upgrades"])
+def test_home_walls_from_the_right_tab(tmp_path, tab):
+    """The Build list opens on the tab used last, and next to the tabs is the Magic Items bag."""
+    game, bot = make(tmp_path, {"gold": 15_000_000, "elixir": 15_000_000}, walls={"start_at": 5})
+    game.tab = tab
+    bot.go_village()
+    got = walls.upgrade(bot, "home", bot.resources("home"))
+    safe(game)
+    assert got == game.walls_done > 0 and not game.bag
+
+
 def test_maxed_walls_are_skipped(tmp_path, caplog):
     caplog.set_level(logging.INFO)
     game, bot = make(tmp_path, {"gold": 15_000_000, "elixir": 15_000_000},
